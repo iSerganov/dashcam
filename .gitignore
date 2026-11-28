@@ -26,6 +26,9 @@ profile.cov
 go.work
 go.work.sum
 
+# Spike and tool binaries built by make
+/bin/
+
 # env file
 .env
 

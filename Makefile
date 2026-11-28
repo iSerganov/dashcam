@@ -21,3 +21,8 @@ tidy:
 .PHONY: bench.store
 bench.store:
 	$(GO) test -run '^$$' -bench . -benchtime 20x -timeout 30m ./internal/store/index/
+
+.PHONY: spike.eslogger
+spike.eslogger:
+	$(GO) build -o bin/spike-eslogger ./spikes/eslogger
+	sudo ./bin/spike-eslogger $(SPIKE_ARGS)
