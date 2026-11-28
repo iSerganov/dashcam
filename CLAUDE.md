@@ -8,6 +8,9 @@ Read [doc/phase-0.md](doc/phase-0.md) before changing the schema, the index, the
 spikes: every decision there (D1–D16) has a reason, and changing one means editing that section.
 [doc/phase-0-results.md](doc/phase-0-results.md) lists the measured facts Phase 1 must respect.
 
+Dashcam is independent (D17): do not add integrations with, formats from, or names of other
+agent-monitoring tools, in code or docs. Refer to that category as "hook-based monitors".
+
 ## Commands
 
 | Task | Command |
