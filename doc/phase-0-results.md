@@ -38,3 +38,78 @@ Notes:
   slow down on an older Mac or a larger store. A store well past 1M events may need per-hour
   count rollups. That is a Phase 1 (M3) decision, not a Gate 0 one.
 - Index changes made because of these numbers are recorded under D10 in `phase-0.md`.
+
+## G5: eslogger cost
+
+Run with `make spike.eslogger` on the reference Mac (16 cores) for 10 minutes while Claude Code
+worked on a task in a real repository. The spike subscribed to all 23 roadmap events and decoded
+every line, as the Phase 1 collector will.
+
+**Result: pass.** eslogger plus decoding used **1.11% of the machine's CPU**, against a target of
+3%.
+
+| Measure | Value |
+|---|---:|
+| Events per second, whole system | 2,273 |
+| Share from agent process trees | 34.2% |
+| Dropped events (gaps in `global_seq_num`) | 0 |
+| Undecodable lines | 0 |
+| CPU, eslogger | 13.2% of one core |
+| CPU, decoding in Go | 4.6% of one core |
+| CPU, together | 17.8% of one core = **1.11% of all cores** |
+
+| Event | Per second | From agents |
+|---|---:|---:|
+| `close` | 1,240 | 30% |
+| `open` | 586 | 58% |
+| `write` | 253 | 8% |
+| `readdir` | 126 | 16% |
+| `fork`, `exit` | 17 each | 12% |
+| `create`, `unlink` | 10 each | 55–58% |
+| `exec` | 5 | 39% |
+| all others | under 4 each | — |
+
+A 94-second run with no agent busy saw 1,509 events per second, and cost the same: 18.2% of one
+core. The cost does not grow in step with event volume, so at this workload G5 has about three
+times headroom.
+
+## G6: eslogger fixtures
+
+Recorded with `make fixtures.eslogger` into `testdata/eslogger/26.5/`: up to three sanitized
+events per type, from the trigger script's own process tree only. `list-events.txt` holds the
+104 events this eslogger offers.
+
+**Result: 14 of 23 roadmap events captured**, which is every event a safe script can cause:
+`close`, `create`, `exec`, `exit`, `fork`, `open`, `readdir`, `rename`, `setmode`, `setowner`,
+`setuid`, `sudo`, `unlink`, `write`.
+
+| Not captured | Why a safe script cannot cause it |
+|---|---|
+| `su` | Asks for a password at the terminal |
+| `authorization_judgement` | Comes from an authorization dialog |
+| `tcc_modify` | Changes the Mac's privacy settings |
+| `btm_launch_item_add` | Registers a real login or background item |
+| `kextload` | Loads a kernel extension |
+| `get_task` | `vmmap` on the script's own shell caused none in its tree |
+| `trace` | Needs a debugger to attach to a process |
+| `remote_thread_create` | Is code injection into another process |
+| `screensharing_attach` | Needs a screen-sharing session |
+
+The spike runs did see `setuid`, `get_task`, `sudo`, `authorization_judgement` and
+`tcc_modify` from other processes on the machine, so eslogger delivers them. The Phase 1 decoder
+needs fixtures for the 9 missing events from a throwaway macOS virtual machine, where they can be
+caused without risk.
+
+## eslogger findings
+
+- **eslogger reports nothing from its own process group.** No event from any process the spike
+  started arrived until the trigger ran in a new session. In Phase 1, a process that shares
+  eslogger's process group is invisible to Dashcam. dashcamd running as a launchd daemon has a
+  process group of its own, but this needs a test.
+- **macOS 26.5 offers the `write` event.** An earlier check cut the event list off at 100 lines
+  and missed it, and D7 briefly said otherwise.
+- **eslogger can filter by program path** (`--select <path prefix>`). It cannot follow a process
+  tree, so it does not replace filtering in Go, but it weakens the roadmap's "eslogger cannot
+  filter by process" risk.
+- **`close` is 55% of all events** and most of eslogger's cost. If CPU becomes a problem, it is
+  the first subscription to look at, at the price of the "file was modified" signal D7 uses.

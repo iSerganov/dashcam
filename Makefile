@@ -26,3 +26,10 @@ bench.store:
 spike.eslogger:
 	$(GO) build -o bin/spike-eslogger ./spikes/eslogger
 	sudo ./bin/spike-eslogger $(SPIKE_ARGS)
+
+MACOS_VERSION = $(shell sw_vers -productVersion | cut -d. -f1-2)
+
+.PHONY: fixtures.eslogger
+fixtures.eslogger:
+	$(GO) build -o bin/spike-eslogger ./spikes/eslogger
+	sudo ./bin/spike-eslogger -fixtures testdata/eslogger/$(MACOS_VERSION)

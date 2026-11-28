@@ -103,6 +103,26 @@ func (t *tree) observe(eventType string, m *message) {
 	}
 }
 
+// attribute updates the tree with one event and reports whether the event came from a tracked
+// process. An exec that starts an agent and the exit of a tracked process both count.
+func (t *tree) attribute(eventType string, m *message) bool {
+	pid := m.Process.AuditToken.PID
+	wasMember := t.members[pid]
+	t.observe(eventType, m)
+	return wasMember || t.members[pid]
+}
+
+// decode parses one eslogger line. ok is false unless the line is a message with exactly one event.
+func decode(line []byte) (m message, eventType string, ok bool) {
+	if err := json.Unmarshal(line, &m); err != nil || len(m.Event) != 1 {
+		return m, "", false
+	}
+	for name := range m.Event {
+		eventType = name
+	}
+	return m, eventType, true
+}
+
 type typeCount struct {
 	total, agent int
 }
@@ -123,23 +143,17 @@ func newStats(t *tree) *stats {
 }
 
 func (s *stats) add(line []byte) {
-	var m message
-	if err := json.Unmarshal(line, &m); err != nil || len(m.Event) != 1 {
+	m, eventType, ok := decode(line)
+	if !ok {
 		s.decodeErrors++
 		return
-	}
-	var eventType string
-	for name := range m.Event {
-		eventType = name
 	}
 	if s.lastSeq != 0 && m.GlobalSeqNum > s.lastSeq+1 {
 		s.dropped += m.GlobalSeqNum - s.lastSeq - 1
 	}
 	s.lastSeq = max(s.lastSeq, m.GlobalSeqNum)
 
-	pid := m.Process.AuditToken.PID
-	wasAgent := s.tree.members[pid]
-	s.tree.observe(eventType, &m)
+	fromAgent := s.tree.attribute(eventType, &m)
 	c := s.byType[eventType]
 	if c == nil {
 		c = &typeCount{}
@@ -147,7 +161,7 @@ func (s *stats) add(line []byte) {
 	}
 	c.total++
 	s.total++
-	if wasAgent || s.tree.members[pid] {
+	if fromAgent {
 		c.agent++
 		s.agent++
 	}

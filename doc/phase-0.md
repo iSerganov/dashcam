@@ -20,8 +20,8 @@ depend on it goes ahead.
 | G2 | Event schema v1 is frozen | Golden round-trip tests pass for an event record and a session record; this file lists every field, kind, path class and the SQLite DDL |
 | G3 | The store layout is fast enough | 1,000,000 synthetic events inserted; the first page (50 rows) of every `dashcam query` filter returns in **under 200 ms** on the reference Mac |
 | G4 | Every incident pattern has a safe replay | All 10 replay scripts exit 0, and a test proves they changed nothing outside their sandbox |
-| G5 | eslogger is affordable | During a 10-minute Claude Code session on a real repository, eslogger plus the spike reader average **under 3% CPU**; events per second and the share coming from agent processes are recorded |
-| G6 | eslogger output is captured as fixtures | One sanitized fixture file per subscribed event type on macOS 26.5, and a test that parses every one |
+| G5 | eslogger is affordable | During a 10-minute Claude Code session on a real repository, eslogger plus the spike reader average **under 3% of the machine's total CPU** (all cores); events per second and the share coming from agent processes are recorded |
+| G6 | eslogger output is captured as fixtures | One sanitized fixture file on macOS 26.5 for every subscribed event a safe script can cause, the rest listed with the reason, and a test that parses every one |
 | G7 | Socket polling works | The libproc prototype sees a test TCP connection within one 250 ms poll |
 | G8 | nettop is judged | A measured-vs-actual byte table for flows of 0.1, 0.5, 1 and 5 seconds, and a yes/no verdict on flows under 1 second |
 | G9 | Model sources are known | A table of where Claude Code, Codex CLI and Cursor keep session files and which field holds the model, checked on the reference Mac |
@@ -77,7 +77,7 @@ or to a network source:
 | Kind | Source on macOS 26 |
 |---|---|
 | `proc.exec`, `proc.fork`, `proc.exit` | eslogger `exec`, `fork`, `exit` |
-| `file.open`, `file.read`, `file.write`, `file.create`, `file.delete`, `file.rename`, `file.chmod`, `file.chown`, `file.readdir` | eslogger `open`, `close` (read or write is decided by the open flags and the modified flag on close; eslogger on macOS 26.5 has no `write` event), `create`, `unlink`, `rename`, `setmode`, `setowner`, `readdir` |
+| `file.open`, `file.read`, `file.write`, `file.create`, `file.delete`, `file.rename`, `file.chmod`, `file.chown`, `file.readdir` | eslogger `open`, `close` (read or write is decided by the open flags and the modified flag on close), `create`, `write`, `unlink`, `rename`, `setmode`, `setowner`, `readdir` |
 | `net.connect`, `net.listen`, `net.send` | libproc socket polling, nettop byte counts |
 | `net.dns` | passive DNS capture |
 | `priv.sudo`, `priv.su`, `priv.setuid`, `priv.auth`, `priv.tcc` | eslogger `sudo`, `su`, `setuid`, `authorization_judgement`, `tcc_modify` |

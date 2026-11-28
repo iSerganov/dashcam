@@ -30,6 +30,7 @@ password. Ctrl-C stops early and still prints the report.
 |---|---|---|
 | `-duration` | `10m` | How long to record |
 | `-agents` | `claude,codex` | Comma-separated executable names that start an agent tree |
+| `-events` | the roadmap's 23 events | Comma-separated eslogger events to subscribe to instead |
 
 ## Requirements
 
@@ -41,4 +42,36 @@ password. Ctrl-C stops early and still prints the report.
 
 Start a Claude Code session on a real repository, give it a task that takes about 10 minutes
 (reading, editing, running tests), then run `make spike.eslogger` in another terminal. Gate 0
-passes when "together" on the CPU line averages under 3% of one core.
+passes when "together" averages under 3% of all cores, the figure in brackets on the CPU line.
+
+To see what a smaller subscription saves, pass the events to keep, for example without
+`close` and `write`:
+
+```sh
+make spike.eslogger SPIKE_ARGS="-events exec,fork,exit,open,create,unlink,rename,setmode,setowner,readdir"
+```
+
+## Fixtures (G6)
+
+```sh
+make fixtures.eslogger    # writes testdata/eslogger/<macOS version>/
+```
+
+Fixture mode records eslogger output for the Phase 1 decoder's tests. It does not record what
+the machine happens to be doing. It starts eslogger, runs [`trigger.sh`](trigger.sh) as you
+(not as root), and keeps only events from that script's process tree. The script runs every
+incident replay and a few extra safe triggers, all inside temp sandboxes. Then:
+
+- each event type gets one `<event>.ndjson` file with up to `-per-type` (default 3) events;
+- `list-events.txt` saves what this eslogger offers, so a later macOS that drops an event shows
+  up as a diff;
+- every kept line is sanitized first: home and per-user temp folders, the username, hostname,
+  UID and GID, and device and session numbers are replaced, and environment values are redacted.
+
+It prints how many events it kept per type. Events no safe script can cause, such as `kextload`
+or `screensharing_attach`, are listed as not triggered. Read the files before committing them.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-fixtures` | — | Folder to write fixtures to; switches the spike to fixture mode |
+| `-per-type` | `3` | Events to keep per event type |
