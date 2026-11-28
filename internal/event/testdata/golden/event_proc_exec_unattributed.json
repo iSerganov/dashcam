@@ -1,0 +1,15 @@
+{
+  "record_type": "event",
+  "id": "01JDX7P0A1B2C3D4E5F6G7H8J9",
+  "time": "2026-11-27T10:05:00-08:00",
+  "host": "dev-mac",
+  "source": "darwin.eslogger",
+  "kind": "proc.exec",
+  "session": null,
+  "proc": {"pid": 50112, "ppid": 1, "exe": "/usr/bin/mdworker_shared", "uid": 501},
+  "intent": null,
+  "score": 0,
+  "level": "INFO",
+  "prev_hash": "sha256:5d0c",
+  "hash": "sha256:6e1d"
+}

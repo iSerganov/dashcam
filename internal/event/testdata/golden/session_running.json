@@ -1,0 +1,17 @@
+{
+  "record_type": "session",
+  "id": "s_01JDX5B7Q1M3N5P7Q9R1S3T5V7",
+  "agent": {"name": "aider", "version": "0.86"},
+  "models": [{"provider": "openai", "source": "api_host"}],
+  "workspace": "/Users/dev/work/docs-site",
+  "started": "2026-11-27T07:20:00-08:00",
+  "duration_s": 600,
+  "active_s": 240,
+  "tool_calls": 0,
+  "processes": 14,
+  "files": {"read": 31, "written": 2, "deleted": 0, "outside_workspace": 0},
+  "net": {"hosts": 1, "bytes_out": 52000, "bytes_in": 310000},
+  "cpu_s": 12.5,
+  "events": {"total": 156, "CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 156},
+  "worst_score": 12
+}
