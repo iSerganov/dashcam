@@ -3,11 +3,37 @@ Dashcam — a flight recorder for AI coding agents. Logs what agents actually do
 
 ## Status
 
-Phase 0 (foundations) is in progress. See [doc/phase-0.md](doc/phase-0.md) for its plan, decisions and exit criteria.
+Phase 0 (foundations) is done: its technical gate is met, and a few owner decisions are still
+open. Phase 1, the macOS MVP, comes next.
+
+- [doc/phase-0.md](doc/phase-0.md): the Phase 0 plan, every decision with its reasoning, and the
+  frozen event schema and SQLite layout.
+- [doc/phase-0-results.md](doc/phase-0-results.md): what was measured, the Gate 0 verdict, and
+  what Phase 1 has to take into account.
+
+There is no `dashcam` binary yet. The repository holds the event schema, the SQLite index, the
+incident replays and the Phase 0 spikes.
+
+## Requirements
+
+- macOS 26 or later on Apple silicon.
+- The Go version in `go.mod`, with cgo (Xcode command line tools) for the socket spike.
+- golangci-lint v2.
+- For the eslogger spike only: root, and Full Disk Access for the terminal app you run it from.
+
+## Layout
+
+| Path | What it holds |
+|---|---|
+| `internal/event` | Event schema v1: events, sessions, kinds, path classes and severity levels |
+| `internal/event/synth` | Deterministic synthetic events for benchmarks and tests |
+| `internal/store/index` | The SQLite index over the event log, and its benchmark |
+| `replays/` | Safe, sandboxed replays of the incident patterns Dashcam must flag |
+| `spikes/` | Phase 0 experiments: `eslogger`, `sockets` (libproc) and `nettop` |
+| `testdata/eslogger/` | Sanitized eslogger output per macOS version, for decoder tests |
+| `doc/` | Plans, decisions and results |
 
 ## Development
-
-Needs the Go version in `go.mod` and golangci-lint v2.
 
 | Task | Command |
 |---|---|
@@ -16,3 +42,10 @@ Needs the Go version in `go.mod` and golangci-lint v2.
 | Lint | `make lint` |
 | Benchmarks | `make bench` |
 | Store benchmark (1M events, about 30 s) | `make bench.store` |
+| eslogger cost: rate, agent share and CPU (root) | `make spike.eslogger` |
+| Record eslogger fixtures for this macOS (root) | `make fixtures.eslogger` |
+| Socket polling of agent process trees | `make spike.sockets` |
+| nettop byte counts for short flows | `make spike.nettop` |
+
+Each spike's README explains its flags and output. Pass flags with `SPIKE_ARGS`, for example
+`make spike.eslogger SPIKE_ARGS="-duration 2m"`.
