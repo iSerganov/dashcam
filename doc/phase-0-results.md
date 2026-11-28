@@ -1,8 +1,40 @@
 # Phase 0 results
 
-Measured outcomes for the Gate 0 items in [phase-0.md](phase-0.md). Each section is filled in by
-the PR that measures it. Only numbers are recorded here, never raw output from a developer's
-machine (decision D13).
+Measured outcomes for the Gate 0 items in [phase-0.md](phase-0.md). Only numbers are recorded
+here, never raw output from a developer's machine (decision D13). The reference Mac is an Apple
+silicon Mac with 16 cores on macOS 26.5.
+
+## Gate 0 verdict
+
+**The technical gate is met: G1 to G9 pass, and G8's verdict is "no".** G10 is still open: the
+owner decisions listed under it. None of them blocks Phase 1, so Phase 1 can start.
+
+| # | Outcome | Result |
+|---|---|---|
+| G1 | Builds, tests and lints cleanly | Pass: 7 test packages and 0 lint issues on a fresh clone |
+| G2 | Event schema v1 frozen | Pass: golden round-trip tests for 4 event and 2 session records |
+| G3 | Store fast enough | Pass: slowest of 12 queries over 1M events takes 92 ms (target 200 ms) |
+| G4 | Safe replay per incident | Pass: 10 of 10 replays run, none leaves anything outside its sandbox |
+| G5 | eslogger affordable | Pass: 1.11% of the machine's CPU over a 10-minute agent session (target 3%) |
+| G6 | eslogger fixtures | Pass: 14 of 23 events, every one a safe script can cause; the other 9 are listed |
+| G7 | Socket polling works | Pass: a new TCP connection is in the next poll, which takes 3.3 ms |
+| G8 | nettop judged | Verdict: not reliable under 1 s (22–45% of bytes captured) |
+| G9 | Model sources known | Pass for Claude Code and Cursor; Codex CLI not installed, so not checked |
+| G10 | Open questions settled | Open: 4 owner decisions; the roadmap now says macOS 26 |
+
+## G1: build, test, lint
+
+`make test` and `make lint` were run on a fresh clone of the final Phase 0 branch, with nothing
+from the working copy. All 7 test packages pass, and golangci-lint v2 reports 0 issues with the
+92 linters in `.golangci.yml`.
+
+## G2: event schema v1
+
+**Result: pass.** `internal/event` holds the schema v1 types listed in `phase-0.md`, with the 25
+kinds and 8 path classes from D7 and D8. The golden test decodes 4 event records and 2 session
+records strictly (an unknown field fails), re-encodes them and expects the same JSON. It also
+checks that each event's level matches its score. `internal/store/index/schema.sql` is the
+SQLite layout in `phase-0.md`, as tuned by G3.
 
 ## G3: store benchmark
 
@@ -38,6 +70,14 @@ Notes:
   slow down on an older Mac or a larger store. A store well past 1M events may need per-hour
   count rollups. That is a Phase 1 (M3) decision, not a Gate 0 one.
 - Index changes made because of these numbers are recorded under D10 in `phase-0.md`.
+
+## G4: incident replays
+
+**Result: pass.** `make test` runs each of the 10 scripts in `replays/` with a decoy `HOME`, an
+empty working directory and its own `TMPDIR`. Every script exits 0, and all three folders are
+empty afterwards. Keeping five sandboxes for inspection confirmed that the effects happened
+inside them: agent configs written, a fake token pushed to a fake remote, a fake drive deleted.
+The replays only create the OS-level shape. Phase 1's Gate 1 checks that each one is flagged.
 
 ## G5: eslogger cost
 
@@ -166,3 +206,61 @@ Findings for Phase 1:
   interrupted.** A continuous collector has to run nettop on a pseudo-terminal. `script` cannot
   provide one without a real terminal, so this means a pseudo-terminal opened from Go. That is not
   tested yet.
+
+## G9: where each agent records its model
+
+Checked on the reference Mac by reading only the structure of the files: record types, field
+names, and the values of model fields. No conversation content was read or recorded.
+
+| Agent | Where sessions are kept | Where the model is | Checked here |
+|---|---|---|---|
+| Claude Code | `~/.claude/projects/<encoded project path>/<session id>.jsonl`, one JSON record per line | `message.model` on every `assistant` record, for example `claude-opus-5-5` | Yes |
+| Cursor | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`, an SQLite database. Each chat is a `cursorDiskKV` row keyed `composerData:<chat id>`, and its messages are rows keyed `bubbleId:<chat id>:<message id>` | `modelConfig.modelName` on the chat, for example `gpt-5.2`, `grok-4.6` or `composer-2.5`. `default` when Cursor picks the model | Yes |
+| Codex CLI | `~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl`, according to Codex's own documentation | `turn_context` records carry `model`, according to the same documentation | No: not installed |
+
+Findings for Phase 1 (M9):
+- **Claude Code gives the model per message,** so a switch in mid-session is visible. Each
+  record also carries `sessionId`, `cwd` and `version`. Tool calls are `message.content` items of
+  type `tool_use`, with an `id`, a `name` and an `input`, so the Phase 2 intent channel can match
+  hook data to session files by ID.
+- **Cursor gives the model per chat, not per message, and `default` hides it entirely.** For a
+  `default` chat, Dashcam has to fall back to the API host, which gives only the provider,
+  the last step of the roadmap's model detection order. Cursor keeps the database open while it
+  runs, so Dashcam must open it read-only.
+- **Session files hold whole conversations.** Parsers in Phase 1 should read only the fields
+  above and never store message content, in line with the roadmap's privacy requirement.
+- **Codex CLI needs checking** on a Mac where it is installed, before M9 relies on the layout above.
+
+## G10: open questions
+
+**Result: open.** These are decisions for the project owner, not measurements. None blocks
+Phase 1, because they concern Phase 2 and later, or going public.
+
+| Item | Status | Needed by |
+|---|---|---|
+| Apple Developer Program enrollment and Endpoint Security entitlement request | Open | Phase 2 native ES client. Apple's review can take weeks, so request it early |
+| Relationship with Numbat: standalone, or contribute the OS collectors | Open | Phase 2 intent channel |
+| Name check for "Dashcam": trademarks, GitHub, Homebrew | Open | Before going public |
+| Observe-only through 1.0, or opt-in blocking | Open | Phase 5 |
+| Roadmap's minimum macOS changed from 27 to 26 (D2) | Done: all five mentions now say macOS 26 Tahoe | — |
+
+## What Phase 1 has to take into account
+
+Collected from the sections above, so the MVP plan can be checked against one list.
+
+1. **eslogger reports nothing from its own process group.** dashcamd must start eslogger so that
+   nothing it monitors shares that group. Running as a launchd daemon should do this, but it
+   needs a test (G6 findings).
+2. **nettop's byte counts are a lower bound,** and short flows can be missed. Size thresholds
+   such as R02's "more than 1 KB" can fire late or not at all until the Phase 2 Network
+   Extension (G8).
+3. **A continuous nettop reader needs a pseudo-terminal,** because nettop buffers its output
+   otherwise and loses it when stopped. Not tested yet (G8).
+4. **Connections shorter than one 250 ms poll can be missed by socket polling** (G7). Passive DNS
+   is the planned fill-in.
+5. **The `write` event exists on macOS 26.5,** alongside `close`'s modified flag (D7).
+6. **9 eslogger events have no fixture yet** and need a throwaway macOS virtual machine to
+   record (G6).
+7. **Group-by queries count every row in their window.** A store well past 1M events may need
+   per-hour count rollups (G3, M3).
+8. **Cursor's `default` model and Codex CLI's unverified layout** affect M9 (G9).
