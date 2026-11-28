@@ -157,7 +157,8 @@ Each replay reproduces the *OS-level shape* of its incident (which process touch
 path, in what order), not the attack itself.
 
 **D15. No CI in Phase 0.** CI is roadmap M1 (Phase 1). Until then, verification is `make test`
-and `make lint` on the reference Mac.
+and `make lint` on the reference Mac. CI was added right after Gate 0: `.github/workflows/`
+builds on macOS and Linux, lints and tests on macOS, and runs a Trivy scan.
 
 **D16. Code conventions.** Tests are testify suites, table-driven, with case names that describe
 the case. Doc comments go on exported identifiers only. Commit messages follow

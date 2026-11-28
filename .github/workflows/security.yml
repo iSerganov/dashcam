@@ -1,0 +1,40 @@
+name: Security
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  # Weekly, so a vulnerability published for a dependency already in go.sum is caught even when
+  # nothing in the repository changes.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  trivy:
+    name: Trivy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: fs
+          scan-ref: .
+          # Vulnerable dependencies, committed secrets and misconfigured files.
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          # Only fail on findings that have a fixed version to move to.
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
