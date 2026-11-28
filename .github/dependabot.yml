@@ -1,0 +1,29 @@
+version: 2
+updates:
+  # Go modules: one pull request a week for minor and patch updates together, and a pull
+  # request of its own for each major update, which may need code changes.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "go.mod"
+    open-pull-requests-limit: 5
+
+  # GitHub Actions: keeps the commit-SHA pins in .github/workflows current. Dependabot updates the
+  # SHA and the version comment beside it together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
+    open-pull-requests-limit: 5
