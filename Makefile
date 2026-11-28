@@ -17,3 +17,29 @@ bench:
 
 tidy:
 	$(GO) mod tidy
+
+.PHONY: bench.store
+bench.store:
+	$(GO) test -run '^$$' -bench . -benchtime 20x -timeout 30m ./internal/store/index/
+
+.PHONY: spike.eslogger
+spike.eslogger:
+	$(GO) build -o bin/spike-eslogger ./spikes/eslogger
+	sudo ./bin/spike-eslogger $(SPIKE_ARGS)
+
+.PHONY: spike.sockets
+spike.sockets:
+	$(GO) build -o bin/spike-sockets ./spikes/sockets
+	./bin/spike-sockets $(SPIKE_ARGS)
+
+.PHONY: spike.nettop
+spike.nettop:
+	$(GO) build -o bin/spike-nettop ./spikes/nettop
+	./bin/spike-nettop $(SPIKE_ARGS)
+
+MACOS_VERSION =$(shell sw_vers -productVersion | cut -d. -f1-2)
+
+.PHONY: fixtures.eslogger
+fixtures.eslogger:
+	$(GO) build -o bin/spike-eslogger ./spikes/eslogger
+	sudo ./bin/spike-eslogger -fixtures testdata/eslogger/$(MACOS_VERSION)

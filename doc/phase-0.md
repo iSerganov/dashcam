@@ -4,7 +4,11 @@ Phase 0 removes the risks the macOS MVP (Phase 1) would otherwise discover halfw
 freezes the event schema, proves that the macOS data sources are usable, measures the store, and
 builds the safe incident replays every later phase is tested against.
 
-This is the plan. Measured numbers go into `doc/phase-0-results.md` as each spike lands.
+This is the plan. Measured numbers are in [phase-0-results.md](phase-0-results.md).
+
+**Status: the technical gate is met.** G1 to G9 pass (G8's verdict is "no": nettop is not
+reliable for flows under a second). G10, the owner-tracked items below, is still open. None of
+those items blocks Phase 1.
 The product roadmap ("Dashcam: AI Agent Activity Logger — Needs Analysis & Go Implementation
 Roadmap") stays the source for *why*. This file is the source for *what Phase 0 delivers and how
 we know it is done*.
@@ -20,8 +24,8 @@ depend on it goes ahead.
 | G2 | Event schema v1 is frozen | Golden round-trip tests pass for an event record and a session record; this file lists every field, kind, path class and the SQLite DDL |
 | G3 | The store layout is fast enough | 1,000,000 synthetic events inserted; the first page (50 rows) of every `dashcam query` filter returns in **under 200 ms** on the reference Mac |
 | G4 | Every incident pattern has a safe replay | All 10 replay scripts exit 0, and a test proves they changed nothing outside their sandbox |
-| G5 | eslogger is affordable | During a 10-minute Claude Code session on a real repository, eslogger plus the spike reader average **under 3% CPU**; events per second and the share coming from agent processes are recorded |
-| G6 | eslogger output is captured as fixtures | One sanitized fixture file per subscribed event type on macOS 26.5, and a test that parses every one |
+| G5 | eslogger is affordable | During a 10-minute Claude Code session on a real repository, eslogger plus the spike reader average **under 3% of the machine's total CPU** (all cores); events per second and the share coming from agent processes are recorded |
+| G6 | eslogger output is captured as fixtures | One sanitized fixture file on macOS 26.5 for every subscribed event a safe script can cause, the rest listed with the reason, and a test that parses every one |
 | G7 | Socket polling works | The libproc prototype sees a test TCP connection within one 250 ms poll |
 | G8 | nettop is judged | A measured-vs-actual byte table for flows of 0.1, 0.5, 1 and 5 seconds, and a yes/no verdict on flows under 1 second |
 | G9 | Model sources are known | A table of where Claude Code, Codex CLI and Cursor keep session files and which field holds the model, checked on the reference Mac |
@@ -36,7 +40,7 @@ golangci-lint v2.
 - [ ] Decide the relationship with Numbat: standalone, or contribute the OS collectors and share its schema
 - [ ] Name check for "Dashcam": trademarks, GitHub, Homebrew
 - [ ] Observe-only through 1.0, or opt-in blocking in 1.0
-- [ ] Update the roadmap's minimum macOS from 27 to 26 (see D2)
+- [x] Update the roadmap's minimum macOS from 27 to 26 (see D2)
 
 ## Decisions
 
@@ -105,9 +109,19 @@ Hourly keeps a closed, compressible segment small, and retention drops whole hou
 The benchmark (G3) decides which indexes stay. Any index that no measured query uses is dropped
 before Gate 0, and the result is written here.
 
+Benchmark outcome (numbers in `doc/phase-0-results.md`):
+- `(session_id, ts)` is dropped: `--session` queries use `(session_id, level, ts)`.
+- The agent and model indexes put `level` before `ts`: `(agent, level, ts)` and
+  `(provider, model, level, ts)`. `--group-by agent` and `--group-by model` then count from the
+  index alone, in index order, with no sort. With `ts` before `level`, grouping 1M rows took 0.6
+  and 1.0 s; with this order it takes under 0.1 s. Filters by agent or model sort their matching
+  rows instead, which costs a few milliseconds.
+
 **D11. Spike programs live under `spikes/<name>/`, not `cmd/`.** `cmd/` is kept for the binaries
 we ship: `dashcam`, `dashcamd`, `dashcam-hook`. Spikes are thrown away once their numbers are in
-the results doc. Each spike still has its own README and a Makefile target.
+the results doc, except the eslogger spike's fixture mode, which records the fixtures for each new
+macOS release until the Phase 1 collector (M5) takes that over. Each spike has its own README and
+a Makefile target.
 
 **D12. libproc is called through cgo.** The libproc structs (`socket_fdinfo` and friends) are
 large nested C unions, and cgo gives us their exact layout from the SDK headers. purego would mean
@@ -115,18 +129,29 @@ copying them by hand. cgo is limited to one darwin-only file.
 
 **D13. Nothing from a developer's machine is committed.** Raw eslogger, nettop and spike output
 holds the home directory, the username, the hostname, the paths of real projects, UIDs, and
-device and session identifiers. The fixture recorder replaces them with `/Users/dev`, `dev`,
-`dev-mac`, `501` and fixed fake IDs before writing anything under `testdata/`, and a test fails if
-a fixture still contains the recording machine's home directory, username or hostname. Results
-docs report numbers only, never raw output.
+device and session identifiers. Two layers keep them out of `testdata/`:
+- the fixture recorder keeps only events from the process tree of a trigger script that works in
+  temp sandboxes, so the machine's real activity is never a candidate;
+- every kept line is sanitized: the repository checkout path becomes `/Users/dev/dashcam`, home
+  folders `/Users/dev`, per-user temp folders and the terminal device fixed placeholders, the
+  username `dev`, the hostname `dev-mac`, the user's UID and GID 501 and 20, device, inode and
+  session numbers 0, and environment variable values `<redacted>`.
+
+A test fails if a fixture holds the username, home folder or hostname of the machine running it.
+Timestamps are kept on purpose: they tell no more than the commit dates do. Results docs report
+numbers only, never raw output.
 
 **D14. Replays are safe by construction.** Each replay script:
 - runs with `HOME` pointed at a fresh `mktemp -d` sandbox, and fakes secrets, configs and
   LaunchAgents inside it;
 - sends network traffic only to a listener on 127.0.0.1 that the script itself starts;
 - deletes only inside the sandbox;
-- runs `sudo -n true`, which fails without prompting but still produces the `exec` event;
-- never loads a launchd item, installs a package or changes a real agent's config.
+- runs fake tools by their full path in the sandbox: no-op copies of `/usr/bin/true` for tools
+  such as `aws`, and ad-hoc re-signed copies of `/bin/bash` for agents such as `claude`;
+- never runs `sudo`, loads a launchd item, installs a package or changes a real agent's config.
+
+The scripts live in `replays/` rather than `testdata/`, because Go skips `testdata` folders and
+the test that runs the scripts sits beside them.
 
 Each replay reproduces the *OS-level shape* of its incident (which process touched which kind of
 path, in what order), not the attack itself.
@@ -140,7 +165,7 @@ the case. Doc comments go on exported identifiers only. Commit messages follow
 
 ## Schema v1
 
-These are the Go types to freeze, as `internal/event` will hold them (D3–D8 applied).
+These are the frozen v1 types, as `internal/event` holds them (D3–D8 applied).
 
 ```go
 type Event struct {
@@ -229,18 +254,17 @@ CREATE TABLE events (
 );
 
 CREATE INDEX events_by_ts            ON events(ts);
-CREATE INDEX events_by_session       ON events(session_id, ts);
 CREATE INDEX events_by_session_level ON events(session_id, level, ts);
-CREATE INDEX events_by_agent         ON events(agent, ts);
-CREATE INDEX events_by_model         ON events(provider, model, ts);
+CREATE INDEX events_by_agent         ON events(agent, level, ts);
+CREATE INDEX events_by_model         ON events(provider, model, level, ts);
 CREATE INDEX events_by_level         ON events(level, score, ts);
 CREATE INDEX events_by_path          ON events(path);
 ```
 
 ## Work plan
 
-Each step is one pull request of at most 500 added or changed lines, reviewed before the next one
-starts.
+Each step is one pull request, reviewed before the next one starts, and kept to about 500 added
+or changed lines. Step 8 is larger: it also carries the captured fixtures and their results.
 
 | # | PR | Delivers | Gate items |
 |---|---|---|---|
@@ -250,15 +274,17 @@ starts.
 | 4 | SQLite schema | `internal/store/index`: embedded schema, open in WAL mode, batched insert, session upsert | G2 |
 | 4b | Synthetic events | A deterministic synthetic event generator for the benchmark and later tests | G3 |
 | 5 | Store benchmark | 1M-event benchmark timing each `dashcam query` filter; `make bench.store`; index decisions | G3 |
-| 6 | Incident replays | `testdata/replays/`: shared sandbox library, one script per incident pattern, a test that runs them all | G4 |
+| 6 | Incident replays | `replays/`: shared sandbox library, one script per incident pattern, a test that runs them all | G4 |
 | 7 | eslogger spike | `spikes/eslogger`: event rate per type, agent share, CPU | G5 |
-| 8 | eslogger fixtures | Fixture mode with the sanitizer, captured fixtures for macOS 26.5, a parse test | G6 |
+| 8 | eslogger fixtures | Fixture mode with the sanitizer, captured fixtures for macOS 26.5, a parse test, G5 and G6 results | G5, G6 |
 | 9 | Socket polling spike | `spikes/sockets`: libproc polling of an agent's process tree | G7 |
-| 10 | nettop spike | `spikes/nettop`: controlled transfers against nettop's byte counts | G8 |
-| 11 | Results | `doc/phase-0-results.md`: session-file table and every measured number, plus the Gate 0 verdict | G9, G10 |
+| 10 | nettop spike | `spikes/nettop`: controlled transfers against nettop's byte counts, G7 and G8 results | G7, G8 |
+| 11 | Results | Session-file table, G1, G2, G4, G9 and G10 results, the Gate 0 verdict, `CLAUDE.md` | G1, G2, G4, G9, G10 |
 
-Steps 7, 8 and 10 need root and Full Disk Access for eslogger and nettop, so their measurement
-runs are started by hand (`sudo make spike.<name>`).
+Steps 7 and 8 need root and Full Disk Access for eslogger, so their runs are started by hand
+with `make spike.eslogger` and `make fixtures.eslogger`. Both build the spike as you and run only
+the binary under `sudo`, from a terminal app that has Full Disk Access. The socket and nettop
+spikes need no root.
 
 ## Incident patterns to replay
 

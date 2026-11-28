@@ -36,9 +36,8 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE INDEX IF NOT EXISTS events_by_ts            ON events(ts);
-CREATE INDEX IF NOT EXISTS events_by_session       ON events(session_id, ts);
 CREATE INDEX IF NOT EXISTS events_by_session_level ON events(session_id, level, ts);
-CREATE INDEX IF NOT EXISTS events_by_agent         ON events(agent, ts);
-CREATE INDEX IF NOT EXISTS events_by_model         ON events(provider, model, ts);
+CREATE INDEX IF NOT EXISTS events_by_agent         ON events(agent, level, ts);
+CREATE INDEX IF NOT EXISTS events_by_model         ON events(provider, model, level, ts);
 CREATE INDEX IF NOT EXISTS events_by_level         ON events(level, score, ts);
 CREATE INDEX IF NOT EXISTS events_by_path          ON events(path);
