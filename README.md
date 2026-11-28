@@ -15,3 +15,4 @@ Needs the Go version in `go.mod` and golangci-lint v2.
 | Test | `make test` |
 | Lint | `make lint` |
 | Benchmarks | `make bench` |
+| Store benchmark (1M events, about 30 s) | `make bench.store` |

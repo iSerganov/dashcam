@@ -17,3 +17,7 @@ bench:
 
 tidy:
 	$(GO) mod tidy
+
+.PHONY: bench.store
+bench.store:
+	$(GO) test -run '^$$' -bench . -benchtime 20x -timeout 30m ./internal/store/index/
