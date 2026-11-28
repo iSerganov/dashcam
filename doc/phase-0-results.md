@@ -113,3 +113,56 @@ caused without risk.
   filter by process" risk.
 - **`close` is 55% of all events** and most of eslogger's cost. If CPU becomes a problem, it is
   the first subscription to look at, at the price of the "file was modified" signal D7 uses.
+
+## G7: socket polling
+
+Measured by `make test` (a TCP connection and a connected UDP socket opened by the test process),
+and by a 30-second `make spike.sockets` run against a working Claude Code session.
+
+**Result: pass.** A TCP connection opened just before a poll is in that poll, and one read of
+a process's sockets takes far less than the 250 ms interval.
+
+| Measure | Value |
+|---|---:|
+| Polls | 121 in 30 s, every 250 ms |
+| Poll time, mean / max | 3.3 ms / 6.2 ms |
+| CPU for polling | about 1.3% of one core (0.08% of all cores) |
+| Processes in agent trees | up to 29 |
+| Connections with a remote end | 10 |
+| Seen in only one poll | 2 |
+
+Two of ten connections were seen in a single poll, so a connection shorter than one interval can
+be missed entirely. The roadmap already expects this for the MVP (passive DNS fills gaps, and a
+Network Extension replaces polling in Phase 2). G8 measures how well nettop's byte counts cover
+the same short flows.
+
+## G8: nettop byte counts
+
+Run with `make spike.nettop SPIKE_ARGS="-repeat 5"`: 256 KiB sent over local TCP connections of
+each length, five of each, while nettop sampled every second. "Bytes captured" is the average
+share of the 256 KiB nettop reported, counting a flow it never saw as 0%.
+
+**Result: nettop is not reliable for flows under 1 second.** It saw about half of them and
+captured under half of their bytes. Even flows lasting a second were undercounted by about 40%.
+
+| Flow length | Seen by nettop | Counted exactly | Bytes captured |
+|---:|---:|---:|---:|
+| 0.1 s | 2 of 5 | 1 | 22% |
+| 0.5 s | 3 of 5 | 1 | 45% |
+| 1 s | 5 of 5 | 0 | 58% |
+| 5 s | 5 of 5 | 3 | 95% |
+
+Why: nettop reports a flow's bytes as of its last sample, and a flow that closes drops out of the
+next sample with no final total. Everything sent after the last sample before close is lost, and
+a flow that opens and closes between two samples is not reported at all. `make test` pins the
+case nettop does get right: a flow still open across a sample is counted exactly.
+
+Findings for Phase 1:
+- **nettop's counts are a lower bound, not a measurement.** Rule R02 ("more than 1 KB sent to a
+  new host") can still fire on a partial count, but a short upload can be missed entirely. Exact
+  per-flow bytes need the Network Extension content filter (Phase 2), as the roadmap plans.
+- **The sample interval is whole seconds.** `-s 0.2` is rejected, so 1 s is the finest resolution.
+- **nettop buffers its output when it is not writing to a terminal, and loses all of it if
+  interrupted.** A continuous collector has to run nettop on a pseudo-terminal. `script` cannot
+  provide one without a real terminal, so this means a pseudo-terminal opened from Go. That is not
+  tested yet.
