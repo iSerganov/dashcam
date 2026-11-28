@@ -47,9 +47,11 @@ incident replays and the Phase 0 spikes.
 | Socket polling of agent process trees | `make spike.sockets` |
 | nettop byte counts for short flows | `make spike.nettop` |
 
-GitHub Actions runs the same checks on every push and pull request: `ci.yml` builds on macOS and
-Linux and lints and tests on macOS; `security.yml` scans dependencies, secrets and config with
-Trivy, also weekly. Actions are pinned to full commit SHAs.
+GitHub Actions runs on every pull request and every push to `master`. `ci.yml` builds on macOS
+and Linux, checks that `go.mod` and `go.sum` are tidy, and lints and tests on macOS.
+`security.yml` runs govulncheck and a Trivy scan of dependencies, secrets and config, also
+weekly. Actions are pinned to full commit SHAs, and Dependabot opens weekly update PRs for Go
+modules and actions.
 
 Each spike's README explains its flags and output. Pass flags with `SPIKE_ARGS`, for example
 `make spike.eslogger SPIKE_ARGS="-duration 2m"`.

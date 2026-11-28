@@ -20,7 +20,8 @@ spikes: every decision there (D1–D16) has a reason, and changing one means edi
 `make test` is plain `go test -race` over every package. `make lint` is golangci-lint v2 with the
 92 linters in `.golangci.yml`; a change is not done until both pass.
 
-CI (`.github/workflows/`) runs build, lint and test on macOS and a Trivy scan. When updating an
+CI (`.github/workflows/`) runs build, `go mod tidy -diff`, lint and test, plus govulncheck and
+a Trivy scan. Run `go mod tidy` after changing imports, or the tidy job fails. When updating an
 action, pin it to the release's full commit SHA with the version in a comment, never a tag, and
 keep the golangci-lint version in `ci.yml` the same as the local one.
 
