@@ -247,7 +247,8 @@ starts.
 | 1 | Phase 0 plan | This document | — |
 | 2 | Tooling and core event types | Module path, Makefile (`build`, `test`, `lint`, `bench`), golangci-lint v2 config, `internal/event` structs and `Level` | G1 |
 | 3 | Kinds, path classes, session record | `Kind` and `PathClass` constants, the session summary record, golden round-trip tests | G2 |
-| 4 | SQLite schema and synthetic events | `internal/store/index`: embedded schema, open in WAL mode, batched insert; a deterministic synthetic event generator | G2 |
+| 4 | SQLite schema | `internal/store/index`: embedded schema, open in WAL mode, batched insert, session upsert | G2 |
+| 4b | Synthetic events | A deterministic synthetic event generator for the benchmark and later tests | G3 |
 | 5 | Store benchmark | 1M-event benchmark timing each `dashcam query` filter; `make bench.store`; index decisions | G3 |
 | 6 | Incident replays | `testdata/replays/`: shared sandbox library, one script per incident pattern, a test that runs them all | G4 |
 | 7 | eslogger spike | `spikes/eslogger`: event rate per type, agent share, CPU | G5 |
