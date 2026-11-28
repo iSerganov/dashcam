@@ -133,8 +133,12 @@ docs report numbers only, never raw output.
   LaunchAgents inside it;
 - sends network traffic only to a listener on 127.0.0.1 that the script itself starts;
 - deletes only inside the sandbox;
-- runs `sudo -n true`, which fails without prompting but still produces the `exec` event;
-- never loads a launchd item, installs a package or changes a real agent's config.
+- runs fake tools by their full path in the sandbox: no-op copies of `/usr/bin/true` for tools
+  such as `aws`, and ad-hoc re-signed copies of `/bin/bash` for agents such as `claude`;
+- never runs `sudo`, loads a launchd item, installs a package or changes a real agent's config.
+
+The scripts live in `replays/` rather than `testdata/`, because Go skips `testdata` folders and
+the test that runs the scripts sits beside them.
 
 Each replay reproduces the *OS-level shape* of its incident (which process touched which kind of
 path, in what order), not the attack itself.
@@ -257,7 +261,7 @@ starts.
 | 4 | SQLite schema | `internal/store/index`: embedded schema, open in WAL mode, batched insert, session upsert | G2 |
 | 4b | Synthetic events | A deterministic synthetic event generator for the benchmark and later tests | G3 |
 | 5 | Store benchmark | 1M-event benchmark timing each `dashcam query` filter; `make bench.store`; index decisions | G3 |
-| 6 | Incident replays | `testdata/replays/`: shared sandbox library, one script per incident pattern, a test that runs them all | G4 |
+| 6 | Incident replays | `replays/`: shared sandbox library, one script per incident pattern, a test that runs them all | G4 |
 | 7 | eslogger spike | `spikes/eslogger`: event rate per type, agent share, CPU | G5 |
 | 8 | eslogger fixtures | Fixture mode with the sanitizer, captured fixtures for macOS 26.5, a parse test | G6 |
 | 9 | Socket polling spike | `spikes/sockets`: libproc polling of an agent's process tree | G7 |
