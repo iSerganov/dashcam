@@ -8,6 +8,13 @@ import (
 	"github.com/stretchr/testify/suite"
 )
 
+const (
+	eventOpen  = "open"
+	eventExec  = "exec"
+	eventFork  = "fork"
+	eventWrite = "write"
+)
+
 type StatsSuite struct {
 	suite.Suite
 }
@@ -28,11 +35,11 @@ func forkLine(seq, parent, child int) []byte {
 }
 
 func execLine(pid int, target string) []byte {
-	return line(1, pid, "/bin/zsh", "exec", fmt.Sprintf(`{"target":{"executable":{"path":%q}}}`, target))
+	return line(1, pid, "/bin/zsh", eventExec, fmt.Sprintf(`{"target":{"executable":{"path":%q}}}`, target))
 }
 
 func openLine(seq, pid int) []byte {
-	return line(seq, pid, "/bin/cat", "open", `{"file":{"path":"/etc/hosts"}}`)
+	return line(seq, pid, "/bin/cat", eventOpen, `{"file":{"path":"/etc/hosts"}}`)
 }
 
 func (s *StatsSuite) TestAgentAttribution() {
@@ -109,7 +116,7 @@ func (s *StatsSuite) TestSeedFromPs() {
 }
 
 func (s *StatsSuite) TestSubscribable() {
-	supported, missing := subscribable([]string{"exec", "write", "open"}, "access close exec\nopen readdir\n")
-	s.Equal([]string{"exec", "open"}, supported)
-	s.Equal([]string{"write"}, missing)
+	supported, missing := subscribable([]string{eventExec, eventWrite, eventOpen}, "access close exec\nopen readdir\n")
+	s.Equal([]string{eventExec, eventOpen}, supported)
+	s.Equal([]string{eventWrite}, missing)
 }

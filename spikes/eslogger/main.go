@@ -32,6 +32,9 @@ func main() {
 func run() error {
 	duration := flag.Duration("duration", 10*time.Minute, "how long to record")
 	agents := flag.String("agents", "claude,codex", "comma-separated agent executable names")
+	only := flag.String("events", "", "comma-separated eslogger events to subscribe to instead of the roadmap's full set")
+	fixtureDir := flag.String("fixtures", "", "write sanitized fixtures from the trigger script to this folder instead of measuring")
+	perType := flag.Int("per-type", 3, "with -fixtures: how many events to keep per event type")
 	flag.Parse()
 	if os.Geteuid() != 0 {
 		return errors.New("eslogger needs root: run make spike.eslogger, which asks for your password")
@@ -43,9 +46,19 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("list eslogger events: %w", err)
 	}
-	events, missing := subscribable(wantedEvents, string(list))
+	wanted := wantedEvents
+	if *only != "" {
+		wanted = strings.Split(*only, ",")
+	}
+	events, missing := subscribable(wanted, string(list))
+	if *fixtureDir != "" {
+		return recordFixtures(ctx, *fixtureDir, *perType, events, list)
+	}
+	return measure(ctx, *duration, strings.Split(*agents, ","), events, missing)
+}
 
-	t := newTree(strings.Split(*agents, ","))
+func measure(ctx context.Context, duration time.Duration, agents, events, missing []string) error {
+	t := newTree(agents)
 	ps, err := exec.CommandContext(ctx, "ps", "-axo", "pid=,ppid=,comm=").Output()
 	if err != nil {
 		return fmt.Errorf("list running processes: %w", err)
@@ -54,15 +67,15 @@ func run() error {
 
 	s := newStats(t)
 	began := time.Now()
-	if err := record(ctx, *duration, events, s); err != nil {
+	if err := record(ctx, events, s.add, func() { waitFor(ctx, duration) }); err != nil {
 		return err
 	}
 	report(os.Stdout, s, time.Since(began), missing)
 	return nil
 }
 
-// record runs eslogger until the duration passes or the user interrupts, feeding every line to s.
-func record(ctx context.Context, duration time.Duration, events []string, s *stats) error {
+// record runs eslogger, passes every line it prints to consume, and stops it when wait returns.
+func record(ctx context.Context, events []string, consume func([]byte), wait func()) error {
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), "eslogger", events...) //nolint:gosec // event names come from eslogger --list-events
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -74,12 +87,9 @@ func record(ctx context.Context, duration time.Duration, events []string, s *sta
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- consume(stdout, s) }()
+	go func() { done <- readLines(stdout, consume) }()
 
-	select {
-	case <-ctx.Done():
-	case <-time.After(duration):
-	}
+	wait()
 	_ = cmd.Process.Signal(os.Interrupt)
 	readErr := <-done
 	if err := cmd.Wait(); err != nil && !isInterrupt(err) {
@@ -88,11 +98,19 @@ func record(ctx context.Context, duration time.Duration, events []string, s *sta
 	return readErr
 }
 
-func consume(r io.Reader, s *stats) error {
+// waitFor returns when d has passed or the user interrupts.
+func waitFor(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+func readLines(r io.Reader, consume func([]byte)) error {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 1<<20), 16<<20)
 	for scanner.Scan() {
-		s.add(scanner.Bytes())
+		consume(scanner.Bytes())
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("read eslogger output: %w", err)
