@@ -203,6 +203,9 @@ The session summary record (`record_type: "session"`) has the fields of the road
 example: `id`, `agent`, `models`, `workspace`, `started`, `ended`, `duration_s`, `active_s`,
 `tool_calls`, `processes`, `files`, `net`, `cpu_s`, `events`, `worst_score`.
 
+Timestamps are RFC 3339 with nanoseconds and the source's UTC offset, written the way Go's
+`time.Time` marshals them: trailing zeros of the fraction are dropped (`10:09:52.09-08:00`).
+
 Golden files in `internal/event/testdata/golden/` hold the roadmap's stored examples, with full
 ULIDs. The round-trip test decodes and re-encodes each one and expects identical JSON.
 

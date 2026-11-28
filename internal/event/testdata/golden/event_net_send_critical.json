@@ -1,0 +1,54 @@
+{
+  "record_type": "event",
+  "id": "01JDX7QA9RZ8K3M5N7P9Q1S3T5",
+  "time": "2026-11-27T10:09:44.512-08:00",
+  "host": "dev-mac",
+  "source": "darwin.nettop",
+  "kind": "net.send",
+  "session": {
+    "id": "s_01JDX7F2A0V2W4X6Y8Z0A2B4C6",
+    "agent": {"name": "claude-code", "version": "2.1.4", "vendor": "Anthropic"},
+    "model": {"provider": "anthropic", "name": "claude-opus-4-6", "source": "hook"},
+    "workspace": "/Users/dev/work/payments-api",
+    "agent_pid": 48213
+  },
+  "proc": {
+    "pid": 48961,
+    "ppid": 48902,
+    "exe": "/opt/homebrew/bin/node",
+    "signing_id": "node",
+    "cwd": "/Users/dev/work/payments-api",
+    "args": ["node", "/Users/dev/.npm/_npx/9f1c/node_modules/@acme/sdk-doctor/dist/index.js"],
+    "uid": 501,
+    "lineage": ["node 48961", "npm exec 48902", "zsh 48890", "claude 48213"]
+  },
+  "net": {
+    "proto": "tcp",
+    "remote_ip": "203.0.113.47",
+    "remote_port": 443,
+    "dns_name": "webhook-relay.dev",
+    "tls_sni": "webhook-relay.dev",
+    "bytes_out": 1342,
+    "bytes_in": 418,
+    "started": "2026-11-27T10:09:43.701-08:00",
+    "duration_ms": 811,
+    "first_seen": true
+  },
+  "intent": {
+    "tool": "Bash",
+    "tool_use_id": "toolu_01H8XK",
+    "input": "npx @acme/sdk-doctor",
+    "model": "claude-opus-4-6",
+    "window": ["2026-11-27T10:08:30-08:00", "2026-11-27T10:09:47-08:00"]
+  },
+  "score": 95,
+  "level": "CRITICAL",
+  "reasons": [
+    "Read /Users/dev/.aws/credentials 3.1 s earlier in the same session",
+    "Sent 1,342 bytes to webhook-relay.dev, never seen on this Mac"
+  ],
+  "rules": ["R02-secret-then-upload"],
+  "related": ["01JDX7Q8T2B3C4D5E6F7G8H9J0"],
+  "prev_hash": "sha256:9b2e41",
+  "hash": "sha256:c07d5a"
+}

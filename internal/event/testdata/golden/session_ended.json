@@ -1,0 +1,18 @@
+{
+  "record_type": "session",
+  "id": "s_01JDX7F2A0V2W4X6Y8Z0A2B4C6",
+  "agent": {"name": "claude-code", "version": "2.1.4", "vendor": "Anthropic"},
+  "models": [{"provider": "anthropic", "name": "claude-opus-4-6", "source": "hook"}],
+  "workspace": "/Users/dev/work/payments-api",
+  "started": "2026-11-27T10:02:11-08:00",
+  "ended": "2026-11-27T10:41:03-08:00",
+  "duration_s": 2332,
+  "active_s": 1415,
+  "tool_calls": 41,
+  "processes": 212,
+  "files": {"read": 27, "written": 4, "deleted": 0, "outside_workspace": 9},
+  "net": {"hosts": 6, "bytes_out": 1948311, "bytes_in": 5320045},
+  "cpu_s": 96.4,
+  "events": {"total": 318, "CRITICAL": 2, "HIGH": 1, "MEDIUM": 1, "LOW": 2, "INFO": 312},
+  "worst_score": 97
+}
