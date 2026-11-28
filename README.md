@@ -4,3 +4,14 @@ Dashcam — a flight recorder for AI coding agents. Logs what agents actually do
 ## Status
 
 Phase 0 (foundations) is in progress. See [doc/phase-0.md](doc/phase-0.md) for its plan, decisions and exit criteria.
+
+## Development
+
+Needs the Go version in `go.mod` and golangci-lint v2.
+
+| Task | Command |
+|---|---|
+| Build | `make build` |
+| Test | `make test` |
+| Lint | `make lint` |
+| Benchmarks | `make bench` |
