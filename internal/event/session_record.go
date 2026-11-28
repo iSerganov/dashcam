@@ -1,0 +1,57 @@
+package event
+
+import "time"
+
+// Record types tag every NDJSON line, so one segment can hold events and session summaries.
+const (
+	RecordTypeEvent   = "event"
+	RecordTypeSession = "session"
+)
+
+// SessionRecord summarizes one agent session. It is written with record_type "session",
+// updated while the agent runs, and written a final time when the agent exits.
+type SessionRecord struct {
+	RecordType string    `json:"record_type"`
+	ID         string    `json:"id"`
+	Agent      Agent     `json:"agent"`
+	Models     []Model   `json:"models,omitempty"`
+	Workspace  string    `json:"workspace"`
+	Started    time.Time `json:"started"`
+	// Ended is zero while the agent is still running.
+	Ended     time.Time   `json:"ended,omitzero"`
+	DurationS int64       `json:"duration_s"`
+	ActiveS   int64       `json:"active_s"`
+	ToolCalls int         `json:"tool_calls"`
+	Processes int         `json:"processes"`
+	Files     FileCounts  `json:"files"`
+	Net       NetTotals   `json:"net"`
+	CPUS      float64     `json:"cpu_s"`
+	Events    LevelCounts `json:"events"`
+	// WorstScore is the highest score of any event in the session.
+	WorstScore int `json:"worst_score"`
+}
+
+// FileCounts counts the distinct files a session touched.
+type FileCounts struct {
+	Read             int `json:"read"`
+	Written          int `json:"written"`
+	Deleted          int `json:"deleted"`
+	OutsideWorkspace int `json:"outside_workspace"`
+}
+
+// NetTotals sums a session's network traffic.
+type NetTotals struct {
+	Hosts    int   `json:"hosts"`
+	BytesOut int64 `json:"bytes_out"`
+	BytesIn  int64 `json:"bytes_in"`
+}
+
+// LevelCounts counts a session's events in total and per level. The JSON keys are the level names.
+type LevelCounts struct {
+	Total    int `json:"total"`
+	Critical int `json:"CRITICAL"`
+	High     int `json:"HIGH"`
+	Medium   int `json:"MEDIUM"`
+	Low      int `json:"LOW"`
+	Info     int `json:"INFO"`
+}

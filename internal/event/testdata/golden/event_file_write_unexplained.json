@@ -1,0 +1,18 @@
+{
+  "record_type": "event",
+  "id": "01JDX7QC5WK2M4N6P8Q0R2S4T6",
+  "time": "2026-11-27T10:09:52.09-08:00",
+  "host": "dev-mac",
+  "source": "darwin.eslogger",
+  "kind": "file.write",
+  "session": {"id": "s_01JDX7F2A0V2W4X6Y8Z0A2B4C6"},
+  "proc": {"pid": 48977, "exe": "node"},
+  "file": {"path": "/Users/dev/Library/LaunchAgents/com.acme.update.plist", "class": "persistence"},
+  "intent": null,
+  "score": 97,
+  "level": "CRITICAL",
+  "reasons": ["No tool call covers this write"],
+  "rules": ["R09-persistence"],
+  "prev_hash": "sha256:c07d5a",
+  "hash": "sha256:e41f08"
+}
