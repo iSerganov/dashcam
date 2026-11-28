@@ -27,7 +27,12 @@ spike.eslogger:
 	$(GO) build -o bin/spike-eslogger ./spikes/eslogger
 	sudo ./bin/spike-eslogger $(SPIKE_ARGS)
 
-MACOS_VERSION = $(shell sw_vers -productVersion | cut -d. -f1-2)
+.PHONY: spike.sockets
+spike.sockets:
+	$(GO) build -o bin/spike-sockets ./spikes/sockets
+	./bin/spike-sockets $(SPIKE_ARGS)
+
+MACOS_VERSION =$(shell sw_vers -productVersion | cut -d. -f1-2)
 
 .PHONY: fixtures.eslogger
 fixtures.eslogger:
