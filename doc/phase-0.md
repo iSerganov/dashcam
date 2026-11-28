@@ -77,7 +77,7 @@ or to a network source:
 | Kind | Source on macOS 26 |
 |---|---|
 | `proc.exec`, `proc.fork`, `proc.exit` | eslogger `exec`, `fork`, `exit` |
-| `file.open`, `file.read`, `file.write`, `file.create`, `file.delete`, `file.rename`, `file.chmod`, `file.chown`, `file.readdir` | eslogger `open`, `close` (read or write is decided by the open flags and the modified flag on close), `create`, `write`, `unlink`, `rename`, `setmode`, `setowner`, `readdir` |
+| `file.open`, `file.read`, `file.write`, `file.create`, `file.delete`, `file.rename`, `file.chmod`, `file.chown`, `file.readdir` | eslogger `open`, `close` (read or write is decided by the open flags and the modified flag on close; eslogger on macOS 26.5 has no `write` event), `create`, `unlink`, `rename`, `setmode`, `setowner`, `readdir` |
 | `net.connect`, `net.listen`, `net.send` | libproc socket polling, nettop byte counts |
 | `net.dns` | passive DNS capture |
 | `priv.sudo`, `priv.su`, `priv.setuid`, `priv.auth`, `priv.tcc` | eslogger `sudo`, `su`, `setuid`, `authorization_judgement`, `tcc_modify` |
@@ -269,7 +269,8 @@ starts.
 | 11 | Results | `doc/phase-0-results.md`: session-file table and every measured number, plus the Gate 0 verdict | G9, G10 |
 
 Steps 7, 8 and 10 need root and Full Disk Access for eslogger and nettop, so their measurement
-runs are started by hand (`sudo make spike.<name>`).
+runs are started by hand with `make spike.<name>`, which builds the spike as you and runs only
+the binary under `sudo`.
 
 ## Incident patterns to replay
 
