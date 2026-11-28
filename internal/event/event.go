@@ -1,0 +1,111 @@
+// Package event defines schema v1 of the records dashcamd writes and dashcam reads.
+//
+// Schema v1 only grows: new fields are added with omitempty or omitzero, and a rename,
+// removal or change of meaning requires schema v2. See doc/phase-0.md, decisions D3–D8.
+package event
+
+import "time"
+
+// Kind names what happened, such as "proc.exec" or "file.write".
+type Kind string
+
+// PathClass names what kind of location a file path is, such as "secret" or "workspace".
+type PathClass string
+
+// Event is one observed action, stored as one NDJSON line with record_type "event".
+type Event struct {
+	RecordType string    `json:"record_type"`
+	ID         string    `json:"id"`
+	Time       time.Time `json:"time"`
+	Host       string    `json:"host"`
+	Source     string    `json:"source"`
+	Kind       Kind      `json:"kind"`
+	// Session is nil when the event is not attributed to an agent session.
+	Session *Session `json:"session"`
+	Proc    Proc     `json:"proc"`
+	File    *File    `json:"file,omitempty"`
+	Net     *Net     `json:"net,omitempty"`
+	// Intent is nil when no tool call explains the event.
+	Intent   *Intent  `json:"intent"`
+	Score    int      `json:"score"`
+	Level    Level    `json:"level"`
+	Reasons  []string `json:"reasons,omitempty"`
+	Rules    []string `json:"rules,omitempty"`
+	Related  []string `json:"related,omitempty"`
+	PrevHash string   `json:"prev_hash"`
+	Hash     string   `json:"hash"`
+}
+
+// Session identifies the agent run an event belongs to.
+type Session struct {
+	ID    string `json:"id"`
+	Agent Agent  `json:"agent,omitzero"`
+	// Model is the model in use when the event happened; nil until it is detected.
+	Model     *Model `json:"model,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	AgentPID  int    `json:"agent_pid,omitempty"`
+}
+
+// Agent is the agent tool running on the machine, such as claude-code or codex-cli.
+type Agent struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+	Vendor  string `json:"vendor,omitempty"`
+	// Signer is the macOS Team ID or code-signing ID of the agent binary.
+	Signer string `json:"signer,omitempty"`
+}
+
+// Model is the LLM behind an agent. Name is empty when only the provider is known.
+type Model struct {
+	Provider string `json:"provider"`
+	Name     string `json:"name,omitempty"`
+	// Source says where the model was learned from: hook, otlp, session_file or api_host.
+	Source string `json:"source"`
+}
+
+// Proc is the process that performed the action.
+type Proc struct {
+	PID       int    `json:"pid"`
+	PPID      int    `json:"ppid,omitempty"`
+	Exe       string `json:"exe"`
+	SigningID string `json:"signing_id,omitempty"`
+	Cwd       string `json:"cwd,omitempty"`
+	// Args holds the command line with secrets redacted.
+	Args []string `json:"args,omitempty"`
+	UID  int      `json:"uid,omitempty"`
+	// Lineage lists the process and its ancestors up to the agent, as "name pid".
+	Lineage []string `json:"lineage,omitempty"`
+}
+
+// File is the file or folder an action touched.
+type File struct {
+	Path  string    `json:"path"`
+	Class PathClass `json:"class"`
+	// OldPath is the path before a rename.
+	OldPath string `json:"old_path,omitempty"`
+}
+
+// Net is one network flow. Content is never captured, only its endpoints and size.
+type Net struct {
+	Proto      string    `json:"proto"`
+	RemoteIP   string    `json:"remote_ip"`
+	RemotePort int       `json:"remote_port"`
+	DNSName    string    `json:"dns_name,omitempty"`
+	TLSSNI     string    `json:"tls_sni,omitempty"`
+	BytesOut   int64     `json:"bytes_out"`
+	BytesIn    int64     `json:"bytes_in"`
+	Started    time.Time `json:"started,omitzero"`
+	DurationMS int64     `json:"duration_ms,omitempty"`
+	// FirstSeen is true when the remote host was never contacted before on this machine.
+	FirstSeen bool `json:"first_seen,omitempty"`
+}
+
+// Intent is the agent tool call that explains an event.
+type Intent struct {
+	Tool      string `json:"tool"`
+	ToolUseID string `json:"tool_use_id"`
+	Input     string `json:"input,omitempty"`
+	Model     string `json:"model,omitempty"`
+	// Window is the start and end of the tool call; OS events inside it are linked to it.
+	Window [2]time.Time `json:"window,omitzero"`
+}
