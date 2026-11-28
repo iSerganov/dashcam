@@ -105,6 +105,14 @@ Hourly keeps a closed, compressible segment small, and retention drops whole hou
 The benchmark (G3) decides which indexes stay. Any index that no measured query uses is dropped
 before Gate 0, and the result is written here.
 
+Benchmark outcome (numbers in `doc/phase-0-results.md`):
+- `(session_id, ts)` is dropped: `--session` queries use `(session_id, level, ts)`.
+- The agent and model indexes put `level` before `ts`: `(agent, level, ts)` and
+  `(provider, model, level, ts)`. `--group-by agent` and `--group-by model` then count from the
+  index alone, in index order, with no sort. With `ts` before `level`, grouping 1M rows took 0.6
+  and 1.0 s; with this order it takes under 0.1 s. Filters by agent or model sort their matching
+  rows instead, which costs a few milliseconds.
+
 **D11. Spike programs live under `spikes/<name>/`, not `cmd/`.** `cmd/` is kept for the binaries
 we ship: `dashcam`, `dashcamd`, `dashcam-hook`. Spikes are thrown away once their numbers are in
 the results doc. Each spike still has its own README and a Makefile target.
@@ -229,10 +237,9 @@ CREATE TABLE events (
 );
 
 CREATE INDEX events_by_ts            ON events(ts);
-CREATE INDEX events_by_session       ON events(session_id, ts);
 CREATE INDEX events_by_session_level ON events(session_id, level, ts);
-CREATE INDEX events_by_agent         ON events(agent, ts);
-CREATE INDEX events_by_model         ON events(provider, model, ts);
+CREATE INDEX events_by_agent         ON events(agent, level, ts);
+CREATE INDEX events_by_model         ON events(provider, model, level, ts);
 CREATE INDEX events_by_level         ON events(level, score, ts);
 CREATE INDEX events_by_path          ON events(path);
 ```
