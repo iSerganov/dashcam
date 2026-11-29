@@ -57,47 +57,59 @@ func Rebuild(ctx context.Context, dataDir string) error {
 }
 
 func fill(ctx context.Context, ix *index.Index, eventsDir string) error {
-	var batch []index.Entry
-	var head string
-	// Every flush records the head, including the last one, which may hold no events when the
-	// store ends with session summaries. Only an empty store records none.
-	flush := func() error {
-		if head == "" {
-			return nil
-		}
-		err := ix.InsertEvents(ctx, batch, head)
-		batch = batch[:0]
-		return err
-	}
+	x := &indexer{ix: ix}
 	err := segment.Scan(eventsDir, func(loc segment.Location, line []byte) error {
-		var err error
-		if head, err = chain.HashOf(line); err != nil {
-			return fmt.Errorf("%s offset %d: %w", loc.Segment, loc.Offset, err)
-		}
-		switch {
-		case bytes.HasPrefix(line, eventPrefix):
-			ev := &event.Event{}
-			if err := json.Unmarshal(line, ev); err != nil {
-				return fmt.Errorf("%s offset %d: %w", loc.Segment, loc.Offset, err)
-			}
-			batch = append(batch, index.Entry{Event: ev, Segment: loc.Segment, Offset: loc.Offset})
-			if len(batch) == rebuildBatch {
-				return flush()
-			}
-			return nil
-		case bytes.HasPrefix(line, sessionPrefix):
-			var rec event.SessionRecord
-			if err := json.Unmarshal(line, &rec); err != nil {
-				return fmt.Errorf("%s offset %d: %w", loc.Segment, loc.Offset, err)
-			}
-			return ix.UpsertSession(ctx, &rec)
-		}
-		return fmt.Errorf("%s offset %d: unknown record type", loc.Segment, loc.Offset)
+		return x.add(ctx, loc, line)
 	})
 	if err != nil {
 		return err
 	}
-	return flush()
+	return x.flush(ctx)
+}
+
+// An indexer adds records to an index the way the writer did: events in batches, each session's
+// latest summary, and the chain head.
+type indexer struct {
+	ix    *index.Index
+	batch []index.Entry
+	head  string
+}
+
+func (x *indexer) add(ctx context.Context, loc segment.Location, line []byte) error {
+	var err error
+	if x.head, err = chain.HashOf(line); err != nil {
+		return fmt.Errorf("%s offset %d: %w", loc.Segment, loc.Offset, err)
+	}
+	switch {
+	case bytes.HasPrefix(line, eventPrefix):
+		ev := &event.Event{}
+		if err := json.Unmarshal(line, ev); err != nil {
+			return fmt.Errorf("%s offset %d: %w", loc.Segment, loc.Offset, err)
+		}
+		x.batch = append(x.batch, index.Entry{Event: ev, Segment: loc.Segment, Offset: loc.Offset})
+		if len(x.batch) == rebuildBatch {
+			return x.flush(ctx)
+		}
+		return nil
+	case bytes.HasPrefix(line, sessionPrefix):
+		var rec event.SessionRecord
+		if err := json.Unmarshal(line, &rec); err != nil {
+			return fmt.Errorf("%s offset %d: %w", loc.Segment, loc.Offset, err)
+		}
+		return x.ix.UpsertSession(ctx, &rec)
+	}
+	return fmt.Errorf("%s offset %d: unknown record type", loc.Segment, loc.Offset)
+}
+
+func (x *indexer) flush(ctx context.Context) error {
+	// Every flush records the head, including the last, which may hold no events when the store
+	// ends with session summaries. With no record added, there is nothing to record.
+	if x.head == "" {
+		return nil
+	}
+	err := x.ix.InsertEvents(ctx, x.batch, x.head)
+	x.batch = x.batch[:0]
+	return err
 }
 
 func removeFiles(paths ...string) error {

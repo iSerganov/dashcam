@@ -78,18 +78,39 @@ func (ix *Index) Query(ctx context.Context, q Query) ([]Row, error) {
 
 	var out []Row
 	for rows.Next() {
-		var r Row
-		var ts int64
-		if err := rows.Scan(&r.rowid, &r.ID, &ts, &r.Level, &r.Score, &r.Segment, &r.Offset); err != nil {
-			return nil, fmt.Errorf("read event row: %w", err)
+		r, err := scanRow(rows)
+		if err != nil {
+			return nil, err
 		}
-		r.Time = time.Unix(0, ts).UTC()
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("query events: %w", err)
 	}
 	return out, nil
+}
+
+// LastRow returns the row of the event indexed last, and false when the index holds no event.
+// Events are indexed in the order they were written, so the records after its location are the
+// ones the index may not hold yet.
+func (ix *Index) LastRow(ctx context.Context) (Row, bool, error) {
+	r, err := scanRow(ix.db.QueryRowContext(ctx, "SELECT "+rowColumns+" FROM events ORDER BY rowid DESC LIMIT 1"))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Row{}, false, nil
+	}
+	return r, err == nil, err
+}
+
+const rowColumns = "rowid, id, ts, level, score, segment, offset"
+
+func scanRow(row interface{ Scan(dest ...any) error }) (Row, error) {
+	var r Row
+	var ts int64
+	if err := row.Scan(&r.rowid, &r.ID, &ts, &r.Level, &r.Score, &r.Segment, &r.Offset); err != nil {
+		return Row{}, fmt.Errorf("read event row: %w", err)
+	}
+	r.Time = time.Unix(0, ts).UTC()
+	return r, nil
 }
 
 // LatestSession returns the ID of the session that started last, for dashcam query --session
@@ -114,7 +135,7 @@ func (q Query) build() (string, []any) {
 		where, args = append(where, cond), append(args, after...)
 	}
 	var b strings.Builder
-	b.WriteString("SELECT rowid, id, ts, level, score, segment, offset FROM events")
+	b.WriteString("SELECT " + rowColumns + " FROM events")
 	if len(where) > 0 {
 		b.WriteString(" WHERE " + strings.Join(where, " AND "))
 	}

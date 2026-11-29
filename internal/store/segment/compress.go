@@ -31,6 +31,12 @@ func (f segmentFile) fileName() string {
 // Scan reads every record line in the store in dir, in write order, compressed segments included,
 // and calls fn with the line's location and the line, newline excluded. It changes nothing in dir.
 func Scan(dir string, fn func(loc Location, line []byte) error) error {
+	return ScanFrom(dir, Location{}, fn)
+}
+
+// ScanFrom is Scan starting at from: the line at from, then every line written after it. A zero
+// Location starts at the first record.
+func ScanFrom(dir string, from Location, fn func(loc Location, line []byte) error) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("open store %s: %w", dir, err)
@@ -41,8 +47,16 @@ func Scan(dir string, fn func(loc Location, line []byte) error) error {
 		return err
 	}
 	for _, f := range files {
+		name := f.id.name()
+		// Segment names sort in write order, so the segments before from's can be skipped.
+		if name < from.Segment {
+			continue
+		}
 		err := readLines(root, f, func(offset int64, line []byte) error {
-			return fn(Location{Segment: f.id.name(), Offset: offset}, line)
+			if name == from.Segment && offset < from.Offset {
+				return nil
+			}
+			return fn(Location{Segment: name, Offset: offset}, line)
 		})
 		if err != nil {
 			return fmt.Errorf("segment %s: %w", f.fileName(), err)

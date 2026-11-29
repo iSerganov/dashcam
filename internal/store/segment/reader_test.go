@@ -96,3 +96,33 @@ func (s *WriterSuite) read(locs []Location) [][]byte {
 	s.Require().NoError(err)
 	return lines
 }
+
+func (s *WriterSuite) TestScanFromStartsAtALocationAndContinuesIntoLaterSegments() {
+	cases := []struct {
+		name string
+		from func(all []Location) Location
+		skip int
+	}{
+		{"zero location starts at the first record", func([]Location) Location { return Location{} }, 0},
+		{"location inside a compressed segment", func(all []Location) Location { return all[1] }, 1},
+		{"first record of a later segment", func(all []Location) Location { return all[6] }, 6},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			w := s.open()
+			for _, hour := range []int{10, 11, 12} {
+				s.clock = hm(hour, 0)
+				s.append(w, 3)
+			}
+			s.Require().NoError(w.Close())
+			all, _ := s.scanStore()
+
+			var got []Location
+			s.Require().NoError(ScanFrom(s.dir, c.from(all), func(loc Location, _ []byte) error {
+				got = append(got, loc)
+				return nil
+			}))
+			s.Equal(all[c.skip:], got)
+		})
+	}
+}

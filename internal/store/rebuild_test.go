@@ -13,13 +13,13 @@ import (
 	"github.com/iSerganov/dashcam/internal/event/synth"
 	"github.com/iSerganov/dashcam/internal/store/chain"
 	"github.com/iSerganov/dashcam/internal/store/index"
-	"github.com/iSerganov/dashcam/internal/store/segment"
 )
 
 type RebuildSuite struct {
 	suite.Suite
 
-	dir string
+	dir   string
+	clock time.Time
 }
 
 func TestRebuildSuite(t *testing.T) {
@@ -87,46 +87,37 @@ func (s *RebuildSuite) TestRebuildLeavesTheOldIndexWhenASegmentCannotBeRead() {
 	s.NoFileExists(IndexPath(s.dir) + ".rebuild")
 }
 
-// writeStore records synthetic events over a few hours, as dashcamd would: each batch appended
-// to the segments and indexed. The session summaries come last, one of them twice, so the
-// rebuilt index must keep each session's last summary.
+// writeStore records synthetic events over a few hours through the store's Writer, as dashcamd
+// would. The session summaries come last, one of them twice, so the index must keep each
+// session's last summary.
 func (s *RebuildSuite) writeStore() {
-	ctx := context.Background()
+	w, err := OpenWriter(s.T().Context(), s.dir, s.now)
+	s.Require().NoError(err)
 	g := synth.New(7, time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC))
-	var clock time.Time
-	w, err := segment.Open(EventsDir(s.dir), func() time.Time { return clock })
-	s.Require().NoError(err)
-	ix, err := index.Open(ctx, IndexPath(s.dir))
-	s.Require().NoError(err)
-
 	for range 8 {
-		evs := make([]*event.Event, 250)
-		recs := make([]chain.Record, len(evs))
-		for i := range evs {
-			evs[i] = g.Next()
-			recs[i] = evs[i]
-		}
-		clock = evs[len(evs)-1].Time
-		locs, err := w.Append(recs...)
-		s.Require().NoError(err)
-		entries := make([]index.Entry, len(evs))
-		for i, ev := range evs {
-			entries[i] = index.Entry{Event: ev, Segment: locs[i].Segment, Offset: locs[i].Offset}
-		}
-		s.Require().NoError(ix.InsertEvents(ctx, entries, w.Head()))
+		s.Require().NoError(w.Append(s.T().Context(), s.batch(g, 250)...))
 	}
-
 	sessions := g.Sessions()
 	updated := *sessions[0]
-	updated.WorstScore, updated.Ended = 99, clock
+	updated.WorstScore, updated.Ended = 99, s.clock
 	for _, rec := range append(sessions, &updated) {
-		_, err := w.Append(rec)
-		s.Require().NoError(err)
-		s.Require().NoError(ix.UpsertSession(ctx, rec))
+		s.Require().NoError(w.Append(s.T().Context(), rec))
 	}
-	s.Require().NoError(ix.InsertEvents(ctx, nil, w.Head()))
 	s.Require().NoError(w.Close())
-	s.Require().NoError(ix.Close())
+}
+
+func (s *RebuildSuite) batch(g *synth.Generator, n int) []chain.Record {
+	recs := make([]chain.Record, n)
+	for i := range recs {
+		ev := g.Next()
+		s.clock = ev.Time
+		recs[i] = ev
+	}
+	return recs
+}
+
+func (s *RebuildSuite) now() time.Time {
+	return s.clock
 }
 
 func (s *RebuildSuite) snapshot() indexSnapshot {
