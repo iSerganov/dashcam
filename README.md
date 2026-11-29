@@ -11,7 +11,8 @@ open. Phase 1, the macOS MVP, comes next.
 - [doc/phase-0-results.md](doc/phase-0-results.md): what was measured, the Gate 0 verdict, and
   what Phase 1 has to take into account.
 
-There is no `dashcam` binary yet. The repository holds the event schema, the SQLite index, the
+Phase 1 has started. `dashcam` and `dashcamd` build, but do nothing yet: the CLI has no commands
+and the daemon records nothing. The repository also holds the event schema, the SQLite index, the
 incident replays and the Phase 0 spikes.
 
 ## Requirements
@@ -25,6 +26,8 @@ incident replays and the Phase 0 spikes.
 
 | Path | What it holds |
 |---|---|
+| `cmd/dashcam` | The CLI that queries the store |
+| `cmd/dashcamd` | The daemon that records agent activity into the store |
 | `internal/event` | Event schema v1: events, sessions, kinds, path classes and severity levels |
 | `internal/event/synth` | Deterministic synthetic events for benchmarks and tests |
 | `internal/store/index` | The SQLite index over the event log, and its benchmark |
@@ -38,6 +41,7 @@ incident replays and the Phase 0 spikes.
 | Task | Command |
 |---|---|
 | Build | `make build` |
+| Build `dashcam` and `dashcamd` into `bin/` | `make bin` |
 | Test | `make test` |
 | Lint | `make lint` |
 | Benchmarks | `make bench` |

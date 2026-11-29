@@ -1,10 +1,13 @@
 GO            ?= go
 GOLANGCI_LINT ?= golangci-lint
 
-.PHONY: build test lint bench tidy
+.PHONY: build bin test lint bench tidy
 
 build:
 	$(GO) build ./...
+
+bin:
+	$(GO) build -o bin/ ./cmd/...
 
 test:
 	$(GO) test -race -count=1 ./...
