@@ -101,6 +101,18 @@ func BenchmarkQueryFullRecords(b *testing.B) {
 	}
 }
 
+// BenchmarkRebuild times building the index again from 1M events in about a month of hourly,
+// compressed segments, as dashcamd does when the index is lost.
+func BenchmarkRebuild(b *testing.B) {
+	dir := b.TempDir()
+	writeBenchStore(b, dir)
+	for b.Loop() {
+		if err := Rebuild(b.Context(), dir); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func walk(b *testing.B, r *Reader, q index.Query) int {
 	b.Helper()
 	n := 0

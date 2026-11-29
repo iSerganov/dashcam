@@ -27,7 +27,11 @@ bench.store:
 
 .PHONY: bench.query
 bench.query:
-	$(GO) test -run '^$$' -bench . -benchtime 20x -timeout 30m ./internal/store/
+	$(GO) test -run '^$$' -bench BenchmarkQueryFullRecords -benchtime 20x -timeout 30m ./internal/store/
+
+.PHONY: bench.rebuild
+bench.rebuild:
+	$(GO) test -run '^$$' -bench BenchmarkRebuild -benchtime 3x -timeout 30m ./internal/store/
 
 .PHONY: bench.verify
 bench.verify:

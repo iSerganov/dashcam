@@ -32,7 +32,7 @@ and the Phase 0 spikes.
 | `cmd/dashcamd` | The daemon that records agent activity into the store |
 | `internal/event` | Event schema v1: events, sessions, kinds, path classes and severity levels |
 | `internal/event/synth` | Deterministic synthetic events for benchmarks and tests |
-| `internal/store` | Reads events with their full records, joining the index to the segments; the store's folder layout |
+| `internal/store` | Reads events with their full records, joining the index to the segments; rebuilds the index from the segments; the store's folder layout |
 | `internal/store/chain` | The hash chain that links every stored record to the one before it |
 | `internal/store/segment` | Hourly NDJSON segment files, the store's record of truth; closed segments are zstd-compressed |
 | `internal/store/index` | The SQLite index over the event log and the chain head, the queries behind `dashcam query`, and their benchmark |
@@ -52,6 +52,7 @@ and the Phase 0 spikes.
 | Benchmarks | `make bench` |
 | Index benchmark: group-by and sessions over 1M events (about 30 s) | `make bench.store` |
 | Query benchmark: first page of full records for every filter, and two read to the end, 1M events (about 65 s) | `make bench.query` |
+| Rebuild the index from 1M events in segments (about 2 min) | `make bench.rebuild` |
 | Write 1M events to segments, then time `dashcam verify` (about 30 s) | `make bench.verify` |
 | eslogger cost: rate, agent share and CPU (root) | `make spike.eslogger` |
 | Record eslogger fixtures for this macOS (root) | `make fixtures.eslogger` |
