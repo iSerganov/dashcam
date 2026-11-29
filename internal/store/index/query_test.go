@@ -1,6 +1,7 @@
 package index
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
@@ -24,7 +25,7 @@ func queryFixture() []*event.Event {
 		{ID: "e1", Time: at(0), Session: claude, Kind: event.KindFileRead, Score: 45, Intent: explained,
 			File: &event.File{Path: "/Users/dev/.aws/credentials", Class: event.PathSecret}},
 		{ID: "e2", Time: at(time.Second), Session: claude, Kind: event.KindNetSend, Score: 85},
-		{ID: "e3", Time: at(2 * time.Second), Session: codex, Kind: event.KindFileWrite, Score: 5, Intent: explained,
+		{ID: "e3", Time: at(2 * time.Second), Session: codex, Kind: event.KindFileWrite, Score: 65, Intent: explained,
 			File: &event.File{Path: "/Users/dev/work/app/main.go", Class: event.PathWorkspace}},
 		{ID: "e4", Time: at(2 * time.Second), Session: codex, Kind: event.KindProcExec, Score: 65},
 		{ID: "e5", Time: at(3 * time.Hour), Session: codex, Kind: event.KindNetConnect, Score: 25, Intent: explained},
@@ -55,10 +56,12 @@ func (s *IndexSuite) TestQuerySelectsAndOrdersEvents() {
 		{"provider and model glob", Query{Provider: providerOpenAI, Model: "gpt-5*"}, ids("e5", "e4", "e3")},
 		{"kind glob", Query{Kind: "net.*"}, ids("e5", "e2")},
 		{"path glob", Query{Path: "/Users/dev/.aws/*"}, ids("e1")},
-		{"minimum level", Query{MinLevel: event.LevelHigh}, ids("e4", "e2")},
+		{"minimum level", Query{MinLevel: event.LevelHigh}, ids("e4", "e3", "e2")},
 		{"unexplained keeps events with no tool call", Query{Unexplained: true}, ids("e4", "e2")},
-		{"sort by level puts the worst first", Query{Sort: SortLevel}, ids("e2", "e4", "e1", "e5", "e3")},
-		{"sort by level ascending puts the least severe first", Query{Sort: SortLevel, Ascending: true}, ids("e3", "e5", "e1", "e4", "e2")},
+		{"sort by level puts the worst first, later insert first on equal level, score and time", Query{Sort: SortLevel},
+			ids("e2", "e4", "e3", "e1", "e5")},
+		{"sort by level ascending puts the least severe first", Query{Sort: SortLevel, Ascending: true},
+			ids("e5", "e1", "e3", "e4", "e2")},
 		{"limit returns the first page", Query{Limit: 2}, ids("e5", "e4")},
 	}
 	for _, c := range cases {
@@ -70,6 +73,7 @@ func (s *IndexSuite) TestQuerySelectsAndOrdersEvents() {
 }
 
 func (s *IndexSuite) TestQueryPagesNeverRepeatOrSkipARow() {
+	from, to := ts.Add(2*time.Second), ts.Add(3*time.Hour)
 	cases := []struct {
 		name string
 		q    Query
@@ -78,6 +82,13 @@ func (s *IndexSuite) TestQueryPagesNeverRepeatOrSkipARow() {
 		{"oldest first", Query{Ascending: true}},
 		{"worst first", Query{Sort: SortLevel}},
 		{"least severe first", Query{Sort: SortLevel, Ascending: true}},
+		{"newest first within a time range", Query{Since: from, Until: to}},
+		{"oldest first within a time range", Query{Since: from, Until: to, Ascending: true}},
+		{"worst first within a time range", Query{Since: from, Until: to, Sort: SortLevel}},
+		{"least severe first within a time range", Query{Since: from, Until: to, Sort: SortLevel, Ascending: true}},
+		{"oldest first above a level", Query{MinLevel: event.LevelMedium, Ascending: true}},
+		{"worst first above a level", Query{MinLevel: event.LevelMedium, Sort: SortLevel}},
+		{"least severe first above a level", Query{MinLevel: event.LevelMedium, Sort: SortLevel, Ascending: true}},
 	}
 	for _, c := range cases {
 		q := c.q
@@ -86,7 +97,7 @@ func (s *IndexSuite) TestQueryPagesNeverRepeatOrSkipARow() {
 			all := s.queryIDs(q)
 
 			var paged []string
-			q.Limit = 2
+			q.Limit = 1
 			for range len(all) + 1 {
 				rows, err := s.ix.Query(s.T().Context(), q)
 				s.Require().NoError(err)
@@ -112,17 +123,38 @@ func (s *IndexSuite) TestQueryRowsLocateTheRecord() {
 	s.Equal(int64(100), rows[1].Offset)
 }
 
-func (s *IndexSuite) TestLatestSessionIsTheOneThatStartedLast() {
-	_, err := s.ix.LatestSession(s.T().Context())
-	s.Require().ErrorIs(err, ErrNoSessions)
-
-	for i, id := range []string{"s_late", "s_early"} {
-		rec := &event.SessionRecord{ID: id, Agent: event.Agent{Name: agentClaude}, Started: ts.Add(-time.Duration(i) * time.Hour)}
-		s.Require().NoError(s.ix.UpsertSession(s.T().Context(), rec))
+func (s *IndexSuite) TestQueryWithoutALimitReturnsOnePage() {
+	entries := make([]Entry, DefaultLimit+1)
+	for i := range entries {
+		entries[i] = Entry{Event: newEvent(fmt.Sprintf("01EVENT%03d", i)), Segment: testSegment}
 	}
-	latest, err := s.ix.LatestSession(s.T().Context())
-	s.Require().NoError(err)
-	s.Equal("s_late", latest)
+	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, entries[len(entries)-1].Event.Hash))
+	s.Len(s.queryIDs(Query{}), DefaultLimit)
+}
+
+func (s *IndexSuite) TestLatestSession() {
+	cases := []struct {
+		name    string
+		started []time.Duration
+		want    string
+		wantErr error
+	}{
+		{name: "no session recorded", wantErr: ErrNoSessions},
+		{name: "the session that started last wins over the one written last", started: []time.Duration{0, -time.Hour}, want: "s_first"},
+		{name: "of equal starts the session written last wins", started: []time.Duration{0, 0}, want: "s_second"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			for i, d := range c.started {
+				id := []string{"s_first", "s_second"}[i]
+				rec := &event.SessionRecord{ID: id, Agent: event.Agent{Name: agentClaude}, Started: ts.Add(d)}
+				s.Require().NoError(s.ix.UpsertSession(s.T().Context(), rec))
+			}
+			latest, err := s.ix.LatestSession(s.T().Context())
+			s.Require().ErrorIs(err, c.wantErr)
+			s.Equal(c.want, latest)
+		})
+	}
 }
 
 func (s *IndexSuite) queryIDs(q Query) []string {

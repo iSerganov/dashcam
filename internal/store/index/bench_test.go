@@ -16,6 +16,7 @@ const (
 	benchEvents = 1_000_000
 	batchSize   = 1000
 	pageSize    = 50
+	walkSize    = 5000
 )
 
 var benchStart = time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
@@ -89,25 +90,28 @@ type benchQuery struct {
 }
 
 // listQueries mirrors the dashcam query options, each with the CLI defaults (--since 24h,
-// --min-level LOW, --sort time, --order desc, --limit 50) unless the option overrides them.
+// --min-level LOW, --sort time, --order desc, --limit 50) unless the option overrides them. A
+// query marked walk is also read to its end at walkSize rows a page, as dashcam query --all does:
+// one whose index gives the order, and one that sorts its matches again for each page.
 var listQueries = []struct {
 	name  string
 	query func(s *benchStore) Query
+	walk  bool
 }{
-	{"defaults", func(s *benchStore) Query { return page(s, 24*time.Hour, Query{}) }},
-	{"session latest", func(s *benchStore) Query { return page(s, 0, Query{Session: s.latestSession}) }},
-	{"agent codex-cli since 7d", func(s *benchStore) Query { return page(s, 7*24*time.Hour, Query{Agent: "codex-cli"}) }},
+	{"defaults", func(s *benchStore) Query { return page(s, 24*time.Hour, Query{}) }, false},
+	{"session latest", func(s *benchStore) Query { return page(s, 0, Query{Session: s.latestSession}) }, false},
+	{"agent codex-cli since 7d", func(s *benchStore) Query { return page(s, 7*24*time.Hour, Query{Agent: "codex-cli"}) }, false},
 	{"provider openai model gpt-5* since 30d", func(s *benchStore) Query {
 		return page(s, 30*24*time.Hour, Query{Provider: "openai", Model: "gpt-5*"})
-	}},
+	}, true},
 	{"min-level HIGH since 7d sort level", func(s *benchStore) Query {
 		return page(s, 7*24*time.Hour, Query{MinLevel: event.LevelHigh, Sort: SortLevel})
-	}},
+	}, false},
 	{"kind net.* since 30d order asc", func(s *benchStore) Query {
 		return page(s, 30*24*time.Hour, Query{Kind: "net.*", Ascending: true})
-	}},
-	{"path ~/.aws/* since 30d", func(s *benchStore) Query { return page(s, 30*24*time.Hour, Query{Path: "/Users/dev/.aws/*"}) }},
-	{"unexplained since 7d", func(s *benchStore) Query { return page(s, 7*24*time.Hour, Query{Unexplained: true}) }},
+	}, true},
+	{"path ~/.aws/* since 30d", func(s *benchStore) Query { return page(s, 30*24*time.Hour, Query{Path: "/Users/dev/.aws/*"}) }, false},
+	{"unexplained since 7d", func(s *benchStore) Query { return page(s, 7*24*time.Hour, Query{Unexplained: true}) }, false},
 }
 
 func page(s *benchStore, since time.Duration, q Query) Query {
@@ -153,6 +157,18 @@ func BenchmarkQuery(b *testing.B) {
 			}
 			b.ReportMetric(float64(len(rows)), "rows")
 		})
+		if !lq.walk {
+			continue
+		}
+		b.Run("all "+lq.name, func(b *testing.B) {
+			q := lq.query(s)
+			q.Limit = walkSize
+			rows := 0
+			for b.Loop() {
+				rows = walk(b, s.ix, q)
+			}
+			b.ReportMetric(float64(rows), "rows")
+		})
 	}
 	for _, q := range countQueries {
 		b.Run(q.name, func(b *testing.B) {
@@ -164,6 +180,22 @@ func BenchmarkQuery(b *testing.B) {
 			}
 			b.ReportMetric(float64(rows), "rows")
 		})
+	}
+}
+
+func walk(b *testing.B, ix *Index, q Query) int {
+	b.Helper()
+	n := 0
+	for {
+		rows, err := ix.Query(b.Context(), q)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(rows) == 0 {
+			return n
+		}
+		n += len(rows)
+		q.After = &rows[len(rows)-1]
 	}
 }
 

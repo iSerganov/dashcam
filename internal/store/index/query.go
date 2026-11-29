@@ -42,11 +42,17 @@ type Query struct {
 	Sort        Sort
 	// Ascending returns the oldest or least severe first; the default is newest or worst first.
 	Ascending bool
-	// Limit is the page size; 0 returns every match.
+	// Limit is the page size; 0 means DefaultLimit. A walk over every match, as dashcam query
+	// --all does, should use pages of a few thousand rows: a filter whose index does not give the
+	// order, such as Session, Agent or Model, sorts all its matches again for each page.
 	Limit int
-	// After continues from the last row of the previous page.
+	// After continues from the last row of the previous page. It holds the row's SQLite rowid,
+	// which a full VACUUM can renumber, so a walk must not span one.
 	After *Row
 }
+
+// DefaultLimit is the page size of a Query whose Limit is 0, as for dashcam query --limit.
+const DefaultLimit = 50
 
 // Row is what the index holds about an event: enough to order and page it, and the location of
 // its full record in the segments.
@@ -87,10 +93,11 @@ func (ix *Index) Query(ctx context.Context, q Query) ([]Row, error) {
 }
 
 // LatestSession returns the ID of the session that started last, for dashcam query --session
-// latest.
+// latest. Of sessions that started at the same instant, it returns the one written last.
 func (ix *Index) LatestSession(ctx context.Context) (string, error) {
 	var id string
-	err := ix.db.QueryRowContext(ctx, `SELECT id FROM sessions ORDER BY started_at DESC LIMIT 1`).Scan(&id)
+	err := ix.db.QueryRowContext(ctx,
+		`SELECT id FROM sessions ORDER BY started_at DESC, rowid DESC LIMIT 1`).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNoSessions
 	}
@@ -101,7 +108,7 @@ func (ix *Index) LatestSession(ctx context.Context) (string, error) {
 }
 
 func (q Query) build() (string, []any) {
-	where, args := q.filters()
+	where, args := q.withoutBoundsBehindCursor().filters()
 	if q.After != nil {
 		cond, after := q.keyset()
 		where, args = append(where, cond), append(args, after...)
@@ -111,12 +118,12 @@ func (q Query) build() (string, []any) {
 	if len(where) > 0 {
 		b.WriteString(" WHERE " + strings.Join(where, " AND "))
 	}
-	b.WriteString(" ORDER BY " + q.order())
-	if q.Limit > 0 {
-		b.WriteString(" LIMIT ?")
-		args = append(args, q.Limit)
+	b.WriteString(" ORDER BY " + q.order() + " LIMIT ?")
+	limit := q.Limit
+	if limit == 0 {
+		limit = DefaultLimit
 	}
-	return b.String(), args
+	return b.String(), append(args, limit)
 }
 
 func (q Query) filters() ([]string, []any) {
@@ -147,6 +154,22 @@ func (q Query) filters() ([]string, []any) {
 		add("tool_use_id IS NULL")
 	}
 	return where, args
+}
+
+// withoutBoundsBehindCursor drops the bound that the cursor is tighter than: Since for ascending
+// time pages, Until for descending ones, and MinLevel for ascending level pages. SQLite seeks by
+// one bound per side, and kept, the looser bound makes every page scan past all the earlier ones.
+func (q Query) withoutBoundsBehindCursor() Query {
+	switch {
+	case q.After == nil:
+	case q.Sort == SortTime && q.Ascending:
+		q.Since = time.Time{}
+	case q.Sort == SortTime:
+		q.Until = time.Time{}
+	case q.Ascending:
+		q.MinLevel = event.LevelInfo
+	}
+	return q
 }
 
 func (q Query) keyset() (string, []any) {
