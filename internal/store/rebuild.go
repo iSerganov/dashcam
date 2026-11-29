@@ -62,39 +62,52 @@ func Rebuild(ctx context.Context, dataDir string) (int, error) {
 }
 
 func fill(ctx context.Context, ix *index.Index, eventsDir string) (int, error) {
-	var batch []index.Entry
-	var head string
-	skipped := 0
-	// Every flush records the head, including the last one, which may hold no events when the
-	// store ends with session summaries. Only a store with no hash at all records none.
-	flush := func() error {
-		if head == "" {
-			return nil
-		}
-		err := ix.InsertEvents(ctx, batch, head)
-		batch = batch[:0]
-		return err
-	}
+	x := &indexer{ix: ix}
 	err := segment.Scan(eventsDir, func(loc segment.Location, line []byte) error {
-		head = hashOr(line, head)
-		ev, rec := decode(line)
-		switch {
-		case ev != nil:
-			batch = append(batch, index.Entry{Event: ev, Segment: loc.Segment, Offset: loc.Offset})
-			if len(batch) == rebuildBatch {
-				return flush()
-			}
-		case rec != nil:
-			return ix.UpsertSession(ctx, rec)
-		default:
-			skipped++
-		}
-		return nil
+		return x.add(ctx, loc, line)
 	})
 	if err != nil {
 		return 0, err
 	}
-	return skipped, flush()
+	return x.skipped, x.flush(ctx)
+}
+
+// An indexer adds records to an index the way the writer did: events in batches, each session's
+// latest summary, and the chain head. It skips a line that holds no event or session it can
+// decode, and counts it.
+type indexer struct {
+	ix      *index.Index
+	batch   []index.Entry
+	head    string
+	skipped int
+}
+
+func (x *indexer) add(ctx context.Context, loc segment.Location, line []byte) error {
+	x.head = hashOr(line, x.head)
+	ev, rec := decode(line)
+	switch {
+	case ev != nil:
+		x.batch = append(x.batch, index.Entry{Event: ev, Segment: loc.Segment, Offset: loc.Offset})
+		if len(x.batch) == rebuildBatch {
+			return x.flush(ctx)
+		}
+	case rec != nil:
+		return x.ix.UpsertSession(ctx, rec)
+	default:
+		x.skipped++
+	}
+	return nil
+}
+
+func (x *indexer) flush(ctx context.Context) error {
+	// Every flush records the head, including the last, which may hold no events when the store
+	// ends with session summaries. With no hash seen, there is nothing to record.
+	if x.head == "" {
+		return nil
+	}
+	err := x.ix.InsertEvents(ctx, x.batch, x.head)
+	x.batch = x.batch[:0]
+	return err
 }
 
 // decode returns the event or the session summary a line holds, or neither when the line holds
