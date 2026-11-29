@@ -53,9 +53,68 @@ func (m *misplacedHash) SetChain(prevHash, hash string) {
 	m.PrevHash, m.Hash = prevHash, hash
 }
 
-func (s *ChainSuite) TestSealRefusesARecordWhoseHashIsNotLast() {
-	_, err := NewSealer(Genesis).Seal(&misplacedHash{})
-	s.ErrorIs(err, ErrHashNotLast)
+type separatedLink struct {
+	PrevHash string `json:"prev_hash"`
+	Extra    int    `json:"extra"`
+	Hash     string `json:"hash"`
+}
+
+func (m *separatedLink) SetChain(prevHash, hash string) {
+	m.PrevHash, m.Hash = prevHash, hash
+}
+
+func (s *ChainSuite) TestSealRefusesARecordWhoseChainFieldsAreNotLast() {
+	cases := []struct {
+		name string
+		rec  Record
+	}{
+		{"field after hash", &misplacedHash{}},
+		{"field between prev_hash and hash", &separatedLink{}},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			_, err := NewSealer(Genesis).Seal(c.rec)
+			s.ErrorIs(err, ErrNotLast)
+		})
+	}
+}
+
+func (s *ChainSuite) TestEndComparesTheLastHashWithTheHead() {
+	cases := []struct {
+		name    string
+		tamper  func(lines [][]byte) [][]byte
+		wantErr error
+	}{
+		{
+			name:   "untouched chain ends at the head",
+			tamper: func(lines [][]byte) [][]byte { return lines },
+		},
+		{
+			name:    "deleted last line ends before the head",
+			tamper:  func(lines [][]byte) [][]byte { return lines[:len(lines)-1] },
+			wantErr: ErrHeadMismatch,
+		},
+		{
+			name: "last line replaced by a resealed record ends elsewhere",
+			tamper: func(lines [][]byte) [][]byte {
+				resealed := NewSealer(s.hashOf(lines[len(lines)-2]))
+				line, err := resealed.Seal(&event.Event{RecordType: event.RecordTypeEvent, ID: "forged", Time: ts})
+				s.Require().NoError(err)
+				return append(lines[:len(lines)-1], line)
+			},
+			wantErr: ErrHeadMismatch,
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			lines := s.seal(records())
+			head := s.hashOf(lines[len(lines)-1])
+			v := NewVerifier(Genesis)
+			_, err := checkAll(v, c.tamper(lines))
+			s.Require().NoError(err)
+			s.ErrorIs(v.End(head), c.wantErr)
+		})
+	}
 }
 
 type verifierCase struct {
@@ -67,7 +126,7 @@ type verifierCase struct {
 	wantAt int
 }
 
-func verifierCases() []verifierCase {
+func linkCases() []verifierCase {
 	return []verifierCase{
 		{
 			name:   "untouched chain verifies from genesis",
@@ -87,16 +146,6 @@ func verifierCases() []verifierCase {
 			wantAt:  0,
 		},
 		{
-			name:   "edited field no longer matches its hash",
-			anchor: Genesis,
-			tamper: func(lines [][]byte) [][]byte {
-				lines[1] = bytes.Replace(lines[1], []byte(event.KindFileRead), []byte(event.KindFileWrite), 1)
-				return lines
-			},
-			wantErr: ErrBadHash,
-			wantAt:  1,
-		},
-		{
 			name:    "deleted line breaks the link of the line after it",
 			anchor:  Genesis,
 			tamper:  func(lines [][]byte) [][]byte { return slices.Delete(lines, 1, 2) },
@@ -113,6 +162,21 @@ func verifierCases() []verifierCase {
 			wantErr: ErrBrokenLink,
 			wantAt:  1,
 		},
+	}
+}
+
+func contentCases() []verifierCase {
+	return []verifierCase{
+		{
+			name:   "edited field no longer matches its hash",
+			anchor: Genesis,
+			tamper: func(lines [][]byte) [][]byte {
+				lines[1] = bytes.Replace(lines[1], []byte(event.KindFileRead), []byte(event.KindFileWrite), 1)
+				return lines
+			},
+			wantErr: ErrBadHash,
+			wantAt:  1,
+		},
 		{
 			name:   "field appended after the hash is refused",
 			anchor: Genesis,
@@ -120,14 +184,24 @@ func verifierCases() []verifierCase {
 				lines[2] = append(bytes.TrimSuffix(lines[2], []byte("}\n")), []byte(`,"extra":1}`)...)
 				return lines
 			},
-			wantErr: ErrHashNotLast,
+			wantErr: ErrNotLast,
 			wantAt:  2,
+		},
+		{
+			name:   "field inserted between prev_hash and hash is refused",
+			anchor: Genesis,
+			tamper: func(lines [][]byte) [][]byte {
+				lines[3] = bytes.Replace(lines[3], []byte(`","hash":`), []byte(`","extra":"x","hash":`), 1)
+				return lines
+			},
+			wantErr: ErrNotLast,
+			wantAt:  3,
 		},
 	}
 }
 
 func (s *ChainSuite) TestVerifier() {
-	for _, c := range verifierCases() {
+	for _, c := range append(linkCases(), contentCases()...) {
 		s.Run(c.name, func() {
 			at, err := checkAll(NewVerifier(c.anchor), c.tamper(s.seal(records())))
 			if c.wantErr == nil {
@@ -149,6 +223,12 @@ func (s *ChainSuite) seal(recs []Record) [][]byte {
 		lines = append(lines, line)
 	}
 	return lines
+}
+
+func (s *ChainSuite) hashOf(line []byte) string {
+	sl, err := split(line)
+	s.Require().NoError(err)
+	return sl.hash()
 }
 
 func checkAll(v *Verifier, lines [][]byte) (int, error) {
