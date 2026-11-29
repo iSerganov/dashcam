@@ -34,7 +34,7 @@ and the Phase 0 spikes.
 | `internal/event/synth` | Deterministic synthetic events for benchmarks and tests |
 | `internal/store/chain` | The hash chain that links every stored record to the one before it |
 | `internal/store/segment` | Hourly NDJSON segment files, the store's record of truth; closed segments are zstd-compressed |
-| `internal/store/index` | The SQLite index over the event log and the chain head, and its benchmark |
+| `internal/store/index` | The SQLite index over the event log and the chain head, the queries behind `dashcam query`, and their benchmark |
 | `replays/` | Safe, sandboxed replays of the incident patterns Dashcam must flag |
 | `spikes/` | Phase 0 experiments: `eslogger`, `sockets` (libproc) and `nettop` |
 | `testdata/eslogger/` | Sanitized eslogger output per macOS version, for decoder tests |

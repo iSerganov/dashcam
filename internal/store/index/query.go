@@ -1,0 +1,199 @@
+package index
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/iSerganov/dashcam/internal/event"
+)
+
+// ErrNoSessions is returned by LatestSession when the index holds no session.
+var ErrNoSessions = errors.New("no sessions recorded")
+
+// Sort orders the events a Query returns.
+type Sort int
+
+// The orders of dashcam query --sort.
+const (
+	// SortTime orders by event time.
+	SortTime Sort = iota
+	// SortLevel orders by level, then score, then time.
+	SortLevel
+)
+
+// Query selects events the way dashcam query's options do. A zero field does not filter, and the
+// CLI applies its own defaults (last 24 hours, LOW and above) before building a Query.
+type Query struct {
+	// Since and Until bound the event time; Until is exclusive.
+	Since, Until time.Time
+	Session      string
+	Agent        string
+	Provider     string
+	// Model, Kind and Path are globs, such as "gpt-5*", "net.*" or "/Users/dev/.aws/*".
+	Model       string
+	Kind        string
+	Path        string
+	MinLevel    event.Level
+	Unexplained bool
+	Sort        Sort
+	// Ascending returns the oldest or least severe first; the default is newest or worst first.
+	Ascending bool
+	// Limit is the page size; 0 means DefaultLimit. A walk over every match, as dashcam query
+	// --all does, should use pages of a few thousand rows: a filter whose index does not give the
+	// order, such as Session, Agent or Model, sorts all its matches again for each page.
+	Limit int
+	// After continues from the last row of the previous page. It holds the row's SQLite rowid,
+	// which a full VACUUM can renumber, so a walk must not span one.
+	After *Row
+}
+
+// DefaultLimit is the page size of a Query whose Limit is 0, as for dashcam query --limit.
+const DefaultLimit = 50
+
+// Row is what the index holds about an event: enough to order and page it, and the location of
+// its full record in the segments.
+type Row struct {
+	ID      string
+	Time    time.Time
+	Level   event.Level
+	Score   int
+	Segment string
+	Offset  int64
+	rowid   int64
+}
+
+// Query returns the rows of the events q selects, in q's order. Paging is by keyset: a page
+// starts after the row in q.After, so pages never repeat or skip a row while inserts continue.
+func (ix *Index) Query(ctx context.Context, q Query) ([]Row, error) {
+	query, args := q.build()
+	rows, err := ix.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query events: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []Row
+	for rows.Next() {
+		var r Row
+		var ts int64
+		if err := rows.Scan(&r.rowid, &r.ID, &ts, &r.Level, &r.Score, &r.Segment, &r.Offset); err != nil {
+			return nil, fmt.Errorf("read event row: %w", err)
+		}
+		r.Time = time.Unix(0, ts).UTC()
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("query events: %w", err)
+	}
+	return out, nil
+}
+
+// LatestSession returns the ID of the session that started last, for dashcam query --session
+// latest. Of sessions that started at the same instant, it returns the one written last.
+func (ix *Index) LatestSession(ctx context.Context) (string, error) {
+	var id string
+	err := ix.db.QueryRowContext(ctx,
+		`SELECT id FROM sessions ORDER BY started_at DESC, rowid DESC LIMIT 1`).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNoSessions
+	}
+	if err != nil {
+		return "", fmt.Errorf("find latest session: %w", err)
+	}
+	return id, nil
+}
+
+func (q Query) build() (string, []any) {
+	where, args := q.withoutBoundsBehindCursor().filters()
+	if q.After != nil {
+		cond, after := q.keyset()
+		where, args = append(where, cond), append(args, after...)
+	}
+	var b strings.Builder
+	b.WriteString("SELECT rowid, id, ts, level, score, segment, offset FROM events")
+	if len(where) > 0 {
+		b.WriteString(" WHERE " + strings.Join(where, " AND "))
+	}
+	b.WriteString(" ORDER BY " + q.order() + " LIMIT ?")
+	limit := q.Limit
+	if limit == 0 {
+		limit = DefaultLimit
+	}
+	return b.String(), append(args, limit)
+}
+
+func (q Query) filters() ([]string, []any) {
+	var where []string
+	var args []any
+	add := func(cond string, arg ...any) {
+		where = append(where, cond)
+		args = append(args, arg...)
+	}
+	if !q.Since.IsZero() {
+		add("ts >= ?", q.Since.UnixNano())
+	}
+	if !q.Until.IsZero() {
+		add("ts < ?", q.Until.UnixNano())
+	}
+	for _, f := range []struct{ cond, value string }{
+		{"session_id = ?", q.Session}, {"agent = ?", q.Agent}, {"provider = ?", q.Provider},
+		{"model GLOB ?", q.Model}, {"kind GLOB ?", q.Kind}, {"path GLOB ?", q.Path},
+	} {
+		if f.value != "" {
+			add(f.cond, f.value)
+		}
+	}
+	if q.MinLevel > event.LevelInfo {
+		add("level >= ?", int(q.MinLevel))
+	}
+	if q.Unexplained {
+		add("tool_use_id IS NULL")
+	}
+	return where, args
+}
+
+// withoutBoundsBehindCursor drops the bound that the cursor is tighter than: Since for ascending
+// time pages, Until for descending ones, and MinLevel for ascending level pages. SQLite seeks by
+// one bound per side, and kept, the looser bound makes every page scan past all the earlier ones.
+func (q Query) withoutBoundsBehindCursor() Query {
+	switch {
+	case q.After == nil:
+	case q.Sort == SortTime && q.Ascending:
+		q.Since = time.Time{}
+	case q.Sort == SortTime:
+		q.Until = time.Time{}
+	case q.Ascending:
+		q.MinLevel = event.LevelInfo
+	}
+	return q
+}
+
+func (q Query) keyset() (string, []any) {
+	cmp := "<"
+	if q.Ascending {
+		cmp = ">"
+	}
+	a := q.After
+	if q.Sort == SortLevel {
+		return "(level, score, ts, rowid) " + cmp + " (?, ?, ?, ?)", []any{int(a.Level), a.Score, a.Time.UnixNano(), a.rowid}
+	}
+	return "(ts, rowid) " + cmp + " (?, ?)", []any{a.Time.UnixNano(), a.rowid}
+}
+
+func (q Query) order() string {
+	// The sort keys end in rowid, which every SQLite index already ends in, so breaking ties
+	// between equal times costs no extra sort.
+	keys := []string{"ts", "rowid"}
+	if q.Sort == SortLevel {
+		keys = []string{"level", "score", "ts", "rowid"}
+	}
+	dir := " DESC"
+	if q.Ascending {
+		dir = " ASC"
+	}
+	return strings.Join(keys, dir+", ") + dir
+}
