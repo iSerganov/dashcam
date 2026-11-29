@@ -47,7 +47,8 @@ func verify(ctx context.Context, out io.Writer, dataDir string) error {
 	}
 	v := chain.NewVerifier("", head)
 	records, segments, line, current := 0, 0, 0, ""
-	err = segment.Scan(filepath.Join(dataDir, eventsDir), func(seg string, l []byte) error {
+	err = segment.Scan(filepath.Join(dataDir, eventsDir), func(loc segment.Location, l []byte) error {
+		seg := loc.Segment
 		if seg != current {
 			segments, line, current = segments+1, 0, seg
 		}

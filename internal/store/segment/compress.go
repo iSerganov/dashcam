@@ -29,8 +29,8 @@ func (f segmentFile) fileName() string {
 }
 
 // Scan reads every record line in the store in dir, in write order, compressed segments included,
-// and calls fn with the segment name and the line, newline excluded. It changes nothing in dir.
-func Scan(dir string, fn func(segment string, line []byte) error) error {
+// and calls fn with the line's location and the line, newline excluded. It changes nothing in dir.
+func Scan(dir string, fn func(loc Location, line []byte) error) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("open store %s: %w", dir, err)
@@ -41,7 +41,9 @@ func Scan(dir string, fn func(segment string, line []byte) error) error {
 		return err
 	}
 	for _, f := range files {
-		err := readLines(root, f, func(line []byte) error { return fn(f.id.name(), line) })
+		err := readLines(root, f, func(offset int64, line []byte) error {
+			return fn(Location{Segment: f.id.name(), Offset: offset}, line)
+		})
 		if err != nil {
 			return fmt.Errorf("segment %s: %w", f.fileName(), err)
 		}
@@ -140,34 +142,43 @@ func writeCompressed(root *os.Root, src, dst string) error {
 	return errors.Join(err, out.Close())
 }
 
-func readLines(root *os.Root, f segmentFile, fn func(line []byte) error) error {
+func readLines(root *os.Root, f segmentFile, fn func(offset int64, line []byte) error) error {
 	file, err := root.Open(f.fileName())
 	if err != nil {
 		return err
 	}
 	defer func() { _ = file.Close() }()
-	var r io.Reader = file
-	if f.compressed {
-		dec, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1))
-		if err != nil {
-			return err
-		}
-		defer dec.Close()
-		r = dec
+	r, done, err := plainStream(file, f.compressed)
+	if err != nil {
+		return err
 	}
+	defer done()
 	lines := bufio.NewScanner(r)
 	lines.Buffer(make([]byte, 0, 64<<10), maxLineLen+1)
+	var offset int64
 	for lines.Scan() {
-		if err := fn(lines.Bytes()); err != nil {
+		if err := fn(offset, lines.Bytes()); err != nil {
 			return err
 		}
+		offset += int64(len(lines.Bytes())) + 1
 	}
 	return lines.Err()
 }
 
+func plainStream(file *os.File, compressed bool) (io.Reader, func(), error) {
+	if !compressed {
+		return file, func() {}, nil
+	}
+	dec, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1))
+	if err != nil {
+		return nil, nil, err
+	}
+	return dec, dec.Close, nil
+}
+
 func lastCompressedLine(root *os.Root, f segmentFile) ([]byte, error) {
 	var last []byte
-	err := readLines(root, f, func(line []byte) error {
+	err := readLines(root, f, func(_ int64, line []byte) error {
 		last = append(last[:0], line...)
 		return nil
 	})
