@@ -2,12 +2,12 @@ package main
 
 import (
 	"bytes"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/event/synth"
+	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
 	"github.com/iSerganov/dashcam/internal/store/index"
 	"github.com/iSerganov/dashcam/internal/store/segment"
@@ -38,7 +38,7 @@ func writeBenchStore(b *testing.B, dir string) {
 	b.Helper()
 	g := synth.New(1, time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
 	var clock time.Time
-	w, err := segment.Open(filepath.Join(dir, eventsDir), func() time.Time { return clock })
+	w, err := segment.Open(store.EventsDir(dir), func() time.Time { return clock })
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func writeBenchStore(b *testing.B, dir string) {
 		b.Fatal(err)
 	}
 
-	ix, err := index.Open(b.Context(), filepath.Join(dir, indexFile))
+	ix, err := index.Open(b.Context(), store.IndexPath(dir))
 	if err != nil {
 		b.Fatal(err)
 	}

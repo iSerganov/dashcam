@@ -102,7 +102,7 @@ var listQueries = []struct {
 		return page(s, 7*24*time.Hour, Query{MinLevel: event.LevelHigh, Sort: SortLevel})
 	}, false},
 	{"kind net.* since 30d order asc", func(s *benchStore) Query {
-		return page(s, 30*24*time.Hour, Query{Kind: "net.*", Ascending: true})
+		return page(s, 30*24*time.Hour, Query{Kind: kindNet, Ascending: true})
 	}, true},
 	{"path ~/.aws/* since 30d", func(s *benchStore) Query { return page(s, 30*24*time.Hour, Query{Path: "/Users/dev/.aws/*"}) }, false},
 	{"unexplained since 7d", func(s *benchStore) Query { return page(s, 7*24*time.Hour, Query{Unexplained: true}) }, false},
@@ -157,6 +157,11 @@ func BenchmarkQuery(b *testing.B) {
 			b.ReportMetric(float64(rows), "rows")
 		})
 	}
+	benchCounts(b, s)
+}
+
+func benchCounts(b *testing.B, s *benchStore) {
+	b.Helper()
 	for _, cq := range countQueries {
 		b.Run(cq.name, func(b *testing.B) {
 			q := Query{Since: time.Unix(0, s.lastTS-cq.since.Nanoseconds())}
@@ -183,6 +188,22 @@ func BenchmarkQuery(b *testing.B) {
 		}
 		b.ReportMetric(float64(len(sessions)), "rows")
 	})
+}
+
+func walk(b *testing.B, ix *Index, q Query) int {
+	b.Helper()
+	n := 0
+	for {
+		rows, err := ix.Query(b.Context(), q)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(rows) == 0 {
+			return n
+		}
+		n += len(rows)
+		q.After = &rows[len(rows)-1]
+	}
 }
 
 func queryPlan(b *testing.B, ix *Index, query string, args []any) string {
