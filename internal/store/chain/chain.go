@@ -85,6 +85,11 @@ func (s *Sealer) Seal(rec Record) ([]byte, error) {
 	return append(line, '\n'), nil
 }
 
+// Last returns the hash of the last record sealed, or the prev the Sealer was created with.
+func (s *Sealer) Last() string {
+	return s.prev
+}
+
 // Verifier checks the lines of a chain in the order they were written.
 type Verifier struct {
 	prev string

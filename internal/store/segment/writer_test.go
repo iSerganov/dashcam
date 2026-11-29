@@ -3,10 +3,13 @@ package segment
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,10 +48,10 @@ func (s *WriterSuite) TestLocationsPointAtTheStartOfEachLine() {
 	second := s.append(w, 1)
 	s.Require().NoError(w.Close())
 
-	data, err := fs.ReadFile(os.DirFS(s.dir), "events-2026112710.ndjson")
+	data, err := fs.ReadFile(os.DirFS(s.dir), seg(firstAt10))
 	s.Require().NoError(err)
 	for i, loc := range append(first, second...) {
-		s.Equal("events-2026112710.ndjson", loc.Segment)
+		s.Equal(seg(firstAt10), loc.Segment)
 		line, _, _ := bytes.Cut(data[loc.Offset:], []byte("\n"))
 		var ev event.Event
 		s.Require().NoError(json.Unmarshal(line, &ev))
@@ -56,34 +59,78 @@ func (s *WriterSuite) TestLocationsPointAtTheStartOfEachLine() {
 	}
 }
 
+const (
+	firstAt10  = "00000001-2026112710"
+	secondAt11 = "00000002-2026112711"
+)
+
 type step struct {
 	at          time.Time
 	reopenFirst bool
 }
 
-func (s *WriterSuite) TestChainContinuesAcrossBatchesHoursAndRestarts() {
-	cases := []struct {
-		name         string
-		steps        []step
-		emptySegment string
-		wantSegments int
-	}{
-		{"batches in one hour share a segment", []step{{hm(10, 58), false}, {hm(10, 59), false}}, "", 1},
-		{"batch in a new hour starts a segment linked to the last one", []step{{hm(10, 59), false}, {hm(11, 0), false}}, "", 2},
-		{"reopened store appends to the segment of the hour", []step{{hm(10, 58), false}, {hm(10, 59), true}}, "", 1},
-		{"reopened store links a new hour to the last record", []step{{hm(10, 59), false}, {hm(11, 0), true}}, "", 2},
-		{"reopened store skips an empty newest segment", []step{{hm(10, 59), false}, {hm(12, 0), true}}, "events-2026112711.ndjson", 3},
-		{"clock stepping back keeps writing to the newest segment", []step{{hm(11, 0), false}, {hm(10, 59), false}}, "", 1},
-		{"reopened store with a clock behind its newest segment appends to that segment", []step{{hm(11, 0), false}, {hm(10, 59), true}}, "", 1},
+type chainCase struct {
+	name         string
+	steps        []step
+	emptySegment string
+	want         []string
+}
+
+func chainCases() []chainCase {
+	return []chainCase{
+		{
+			name:  "batches in one hour share a segment",
+			steps: []step{{at: hm(10, 58)}, {at: hm(10, 59)}},
+			want:  []string{firstAt10},
+		},
+		{
+			name:  "batch in a new hour starts the next segment",
+			steps: []step{{at: hm(10, 59)}, {at: hm(11, 0)}},
+			want:  []string{firstAt10, secondAt11},
+		},
+		{
+			name:  "reopened store appends to the segment of the hour",
+			steps: []step{{at: hm(10, 58)}, {at: hm(10, 59), reopenFirst: true}},
+			want:  []string{firstAt10},
+		},
+		{
+			name:  "reopened store links a new hour to the last record",
+			steps: []step{{at: hm(10, 59)}, {at: hm(11, 0), reopenFirst: true}},
+			want:  []string{firstAt10, secondAt11},
+		},
+		{
+			name:         "reopened store skips an empty newest segment",
+			steps:        []step{{at: hm(10, 59)}, {at: hm(12, 0), reopenFirst: true}},
+			emptySegment: secondAt11,
+			want:         []string{firstAt10, secondAt11, "00000003-2026112712"},
+		},
+		{
+			name:  "clock stepping back starts a segment for its own hour",
+			steps: []step{{at: hm(11, 0)}, {at: hm(10, 59)}},
+			want:  []string{"00000001-2026112711", "00000002-2026112710"},
+		},
+		{
+			name:  "reopened store with a clock behind its newest segment starts a segment for its own hour",
+			steps: []step{{at: hm(11, 0)}, {at: hm(10, 59), reopenFirst: true}},
+			want:  []string{"00000001-2026112711", "00000002-2026112710"},
+		},
+		{
+			name:  "clock jumping ahead and back misnames only the batch written in between",
+			steps: []step{{at: hm(10, 0)}, {at: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}, {at: hm(10, 5)}},
+			want:  []string{firstAt10, "00000002-2099010100", "00000003-2026112710"},
+		},
 	}
-	for _, c := range cases {
+}
+
+func (s *WriterSuite) TestChainContinuesAcrossBatchesHoursAndRestarts() {
+	for _, c := range chainCases() {
 		s.Run(c.name, func() {
 			w := s.open()
 			for _, st := range c.steps {
 				if st.reopenFirst {
 					s.Require().NoError(w.Close())
 					if c.emptySegment != "" {
-						s.Require().NoError(os.WriteFile(filepath.Join(s.dir, c.emptySegment), nil, fileMode))
+						s.Require().NoError(os.WriteFile(filepath.Join(s.dir, seg(c.emptySegment)), nil, fileMode))
 					}
 					w = s.open()
 				}
@@ -92,20 +139,111 @@ func (s *WriterSuite) TestChainContinuesAcrossBatchesHoursAndRestarts() {
 			}
 			s.Require().NoError(w.Close())
 
-			names, err := segments(s.dir)
-			s.Require().NoError(err)
-			s.Len(names, c.wantSegments)
-			s.Equal(3*len(c.steps), s.verifyStore(names))
+			s.Equal(segs(c.want...), s.segmentFiles())
+			s.Equal(3*len(c.steps), s.verifyStore())
 		})
 	}
 }
 
-func (s *WriterSuite) TestOpenRefusesASegmentEndingInAPartialLine() {
+func (s *WriterSuite) TestOpenCutsAPartialLastLineAndContinuesTheChain() {
+	cases := []struct {
+		name      string
+		partialIn string
+		reopenAt  time.Time
+		want      []string
+	}{
+		{
+			name:      "partial line after complete lines is cut",
+			partialIn: firstAt10,
+			reopenAt:  hm(10, 30),
+			want:      []string{firstAt10},
+		},
+		{
+			name:      "segment holding only a partial line is cut to empty",
+			partialIn: secondAt11,
+			reopenAt:  hm(11, 30),
+			want:      []string{firstAt10, secondAt11},
+		},
+	}
 	partial := []byte(`{"record_type":"event","id":"01JDX7Q8T2B3`)
-	s.Require().NoError(os.WriteFile(filepath.Join(s.dir, "events-2026112710.ndjson"), partial, fileMode))
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			w := s.open()
+			s.append(w, 2)
+			s.Require().NoError(w.Close())
+			f, err := os.OpenFile(filepath.Join(s.dir, seg(c.partialIn)), os.O_WRONLY|os.O_CREATE|os.O_APPEND, fileMode)
+			s.Require().NoError(err)
+			_, err = f.Write(partial)
+			s.Require().NoError(errors.Join(err, f.Close()))
 
+			s.clock = c.reopenAt
+			w = s.open()
+			s.Equal(int64(len(partial)), w.Dropped())
+			s.append(w, 1)
+			s.Require().NoError(w.Close())
+
+			s.Equal(segs(c.want...), s.segmentFiles())
+			s.Equal(3, s.verifyStore())
+		})
+	}
+}
+
+func (s *WriterSuite) TestOpenIgnoresFilesThatAreNotSegments() {
+	for _, name := range []string{"events-old.ndjson", "events-2026112710.ndjson", "events-1-2026112710.ndjson", "notes.txt"} {
+		s.Require().NoError(os.WriteFile(filepath.Join(s.dir, name), []byte("not a record\n"), fileMode))
+	}
+	w := s.open()
+	locs := s.append(w, 1)
+	s.Require().NoError(w.Close())
+
+	s.Equal(seg(firstAt10), locs[0].Segment)
+}
+
+func (s *WriterSuite) TestOpenFindsSegmentsInAFolderWhoseNameHasGlobCharacters() {
+	s.dir = filepath.Join(s.dir, "store[1]")
+	for range 2 {
+		w := s.open()
+		s.append(w, 1)
+		s.Require().NoError(w.Close())
+	}
+	s.Equal(2, s.verifyStore())
+}
+
+func (s *WriterSuite) TestOpenRefusesASecondWriterUntilTheFirstCloses() {
+	w := s.open()
 	_, err := Open(s.dir, s.now)
-	s.ErrorIs(err, ErrPartialLine)
+	s.Require().ErrorIs(err, ErrLocked)
+	s.Require().NoError(w.Close())
+
+	s.Require().NoError(s.open().Close())
+}
+
+func (s *WriterSuite) TestAppendRefusesALineOverTheLimitAndKeepsTheChain() {
+	w := s.open()
+	s.append(w, 1)
+	big := &event.Event{
+		RecordType: event.RecordTypeEvent, ID: eventID(99), Time: s.clock, Kind: event.KindFileWrite,
+		Intent: &event.Intent{Tool: "Write", Input: strings.Repeat("x", maxLineLen)},
+	}
+	_, err := w.Append(big)
+	s.Require().ErrorIs(err, ErrTooLong)
+	s.append(w, 1)
+	s.Require().NoError(w.Close())
+
+	s.Equal(2, s.verifyStore())
+}
+
+func (s *WriterSuite) TestAppendKeepsFailingAfterAWriteItCouldNotCutBack() {
+	w := s.open()
+	s.append(w, 1)
+	s.Require().NoError(w.file.Close())
+	rec := &event.Event{RecordType: event.RecordTypeEvent, ID: eventID(99), Time: s.clock}
+
+	_, first := w.Append(rec)
+	s.Require().ErrorIs(first, os.ErrClosed)
+	_, second := w.Append(rec)
+	s.Equal(first, second)
+	s.Require().Error(w.Close())
 }
 
 func (s *WriterSuite) open() *Writer {
@@ -129,10 +267,24 @@ func (s *WriterSuite) append(w *Writer, n int) []Location {
 	return locs
 }
 
-func (s *WriterSuite) verifyStore(names []string) int {
+var segmentFile = regexp.MustCompile(`^events-\d{8}-\d{10}\.ndjson$`)
+
+func (s *WriterSuite) segmentFiles() []string {
+	entries, err := os.ReadDir(s.dir)
+	s.Require().NoError(err)
+	var names []string
+	for _, e := range entries {
+		if segmentFile.MatchString(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+func (s *WriterSuite) verifyStore() int {
 	v := chain.NewVerifier(chain.Genesis)
 	count := 0
-	for _, name := range names {
+	for _, name := range s.segmentFiles() {
 		data, err := fs.ReadFile(os.DirFS(s.dir), name)
 		s.Require().NoError(err)
 		for line := range bytes.Lines(data) {
@@ -149,4 +301,16 @@ func hm(hour, minute int) time.Time {
 
 func eventID(n int) string {
 	return fmt.Sprintf("01JDX7Q8T2B3C4D5E6F7G8%04d", n)
+}
+
+func seg(seqAndHour string) string {
+	return "events-" + seqAndHour + ".ndjson"
+}
+
+func segs(seqsAndHours ...string) []string {
+	names := make([]string, len(seqsAndHours))
+	for i, sh := range seqsAndHours {
+		names[i] = seg(sh)
+	}
+	return names
 }
