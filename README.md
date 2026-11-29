@@ -50,6 +50,7 @@ and the Phase 0 spikes.
 | Lint | `make lint` |
 | Benchmarks | `make bench` |
 | Store benchmark (1M events, about 30 s) | `make bench.store` |
+| Write 1M events to segments, then time `dashcam verify` (about 30 s) | `make bench.verify` |
 | eslogger cost: rate, agent share and CPU (root) | `make spike.eslogger` |
 | Record eslogger fixtures for this macOS (root) | `make fixtures.eslogger` |
 | Socket polling of agent process trees | `make spike.sockets` |
