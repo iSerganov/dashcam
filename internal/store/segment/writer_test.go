@@ -290,7 +290,7 @@ func (s *WriterSuite) segmentFiles() []string {
 }
 
 func (s *WriterSuite) verifyStore() int {
-	v := chain.NewVerifier(chain.Genesis)
+	v := chain.NewVerifier(chain.Genesis, "")
 	count := 0
 	s.Require().NoError(Scan(s.dir, func(segment string, line []byte) error {
 		if err := v.Check(line); err != nil {

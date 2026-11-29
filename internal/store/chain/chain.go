@@ -7,7 +7,7 @@
 //
 // Verifier.Check catches a line that was edited, deleted or moved, as long as the lines after it
 // were left alone. Lines deleted or rewritten at the end leave a shorter chain that still checks,
-// so Verifier.End compares the chain's last hash with a head kept outside the segments. The hashes
+// so Verifier.End checks that the chain reaches a head kept outside the segments. The hashes
 // are not keyed: whoever can write both the segments and the head can rewrite the history.
 //
 // Hashing works on the line's bytes, not on decoded fields, so a field added in a later schema
@@ -92,14 +92,24 @@ func (s *Sealer) Last() string {
 
 // Verifier checks the lines of a chain in the order they were written.
 type Verifier struct {
-	prev string
-	sha  hash.Hash
+	prev      string
+	anchor    string
+	head      string
+	afterHead int
+	sha       hash.Hash
 }
 
 // NewVerifier returns a Verifier whose first line must link to anchor. An empty anchor accepts
-// whatever the first line links to, as when retention has dropped the segments before it.
-func NewVerifier(anchor string) *Verifier {
-	return &Verifier{prev: anchor, sha: sha256.New()}
+// whatever the first line links to, as when retention has dropped the segments before it. head
+// is the newest record's hash as kept outside the segments, which End checks the chain reaches.
+func NewVerifier(anchor, head string) *Verifier {
+	return &Verifier{prev: anchor, anchor: anchor, head: head, afterHead: -1, sha: sha256.New()}
+}
+
+// Anchor returns the hash the first line links to: Genesis for a store that still holds its
+// first segment.
+func (v *Verifier) Anchor() string {
+	return v.anchor
 }
 
 // Check verifies one line, with or without its newline, and moves the chain on to it.
@@ -122,17 +132,27 @@ func (v *Verifier) Check(line []byte) error {
 	if !bytes.Equal(want[:], sl.digest()) {
 		return ErrBadHash
 	}
+	if v.anchor == "" {
+		v.anchor = string(sl.prev)
+	}
 	v.prev = sl.hash()
+	switch {
+	case v.prev == v.head:
+		v.afterHead = 0
+	case v.afterHead >= 0:
+		v.afterHead++
+	}
 	return nil
 }
 
-// End checks that the last line checked has the hash head, the newest record's hash as kept
-// outside the segments.
-func (v *Verifier) End(head string) error {
-	if v.prev != head {
-		return fmt.Errorf("%w: ends at %q, want %q", ErrHeadMismatch, v.prev, head)
+// End checks that the chain reached the head, and returns how many lines came after it. Those
+// are records written to the segments whose head was not recorded yet, as when a crash came
+// between the two writes. A chain that never reached the head lost lines at its end.
+func (v *Verifier) End() (int, error) {
+	if v.afterHead < 0 {
+		return 0, fmt.Errorf("%w: ends at %q, never reached %q", ErrHeadMismatch, v.prev, v.head)
 	}
-	return nil
+	return v.afterHead, nil
 }
 
 // HashOf returns the hash at the end of a sealed line, with or without its newline. It does not

@@ -79,15 +79,21 @@ func (s *ChainSuite) TestSealRefusesARecordWhoseChainFieldsAreNotLast() {
 	}
 }
 
-func (s *ChainSuite) TestEndComparesTheLastHashWithTheHead() {
+func (s *ChainSuite) TestEndChecksThatTheChainReachesTheHead() {
 	cases := []struct {
-		name    string
-		tamper  func(lines [][]byte) [][]byte
-		wantErr error
+		name      string
+		tamper    func(lines [][]byte) [][]byte
+		wantErr   error
+		wantAfter int
 	}{
 		{
 			name:   "untouched chain ends at the head",
 			tamper: func(lines [][]byte) [][]byte { return lines },
+		},
+		{
+			name:      "lines written after the head was recorded are counted, not refused",
+			tamper:    func(lines [][]byte) [][]byte { return append(lines, s.sealAfter(lines)...) },
+			wantAfter: 2,
 		},
 		{
 			name:    "deleted last line ends before the head",
@@ -97,10 +103,7 @@ func (s *ChainSuite) TestEndComparesTheLastHashWithTheHead() {
 		{
 			name: "last line replaced by a resealed record ends elsewhere",
 			tamper: func(lines [][]byte) [][]byte {
-				resealed := NewSealer(s.hashOf(lines[len(lines)-2]))
-				line, err := resealed.Seal(&event.Event{RecordType: event.RecordTypeEvent, ID: "forged", Time: ts})
-				s.Require().NoError(err)
-				return append(lines[:len(lines)-1], line)
+				return append(lines[:len(lines)-1], s.sealAfter(lines[:len(lines)-1])...)
 			},
 			wantErr: ErrHeadMismatch,
 		},
@@ -108,11 +111,13 @@ func (s *ChainSuite) TestEndComparesTheLastHashWithTheHead() {
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			lines := s.seal(records())
-			head := s.hashOf(lines[len(lines)-1])
-			v := NewVerifier(Genesis)
+			v := NewVerifier(Genesis, s.hashOf(lines[len(lines)-1]))
 			_, err := checkAll(v, c.tamper(lines))
 			s.Require().NoError(err)
-			s.ErrorIs(v.End(head), c.wantErr)
+			after, err := v.End()
+			s.Require().ErrorIs(err, c.wantErr)
+			s.Equal(c.wantAfter, after)
+			s.Equal(Genesis, v.Anchor())
 		})
 	}
 }
@@ -203,7 +208,7 @@ func contentCases() []verifierCase {
 func (s *ChainSuite) TestVerifier() {
 	for _, c := range append(linkCases(), contentCases()...) {
 		s.Run(c.name, func() {
-			at, err := checkAll(NewVerifier(c.anchor), c.tamper(s.seal(records())))
+			at, err := checkAll(NewVerifier(c.anchor, ""), c.tamper(s.seal(records())))
 			if c.wantErr == nil {
 				s.NoError(err)
 				return
@@ -238,4 +243,16 @@ func checkAll(v *Verifier, lines [][]byte) (int, error) {
 		}
 	}
 	return -1, nil
+}
+
+func (s *ChainSuite) sealAfter(lines [][]byte) [][]byte {
+	sealer := NewSealer(s.hashOf(lines[len(lines)-1]))
+	ids := []string{"forged-1", "forged-2"}
+	sealed := make([][]byte, 0, len(ids))
+	for _, id := range ids {
+		line, err := sealer.Seal(&event.Event{RecordType: event.RecordTypeEvent, ID: id, Time: ts})
+		s.Require().NoError(err)
+		sealed = append(sealed, line)
+	}
+	return sealed
 }

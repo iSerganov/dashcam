@@ -58,6 +58,19 @@ func Open(ctx context.Context, path string) (*Index, error) {
 	return &Index{db: db}, nil
 }
 
+// OpenReadOnly opens an existing index for reading. It never creates or changes the file, so
+// dashcam can read the index that dashcamd writes.
+func OpenReadOnly(ctx context.Context, path string) (*Index, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, fmt.Errorf("open index %s: %w", path, err)
+	}
+	if err := checkVersion(ctx, db); err != nil {
+		return nil, errors.Join(fmt.Errorf("open index %s: %w", path, err), db.Close())
+	}
+	return &Index{db: db}, nil
+}
+
 func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, schemaSQL); err != nil {
 		return fmt.Errorf("create schema: %w", err)
@@ -67,6 +80,10 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		strconv.Itoa(SchemaVersion)); err != nil {
 		return fmt.Errorf("record schema version: %w", err)
 	}
+	return checkVersion(ctx, db)
+}
+
+func checkVersion(ctx context.Context, db *sql.DB) error {
 	var stored string
 	if err := db.QueryRowContext(ctx,
 		`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&stored); err != nil {
