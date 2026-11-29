@@ -1,6 +1,8 @@
 // Package segment keeps the store's record of truth: hash-chained NDJSON lines in segment files
 // named events-SSSSSSSS-YYYYMMDDHH.ndjson. The sequence number S puts the segments in write order,
 // so a plain name sort reads the chain from the start, and H is the UTC hour the segment began in.
+// Once the Writer moves on to the next segment, the closed one is replaced by its zstd copy,
+// events-SSSSSSSS-YYYYMMDDHH.ndjson.zst. Only the newest segment stays plain.
 package segment
 
 import (
@@ -8,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"slices"
 	"strconv"
@@ -73,20 +74,21 @@ func (id segmentID) name() string {
 	return fmt.Sprintf("%s%0*d-%s%s", namePrefix, seqDigits, id.seq, id.hour, plainExt)
 }
 
-// parseName reads a segment file name. Writing the result back must give the same name, which
-// refuses any other prefix, suffix, width or spelling of the numbers.
-func parseName(name string) (segmentID, bool) {
-	rest := strings.TrimSuffix(strings.TrimPrefix(name, namePrefix), plainExt)
+// parseName reads a segment file name, plain or compressed. Writing the result back must give the
+// same name, which refuses any other prefix, suffix, width or spelling of the numbers.
+func parseName(name string) (segmentFile, bool) {
+	plain, compressed := strings.CutSuffix(name, zstExt)
+	rest := strings.TrimSuffix(strings.TrimPrefix(plain, namePrefix), plainExt)
 	seq, hour, _ := strings.Cut(rest, "-")
 	n, err := strconv.Atoi(seq)
 	if err != nil {
-		return segmentID{}, false
+		return segmentFile{}, false
 	}
 	if _, err := time.Parse(hourLayout, hour); err != nil {
-		return segmentID{}, false
+		return segmentFile{}, false
 	}
 	id := segmentID{seq: n, hour: hour}
-	return id, id.name() == name
+	return segmentFile{id: id, compressed: compressed}, id.name() == plain
 }
 
 // Open opens the store in dir, creating dir if needed. now picks the segment of each batch. The
@@ -105,6 +107,12 @@ func Open(dir string, now func() time.Time) (*Writer, error) {
 		return nil, errors.Join(err, w.Close())
 	}
 	return w, nil
+}
+
+// Head returns the hash of the newest record in the store, the head that index.InsertEvents
+// records after each batch.
+func (w *Writer) Head() string {
+	return w.prev
 }
 
 // Dropped returns how many bytes of partial lines Open cut from the end of the segments, so the
@@ -168,14 +176,14 @@ func (w *Writer) load() error {
 		return err
 	}
 	w.lock = lock
-	ids, err := segments(w.root)
+	files, err := finishCompression(w.root)
 	if err != nil {
 		return err
 	}
-	if len(ids) > 0 {
-		w.newest = ids[len(ids)-1]
+	if len(files) > 0 {
+		w.newest = files[len(files)-1].id
 	}
-	w.prev, w.dropped, err = lastHash(w.root, ids)
+	w.prev, w.dropped, err = lastHash(w.root, files)
 	return err
 }
 
@@ -210,31 +218,43 @@ func (w *Writer) useSegment(hour string) error {
 	if w.file != nil && hour == w.newest.hour {
 		return nil
 	}
-	next := w.newest
+	prev, next := w.newest, w.newest
 	if hour != next.hour {
 		next = segmentID{seq: next.seq + 1, hour: hour}
 	}
 	if err := w.closeSegment(); err != nil {
 		return err
 	}
-	name := next.name()
-	f, err := w.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, fileMode)
+	f, size, err := openSegment(w.root, next.name())
 	if err != nil {
-		return fmt.Errorf("open segment: %w", err)
+		return err
 	}
-	info, err := f.Stat()
-	if err == nil && info.Size() == 0 {
-		err = w.syncDir()
+	w.file, w.name, w.size, w.newest = f, next.name(), size, next
+	// The next segment is open before the closed one is compressed, so the newest segment is
+	// always plain. A failed compression is finished by the next Open.
+	if prev.hour != "" && prev != next {
+		return compress(w.root, prev)
 	}
-	if err != nil {
-		return errors.Join(fmt.Errorf("segment %s: %w", name, err), f.Close())
-	}
-	w.file, w.name, w.size, w.newest = f, name, info.Size(), next
 	return nil
 }
 
-func (w *Writer) syncDir() error {
-	dir, err := w.root.Open(".")
+func openSegment(root *os.Root, name string) (*os.File, int64, error) {
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, fileMode)
+	if err != nil {
+		return nil, 0, fmt.Errorf("open segment: %w", err)
+	}
+	info, err := f.Stat()
+	if err == nil && info.Size() == 0 {
+		err = syncDir(root)
+	}
+	if err != nil {
+		return nil, 0, errors.Join(fmt.Errorf("segment %s: %w", name, err), f.Close())
+	}
+	return f, info.Size(), nil
+}
+
+func syncDir(root *os.Root) error {
+	dir, err := root.Open(".")
 	if err != nil {
 		return err
 	}
@@ -277,29 +297,20 @@ func lockStore(root *os.Root) (*os.File, error) {
 	return f, nil
 }
 
-// segments lists the segment files in write order: fs.ReadDir sorts by name, and the fixed-width
-// sequence number leads the name.
-func segments(root *os.Root) ([]segmentID, error) {
-	entries, err := fs.ReadDir(root.FS(), ".")
-	if err != nil {
-		return nil, fmt.Errorf("list segments: %w", err)
-	}
-	var ids []segmentID
-	for _, e := range entries {
-		if id, ok := parseName(e.Name()); ok && e.Type().IsRegular() {
-			ids = append(ids, id)
-		}
-	}
-	return ids, nil
-}
-
-func lastHash(root *os.Root, ids []segmentID) (string, int64, error) {
+func lastHash(root *os.Root, files []segmentFile) (string, int64, error) {
 	var dropped int64
-	for _, id := range slices.Backward(ids) {
-		line, cut, err := lastLine(root, id.name())
+	for _, f := range slices.Backward(files) {
+		var line []byte
+		var cut int64
+		var err error
+		if f.compressed {
+			line, err = lastCompressedLine(root, f)
+		} else {
+			line, cut, err = lastLine(root, f.id.name())
+		}
 		dropped += cut
 		if err != nil {
-			return "", dropped, fmt.Errorf("segment %s: %w", id.name(), err)
+			return "", dropped, fmt.Errorf("segment %s: %w", f.fileName(), err)
 		}
 		if line != nil {
 			hash, err := chain.HashOf(line)

@@ -22,6 +22,8 @@ import (
 // SchemaVersion is the index layout this package reads and writes.
 const SchemaVersion = 1
 
+const headKey = "chain_head"
+
 // ErrSchemaVersion is returned when an index file was written with a different schema version.
 var ErrSchemaVersion = errors.New("index schema version mismatch")
 
@@ -81,8 +83,10 @@ func (ix *Index) Close() error {
 	return ix.db.Close()
 }
 
-// InsertEvents adds entries in one transaction, which is how dashcamd batches its writes.
-func (ix *Index) InsertEvents(ctx context.Context, entries []Entry) error {
+// InsertEvents adds entries in one transaction, which is how dashcamd batches its writes. In the
+// same transaction it records head, the hash of the last record the batch wrote to the segments,
+// as the chain head that verifying the segments ends at.
+func (ix *Index) InsertEvents(ctx context.Context, entries []Entry, head string) error {
 	return ix.inTx(ctx, func(tx *sql.Tx) error {
 		stmt, err := tx.PrepareContext(ctx, `INSERT INTO events
 			(id, ts, session_id, agent, provider, model, kind, level, score,
@@ -98,8 +102,25 @@ func (ix *Index) InsertEvents(ctx context.Context, entries []Entry) error {
 				return fmt.Errorf("insert event %s: %w", e.Event.ID, err)
 			}
 		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, headKey, head); err != nil {
+			return fmt.Errorf("record chain head: %w", err)
+		}
 		return nil
 	})
+}
+
+// Head returns the chain head recorded by the last InsertEvents, or "" before the first one.
+func (ix *Index) Head(ctx context.Context) (string, error) {
+	var head string
+	err := ix.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, headKey).Scan(&head)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read chain head: %w", err)
+	}
+	return head, nil
 }
 
 // UpsertSession writes a session summary, replacing any earlier summary of the same session.

@@ -62,7 +62,7 @@ func insertBatch(ix *Index, g *synth.Generator, offset int) (*event.Event, error
 	for i := range entries {
 		entries[i] = Entry{Event: g.Next(), Segment: "bench.ndjson", Offset: int64(offset+i) * 600}
 	}
-	return entries[len(entries)-1].Event, ix.InsertEvents(context.Background(), entries)
+	return entries[len(entries)-1].Event, ix.InsertEvents(context.Background(), entries, entries[len(entries)-1].Event.Hash)
 }
 
 func BenchmarkInsert(b *testing.B) {

@@ -267,16 +267,24 @@ func (s *WriterSuite) append(w *Writer, n int) []Location {
 	return locs
 }
 
-var segmentFile = regexp.MustCompile(`^events-\d{8}-\d{10}\.ndjson$`)
+var storeFile = regexp.MustCompile(`^events-\d{8}-\d{10}\.ndjson(\.zst)?(\.tmp)?$`)
 
-func (s *WriterSuite) segmentFiles() []string {
+func (s *WriterSuite) storeFiles() []string {
 	entries, err := os.ReadDir(s.dir)
 	s.Require().NoError(err)
 	var names []string
 	for _, e := range entries {
-		if segmentFile.MatchString(e.Name()) {
+		if storeFile.MatchString(e.Name()) {
 			names = append(names, e.Name())
 		}
+	}
+	return names
+}
+
+func (s *WriterSuite) segmentFiles() []string {
+	names := s.storeFiles()
+	for i, name := range names {
+		names[i] = strings.TrimSuffix(name, zstExt)
 	}
 	return names
 }
@@ -284,14 +292,13 @@ func (s *WriterSuite) segmentFiles() []string {
 func (s *WriterSuite) verifyStore() int {
 	v := chain.NewVerifier(chain.Genesis)
 	count := 0
-	for _, name := range s.segmentFiles() {
-		data, err := fs.ReadFile(os.DirFS(s.dir), name)
-		s.Require().NoError(err)
-		for line := range bytes.Lines(data) {
-			s.Require().NoError(v.Check(line), "%s line %d", name, count)
-			count++
+	s.Require().NoError(Scan(s.dir, func(segment string, line []byte) error {
+		if err := v.Check(line); err != nil {
+			return fmt.Errorf("%s, record %d: %w", segment, count, err)
 		}
-	}
+		count++
+		return nil
+	}))
 	return count
 }
 
