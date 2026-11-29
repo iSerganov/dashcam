@@ -1,0 +1,81 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/store/index"
+	"github.com/iSerganov/dashcam/internal/store/segment"
+)
+
+// ErrIndexMismatch is returned when an index row points at a record that is not its event, which
+// means the index no longer matches the segments and must be rebuilt.
+var ErrIndexMismatch = errors.New("index does not match the segments")
+
+// Reader answers queries with full records: the index finds the events, and the segments hold
+// them. It only reads, so dashcam can use it while dashcamd writes, and an admin can use it on a
+// store they cannot write.
+type Reader struct {
+	ix       *index.Index
+	segments *segment.Reader
+}
+
+// Page is one page of events, and where the next page starts.
+type Page struct {
+	Events []*event.Event
+	// Next is the index.Query.After of the next page, or nil when this page is the last.
+	Next *index.Row
+}
+
+// OpenReader opens the store in dataDir for reading.
+func OpenReader(ctx context.Context, dataDir string) (*Reader, error) {
+	ix, err := index.OpenReadOnly(ctx, IndexPath(dataDir))
+	if err != nil {
+		return nil, err
+	}
+	segments, err := segment.NewReader(EventsDir(dataDir))
+	if err != nil {
+		return nil, errors.Join(err, ix.Close())
+	}
+	return &Reader{ix: ix, segments: segments}, nil
+}
+
+// Close releases the index and the segments.
+func (r *Reader) Close() error {
+	return errors.Join(r.ix.Close(), r.segments.Close())
+}
+
+// Events returns the page of events q selects, with each event's full record from the segments.
+func (r *Reader) Events(ctx context.Context, q index.Query) (Page, error) {
+	rows, err := r.ix.Query(ctx, q)
+	if err != nil {
+		return Page{}, err
+	}
+	locs := make([]segment.Location, len(rows))
+	for i, row := range rows {
+		locs[i] = segment.Location{Segment: row.Segment, Offset: row.Offset}
+	}
+	lines, err := r.segments.Read(locs)
+	if err != nil {
+		return Page{}, err
+	}
+
+	page := Page{Events: make([]*event.Event, len(rows))}
+	for i, line := range lines {
+		ev := &event.Event{}
+		if err := json.Unmarshal(line, ev); err != nil {
+			return Page{}, fmt.Errorf("decode record of event %s: %w", rows[i].ID, err)
+		}
+		if ev.ID != rows[i].ID {
+			return Page{}, fmt.Errorf("%w: row of event %s points at record %s", ErrIndexMismatch, rows[i].ID, ev.ID)
+		}
+		page.Events[i] = ev
+	}
+	if q.Limit > 0 && len(rows) == q.Limit {
+		page.Next = &rows[len(rows)-1]
+	}
+	return page, nil
+}

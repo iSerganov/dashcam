@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
 	"github.com/iSerganov/dashcam/internal/store/index"
 	"github.com/iSerganov/dashcam/internal/store/segment"
@@ -70,7 +71,7 @@ func (s *VerifySuite) TestVerify() {
 		},
 		{
 			name:    "store without an index is refused",
-			tamper:  func(string) { s.Require().NoError(os.Remove(filepath.Join(s.dir, indexFile))) },
+			tamper:  func(string) { s.Require().NoError(os.Remove(store.IndexPath(s.dir))) },
 			wantErr: errNoIndex,
 		},
 	}
@@ -89,9 +90,9 @@ func (s *VerifySuite) TestVerify() {
 }
 
 func (s *VerifySuite) buildStore(unindexed int) string {
-	w, err := segment.Open(filepath.Join(s.dir, eventsDir), func() time.Time { return s.clock })
+	w, err := segment.Open(store.EventsDir(s.dir), func() time.Time { return s.clock })
 	s.Require().NoError(err)
-	ix, err := index.Open(s.T().Context(), filepath.Join(s.dir, indexFile))
+	ix, err := index.Open(s.T().Context(), store.IndexPath(s.dir))
 	s.Require().NoError(err)
 
 	var newest string
@@ -137,13 +138,13 @@ func (s *VerifySuite) runVerify() (string, error) {
 }
 
 func (s *VerifySuite) read(segment string) []byte {
-	data, err := fs.ReadFile(os.DirFS(filepath.Join(s.dir, eventsDir)), segment)
+	data, err := fs.ReadFile(os.DirFS(store.EventsDir(s.dir)), segment)
 	s.Require().NoError(err)
 	return data
 }
 
 func (s *VerifySuite) write(segment string, data []byte) {
-	s.Require().NoError(os.WriteFile(filepath.Join(s.dir, eventsDir, segment), data, 0o600))
+	s.Require().NoError(os.WriteFile(filepath.Join(store.EventsDir(s.dir), segment), data, 0o600))
 }
 
 func eventID(n int) string {

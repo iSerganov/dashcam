@@ -1,0 +1,189 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/suite"
+
+	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/store/chain"
+	"github.com/iSerganov/dashcam/internal/store/index"
+	"github.com/iSerganov/dashcam/internal/store/segment"
+)
+
+type ReaderSuite struct {
+	suite.Suite
+
+	dir      string
+	appended []*event.Event
+}
+
+func TestReaderSuite(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(ReaderSuite))
+}
+
+func (s *ReaderSuite) SetupTest() {
+	s.dir = s.T().TempDir()
+	s.appended = nil
+}
+
+func (s *ReaderSuite) SetupSubTest() {
+	s.SetupTest()
+}
+
+func (s *ReaderSuite) TestEventsReturnsFullRecordsInQueryOrder() {
+	s.write()()
+
+	page := s.events(index.Query{Ascending: true})
+	s.Equal(s.appended, page.Events)
+	s.Nil(page.Next)
+}
+
+func (s *ReaderSuite) TestEventsPagesFollowNext() {
+	s.write()()
+
+	var got []string
+	q := index.Query{Ascending: true, Limit: 2}
+	for range len(s.appended) + 1 {
+		page := s.events(q)
+		for _, ev := range page.Events {
+			got = append(got, ev.ID)
+		}
+		if page.Next == nil {
+			break
+		}
+		q.After = page.Next
+	}
+	s.Equal(s.ids(), got)
+}
+
+func (s *ReaderSuite) TestEventsRefusesAnIndexRowThatPointsAtAnotherRecord() {
+	s.write()()
+	ix, err := index.Open(s.T().Context(), IndexPath(s.dir))
+	s.Require().NoError(err)
+	ghost := &event.Event{ID: "ghost", Time: s.appended[0].Time, Kind: event.KindProcExec, Hash: "sha256:ghost"}
+	first := s.locate(s.appended[0].ID)
+	s.Require().NoError(ix.InsertEvents(s.T().Context(), []index.Entry{{Event: ghost, Segment: first.Segment, Offset: first.Offset}}, ghost.Hash))
+	s.Require().NoError(ix.Close())
+
+	r := s.open()
+	defer func() { s.Require().NoError(r.Close()) }()
+	_, err = r.Events(s.T().Context(), index.Query{})
+	s.Require().ErrorIs(err, ErrIndexMismatch)
+}
+
+func (s *ReaderSuite) TestReaderWorksOnAStoreItCannotWrite() {
+	cases := []struct {
+		name    string
+		running bool
+	}{
+		{"while the writer has the store open", true},
+		{"after the writer closed and SQLite removed its WAL files", false},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			closeWriter := s.write()
+			if !c.running {
+				closeWriter()
+			}
+			s.makeReadOnly()
+
+			s.Equal(s.ids(), idsOf(s.events(index.Query{Ascending: true}).Events))
+			if c.running {
+				closeWriter()
+			}
+		})
+	}
+}
+
+func (s *ReaderSuite) write() func() {
+	// Three events in each of two hours, so the first hour's segment is compressed.
+	clock := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	w, err := segment.Open(EventsDir(s.dir), func() time.Time { return clock })
+	s.Require().NoError(err)
+	ix, err := index.Open(s.T().Context(), IndexPath(s.dir))
+	s.Require().NoError(err)
+	for _, hour := range []int{10, 11} {
+		clock = time.Date(2026, 11, 27, hour, 0, 0, 0, time.UTC)
+		evs := make([]*event.Event, 3)
+		recs := make([]chain.Record, len(evs))
+		for i := range evs {
+			evs[i] = &event.Event{RecordType: event.RecordTypeEvent, ID: fmt.Sprintf("e%02d%d", hour, i),
+				Time: clock.Add(time.Duration(i) * time.Second), Kind: event.KindFileRead}
+			recs[i] = evs[i]
+		}
+		locs, err := w.Append(recs...)
+		s.Require().NoError(err)
+		entries := make([]index.Entry, len(evs))
+		for i, ev := range evs {
+			entries[i] = index.Entry{Event: ev, Segment: locs[i].Segment, Offset: locs[i].Offset}
+		}
+		s.Require().NoError(ix.InsertEvents(s.T().Context(), entries, w.Head()))
+		s.appended = append(s.appended, evs...)
+	}
+	return func() { s.Require().NoError(errors.Join(w.Close(), ix.Close())) }
+}
+
+func (s *ReaderSuite) makeReadOnly() {
+	for _, dir := range []string{EventsDir(s.dir), s.dir} {
+		entries, err := os.ReadDir(dir)
+		s.Require().NoError(err)
+		for _, e := range entries {
+			if e.Type().IsRegular() {
+				s.Require().NoError(os.Chmod(filepath.Join(dir, e.Name()), 0o400))
+			}
+		}
+		s.Require().NoError(chmodDir(dir, 0o500))
+		// Give the folder back its write access, so TempDir's cleanup can remove it.
+		s.T().Cleanup(func() { _ = chmodDir(dir, 0o700) })
+	}
+}
+
+func chmodDir(dir string, mode os.FileMode) error {
+	return os.Chmod(dir, mode)
+}
+
+func (s *ReaderSuite) open() *Reader {
+	r, err := OpenReader(s.T().Context(), s.dir)
+	s.Require().NoError(err)
+	return r
+}
+
+func (s *ReaderSuite) events(q index.Query) Page {
+	r := s.open()
+	defer func() { s.Require().NoError(r.Close()) }()
+	page, err := r.Events(s.T().Context(), q)
+	s.Require().NoError(err)
+	return page
+}
+
+func (s *ReaderSuite) locate(id string) segment.Location {
+	var found segment.Location
+	s.Require().NoError(segment.Scan(EventsDir(s.dir), func(loc segment.Location, line []byte) error {
+		var ev event.Event
+		if err := json.Unmarshal(line, &ev); err == nil && ev.ID == id {
+			found = loc
+		}
+		return nil
+	}))
+	return found
+}
+
+func (s *ReaderSuite) ids() []string {
+	return idsOf(s.appended)
+}
+
+func idsOf(evs []*event.Event) []string {
+	ids := make([]string, len(evs))
+	for i, ev := range evs {
+		ids[i] = ev.ID
+	}
+	return ids
+}

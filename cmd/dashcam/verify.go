@@ -7,25 +7,19 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 
+	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
 	"github.com/iSerganov/dashcam/internal/store/index"
 	"github.com/iSerganov/dashcam/internal/store/segment"
 )
 
-const (
-	defaultDataDir = "/Library/Application Support/Dashcam"
-	eventsDir      = "events"
-	indexFile      = "index.db"
-)
-
 var errNoIndex = errors.New("no index, so the chain head is unknown and lines deleted at the end would go unnoticed")
 
 func newVerifyCmd() *cobra.Command {
-	dataDir := defaultDataDir
+	dataDir := store.DefaultDataDir
 	cmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Check that no stored record was edited, deleted or reordered",
@@ -41,13 +35,13 @@ func newVerifyCmd() *cobra.Command {
 }
 
 func verify(ctx context.Context, out io.Writer, dataDir string) error {
-	head, err := readHead(ctx, filepath.Join(dataDir, indexFile))
+	head, err := readHead(ctx, store.IndexPath(dataDir))
 	if err != nil {
 		return err
 	}
 	v := chain.NewVerifier("", head)
 	records, segments, line, current := 0, 0, 0, ""
-	err = segment.Scan(filepath.Join(dataDir, eventsDir), func(loc segment.Location, l []byte) error {
+	err = segment.Scan(store.EventsDir(dataDir), func(loc segment.Location, l []byte) error {
 		seg := loc.Segment
 		if seg != current {
 			segments, line, current = segments+1, 0, seg
