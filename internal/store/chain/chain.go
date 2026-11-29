@@ -85,6 +85,11 @@ func (s *Sealer) Seal(rec Record) ([]byte, error) {
 	return append(line, '\n'), nil
 }
 
+// Last returns the hash of the last record sealed, or the prev the Sealer was created with.
+func (s *Sealer) Last() string {
+	return s.prev
+}
+
 // Verifier checks the lines of a chain in the order they were written.
 type Verifier struct {
 	prev string
@@ -128,6 +133,16 @@ func (v *Verifier) End(head string) error {
 		return fmt.Errorf("%w: ends at %q, want %q", ErrHeadMismatch, v.prev, head)
 	}
 	return nil
+}
+
+// HashOf returns the hash at the end of a sealed line, with or without its newline. It does not
+// check that the hash matches the line.
+func HashOf(line []byte) (string, error) {
+	sl, err := split(line)
+	if err != nil {
+		return "", err
+	}
+	return sl.hash(), nil
 }
 
 // sealedLine is a sealed line, newline excluded, cut at its chain fields.
