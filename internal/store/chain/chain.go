@@ -130,6 +130,16 @@ func (v *Verifier) End(head string) error {
 	return nil
 }
 
+// HashOf returns the hash at the end of a sealed line, with or without its newline. It does not
+// check that the hash matches the line.
+func HashOf(line []byte) (string, error) {
+	sl, err := split(line)
+	if err != nil {
+		return "", err
+	}
+	return sl.hash(), nil
+}
+
 // sealedLine is a sealed line, newline excluded, cut at its chain fields.
 type sealedLine struct {
 	line     []byte
