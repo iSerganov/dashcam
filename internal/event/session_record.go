@@ -29,6 +29,14 @@ type SessionRecord struct {
 	Events    LevelCounts `json:"events"`
 	// WorstScore is the highest score of any event in the session.
 	WorstScore int `json:"worst_score"`
+	// PrevHash and Hash must stay the last fields: package chain hashes the line up to them.
+	PrevHash string `json:"prev_hash,omitempty"`
+	Hash     string `json:"hash,omitempty"`
+}
+
+// SetChain sets the session record's place in the hash chain.
+func (r *SessionRecord) SetChain(prevHash, hash string) {
+	r.PrevHash, r.Hash = prevHash, hash
 }
 
 // FileCounts counts the distinct files a session touched.

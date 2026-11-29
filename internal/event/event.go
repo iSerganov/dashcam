@@ -13,6 +13,7 @@ type Kind string
 type PathClass string
 
 // Event is one observed action, stored as one NDJSON line with record_type "event".
+// PrevHash and Hash must stay its last fields: package chain hashes the line up to them.
 type Event struct {
 	RecordType string    `json:"record_type"`
 	ID         string    `json:"id"`
@@ -34,6 +35,11 @@ type Event struct {
 	Related  []string `json:"related,omitempty"`
 	PrevHash string   `json:"prev_hash"`
 	Hash     string   `json:"hash"`
+}
+
+// SetChain sets the event's place in the hash chain.
+func (e *Event) SetChain(prevHash, hash string) {
+	e.PrevHash, e.Hash = prevHash, hash
 }
 
 // Session identifies the agent run an event belongs to.

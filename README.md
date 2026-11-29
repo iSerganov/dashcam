@@ -30,6 +30,7 @@ incident replays and the Phase 0 spikes.
 | `cmd/dashcamd` | The daemon that records agent activity into the store |
 | `internal/event` | Event schema v1: events, sessions, kinds, path classes and severity levels |
 | `internal/event/synth` | Deterministic synthetic events for benchmarks and tests |
+| `internal/store/chain` | The hash chain that links every stored record to the one before it |
 | `internal/store/index` | The SQLite index over the event log, and its benchmark |
 | `replays/` | Safe, sandboxed replays of the incident patterns Dashcam must flag |
 | `spikes/` | Phase 0 experiments: `eslogger`, `sockets` (libproc) and `nettop` |
