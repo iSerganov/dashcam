@@ -16,12 +16,14 @@ func main() {
 }
 
 func newRootCmd() *cobra.Command {
-	return &cobra.Command{
+	root := &cobra.Command{
 		Use:          "dashcam",
 		Short:        "Query what AI coding agents did on this Mac",
 		Version:      version(),
 		SilenceUsage: true,
 	}
+	root.AddCommand(newVerifyCmd())
+	return root
 }
 
 func version() string {

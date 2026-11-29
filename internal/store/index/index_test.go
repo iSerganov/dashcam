@@ -182,6 +182,27 @@ func (s *IndexSuite) TestOpenRejectsAnotherSchemaVersion() {
 	s.ix = ix
 }
 
+func (s *IndexSuite) TestOpenReadOnlyReadsTheHeadAndRefusesWrites() {
+	ev := newEvent("01FIRST")
+	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), []Entry{{Event: ev, Segment: testSegment}}, ev.Hash))
+
+	ro, err := OpenReadOnly(s.T().Context(), s.path)
+	s.Require().NoError(err)
+	defer func() { s.Require().NoError(ro.Close()) }()
+	head, err := ro.Head(s.T().Context())
+	s.Require().NoError(err)
+	s.Equal(ev.Hash, head)
+	second := newEvent("01SECOND")
+	s.Require().Error(ro.InsertEvents(s.T().Context(), []Entry{{Event: second, Segment: testSegment}}, second.Hash))
+}
+
+func (s *IndexSuite) TestOpenReadOnlyDoesNotCreateAMissingIndex() {
+	missing := filepath.Join(s.T().TempDir(), "missing.db")
+	_, err := OpenReadOnly(s.T().Context(), missing)
+	s.Require().Error(err)
+	s.NoFileExists(missing)
+}
+
 func (s *IndexSuite) head() string {
 	head, err := s.ix.Head(s.T().Context())
 	s.Require().NoError(err)
