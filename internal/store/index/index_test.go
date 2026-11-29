@@ -120,16 +120,29 @@ func (s *IndexSuite) TestInsertEventsMapsColumns() {
 		s.Run(c.name, func() {
 			ev := newEvent(fmt.Sprintf("01EVENT%02d", i))
 			c.mutate(ev)
-			s.Require().NoError(s.ix.InsertEvents(s.T().Context(), []Entry{{Event: ev, Segment: testSegment, Offset: 7}}))
+			s.Require().NoError(s.ix.InsertEvents(s.T().Context(), []Entry{{Event: ev, Segment: testSegment, Offset: 7}}, ev.Hash))
 			s.Equal(c.want, s.readRow(ev.ID))
 		})
 	}
 }
 
-func (s *IndexSuite) TestInsertEventsRollsBackTheWholeBatchOnError() {
+func (s *IndexSuite) TestInsertEventsRecordsTheChainHeadOfEachBatch() {
+	s.Empty(s.head(), "no head before the first batch")
+	for _, id := range []string{"01FIRST", "01SECOND"} {
+		ev := newEvent(id)
+		s.Require().NoError(s.ix.InsertEvents(s.T().Context(), []Entry{{Event: ev, Segment: testSegment}}, ev.Hash))
+		s.Equal(ev.Hash, s.head())
+	}
+}
+
+func (s *IndexSuite) TestInsertEventsRollsBackTheWholeBatchAndItsHeadOnError() {
+	first := newEvent("01FIRST")
+	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), []Entry{{Event: first, Segment: testSegment}}, first.Hash))
+
 	batch := []Entry{{Event: newEvent("01DUP"), Segment: testSegment}, {Event: newEvent("01DUP"), Segment: testSegment}}
-	s.Require().Error(s.ix.InsertEvents(s.T().Context(), batch))
-	s.Equal(0, s.count("events"))
+	s.Require().Error(s.ix.InsertEvents(s.T().Context(), batch, "sha256:dup"))
+	s.Equal(1, s.count("events"))
+	s.Equal(first.Hash, s.head())
 }
 
 func (s *IndexSuite) TestUpsertSessionReplacesTheRunningSummary() {
@@ -167,6 +180,12 @@ func (s *IndexSuite) TestOpenRejectsAnotherSchemaVersion() {
 	ix, err := Open(s.T().Context(), filepath.Join(s.T().TempDir(), "fresh.db"))
 	s.Require().NoError(err)
 	s.ix = ix
+}
+
+func (s *IndexSuite) head() string {
+	head, err := s.ix.Head(s.T().Context())
+	s.Require().NoError(err)
+	return head
 }
 
 func (s *IndexSuite) count(table string) int {
