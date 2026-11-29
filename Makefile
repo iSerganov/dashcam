@@ -25,6 +25,10 @@ tidy:
 bench.store:
 	$(GO) test -run '^$$' -bench . -benchtime 20x -timeout 30m ./internal/store/index/
 
+.PHONY: bench.query
+bench.query:
+	$(GO) test -run '^$$' -bench . -benchtime 20x -timeout 30m ./internal/store/
+
 .PHONY: spike.eslogger
 spike.eslogger:
 	$(GO) build -o bin/spike-eslogger ./spikes/eslogger

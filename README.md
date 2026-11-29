@@ -50,7 +50,8 @@ and the Phase 0 spikes.
 | Test | `make test` |
 | Lint | `make lint` |
 | Benchmarks | `make bench` |
-| Store benchmark (1M events, about 30 s) | `make bench.store` |
+| Index benchmark: group-by and sessions over 1M events (about 30 s) | `make bench.store` |
+| Query benchmark: first page of full records for every filter, 1M events (about 50 s) | `make bench.query` |
 | eslogger cost: rate, agent share and CPU (root) | `make spike.eslogger` |
 | Record eslogger fixtures for this macOS (root) | `make fixtures.eslogger` |
 | Socket polling of agent process trees | `make spike.sockets` |

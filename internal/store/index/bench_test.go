@@ -82,37 +82,6 @@ func BenchmarkInsert(b *testing.B) {
 	b.ReportMetric(float64(done)/b.Elapsed().Seconds(), "events/s")
 }
 
-// listQueries mirrors the dashcam query options, each with the CLI defaults (--since 24h,
-// --min-level LOW, --sort time, --order desc, --limit 50) unless the option overrides them.
-var listQueries = []struct {
-	name  string
-	query func(s *benchStore) Query
-}{
-	{"defaults", func(s *benchStore) Query { return page(s, 24*time.Hour, Query{}) }},
-	{"session latest", func(s *benchStore) Query { return page(s, 0, Query{Session: s.latestSession}) }},
-	{"agent codex-cli since 7d", func(s *benchStore) Query { return page(s, 7*24*time.Hour, Query{Agent: "codex-cli"}) }},
-	{"provider openai model gpt-5* since 30d", func(s *benchStore) Query {
-		return page(s, 30*24*time.Hour, Query{Provider: "openai", Model: "gpt-5*"})
-	}},
-	{"min-level HIGH since 7d sort level", func(s *benchStore) Query {
-		return page(s, 7*24*time.Hour, Query{MinLevel: event.LevelHigh, Sort: SortLevel})
-	}},
-	{"kind net.* since 30d order asc", func(s *benchStore) Query {
-		return page(s, 30*24*time.Hour, Query{Kind: kindNet, Ascending: true})
-	}},
-	{"path ~/.aws/* since 30d", func(s *benchStore) Query { return page(s, 30*24*time.Hour, Query{Path: "/Users/dev/.aws/*"}) }},
-	{"unexplained since 7d", func(s *benchStore) Query { return page(s, 7*24*time.Hour, Query{Unexplained: true}) }},
-}
-
-func page(s *benchStore, since time.Duration, q Query) Query {
-	if since > 0 {
-		q.Since = time.Unix(0, s.lastTS-since.Nanoseconds())
-	}
-	q.MinLevel = max(q.MinLevel, event.LevelLow)
-	q.Limit = pageSize
-	return q
-}
-
 // countQueries are the --group-by queries over every level, as Gate 0 timed them.
 var countQueries = []struct {
 	name  string
@@ -126,21 +95,6 @@ var countQueries = []struct {
 
 func BenchmarkQuery(b *testing.B) {
 	s := loadStore(b)
-	for _, lq := range listQueries {
-		b.Run(lq.name, func(b *testing.B) {
-			q := lq.query(s)
-			query, args := q.build()
-			b.Logf("plan: %s", queryPlan(b, s.ix, query, args))
-			var rows []Row
-			for b.Loop() {
-				var err error
-				if rows, err = s.ix.Query(b.Context(), q); err != nil {
-					b.Fatal(err)
-				}
-			}
-			b.ReportMetric(float64(len(rows)), "rows")
-		})
-	}
 	for _, cq := range countQueries {
 		b.Run(cq.name, func(b *testing.B) {
 			q := Query{Since: time.Unix(0, s.lastTS-cq.since.Nanoseconds())}
