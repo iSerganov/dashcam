@@ -25,6 +25,10 @@ tidy:
 bench.store:
 	$(GO) test -run '^$$' -bench . -benchtime 20x -timeout 30m ./internal/store/index/
 
+.PHONY: bench.query
+bench.query:
+	$(GO) test -run '^$$' -bench . -benchtime 20x -timeout 30m ./internal/store/
+
 .PHONY: bench.verify
 bench.verify:
 	$(GO) test -run '^$$' -bench BenchmarkVerifyMillionEvents -benchtime 3x -timeout 30m ./cmd/dashcam/
