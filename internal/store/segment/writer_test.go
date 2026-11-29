@@ -292,9 +292,9 @@ func (s *WriterSuite) segmentFiles() []string {
 func (s *WriterSuite) verifyStore() int {
 	v := chain.NewVerifier(chain.Genesis, "")
 	count := 0
-	s.Require().NoError(Scan(s.dir, func(segment string, line []byte) error {
+	s.Require().NoError(Scan(s.dir, func(loc Location, line []byte) error {
 		if err := v.Check(line); err != nil {
-			return fmt.Errorf("%s, record %d: %w", segment, count, err)
+			return fmt.Errorf("%s, record %d: %w", loc.Segment, count, err)
 		}
 		count++
 		return nil

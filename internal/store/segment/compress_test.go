@@ -101,7 +101,7 @@ func (s *WriterSuite) decompress(compressed, plain string) {
 
 func (s *WriterSuite) lastStoredHash() string {
 	var last string
-	s.Require().NoError(Scan(s.dir, func(_ string, line []byte) error {
+	s.Require().NoError(Scan(s.dir, func(_ Location, line []byte) error {
 		var err error
 		last, err = chain.HashOf(line)
 		return err
