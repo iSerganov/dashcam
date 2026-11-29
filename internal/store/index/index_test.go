@@ -35,6 +35,11 @@ func (s *IndexSuite) TearDownTest() {
 	s.Require().NoError(s.ix.Close())
 }
 
+func (s *IndexSuite) SetupSubTest() {
+	s.TearDownTest()
+	s.SetupTest()
+}
+
 const testSegment = "events-2026112710.ndjson"
 
 var ts = time.Date(2026, 11, 27, 10, 9, 41, 0, time.UTC)

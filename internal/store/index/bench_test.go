@@ -88,31 +88,42 @@ type benchQuery struct {
 	args func(s *benchStore) []any
 }
 
-const listColumns = `SELECT id, ts, kind, level, score, path, segment, offset FROM events`
+// listQueries mirrors the dashcam query options, each with the CLI defaults (--since 24h,
+// --min-level LOW, --sort time, --order desc, --limit 50) unless the option overrides them.
+var listQueries = []struct {
+	name  string
+	query func(s *benchStore) Query
+}{
+	{"defaults", func(s *benchStore) Query { return page(s, 24*time.Hour, Query{}) }},
+	{"session latest", func(s *benchStore) Query { return page(s, 0, Query{Session: s.latestSession}) }},
+	{"agent codex-cli since 7d", func(s *benchStore) Query { return page(s, 7*24*time.Hour, Query{Agent: "codex-cli"}) }},
+	{"provider openai model gpt-5* since 30d", func(s *benchStore) Query {
+		return page(s, 30*24*time.Hour, Query{Provider: "openai", Model: "gpt-5*"})
+	}},
+	{"min-level HIGH since 7d sort level", func(s *benchStore) Query {
+		return page(s, 7*24*time.Hour, Query{MinLevel: event.LevelHigh, Sort: SortLevel})
+	}},
+	{"kind net.* since 30d order asc", func(s *benchStore) Query {
+		return page(s, 30*24*time.Hour, Query{Kind: "net.*", Ascending: true})
+	}},
+	{"path ~/.aws/* since 30d", func(s *benchStore) Query { return page(s, 30*24*time.Hour, Query{Path: "/Users/dev/.aws/*"}) }},
+	{"unexplained since 7d", func(s *benchStore) Query { return page(s, 7*24*time.Hour, Query{Unexplained: true}) }},
+}
+
+func page(s *benchStore, since time.Duration, q Query) Query {
+	if since > 0 {
+		q.Since = time.Unix(0, s.lastTS-since.Nanoseconds())
+	}
+	q.MinLevel = max(q.MinLevel, event.LevelLow)
+	q.Limit = pageSize
+	return q
+}
 
 func since(s *benchStore, d time.Duration) int64 { return s.lastTS - d.Nanoseconds() }
 
-// benchQueries mirrors the dashcam query options, each with the CLI defaults
-// (--since 24h, --min-level LOW, --sort time, --order desc) unless the option overrides them.
-var benchQueries = []benchQuery{
-	{"defaults", listColumns + ` WHERE ts >= ? AND level >= 1 ORDER BY ts DESC LIMIT 50`,
-		func(s *benchStore) []any { return []any{since(s, 24*time.Hour)} }},
-	{"session latest", listColumns + ` WHERE session_id = ? AND level >= 1 ORDER BY ts DESC LIMIT 50`,
-		func(s *benchStore) []any { return []any{s.latestSession} }},
-	{"agent codex-cli since 7d", listColumns + ` WHERE agent = ? AND ts >= ? AND level >= 1 ORDER BY ts DESC LIMIT 50`,
-		func(s *benchStore) []any { return []any{"codex-cli", since(s, 7*24*time.Hour)} }},
-	{"provider openai model gpt-5* since 30d", listColumns +
-		` WHERE provider = ? AND model GLOB ? AND ts >= ? AND level >= 1 ORDER BY ts DESC LIMIT 50`,
-		func(s *benchStore) []any { return []any{"openai", "gpt-5*", since(s, 30*24*time.Hour)} }},
-	{"min-level HIGH since 7d sort level", listColumns +
-		` WHERE level >= 3 AND ts >= ? ORDER BY level DESC, score DESC, ts DESC LIMIT 50`,
-		func(s *benchStore) []any { return []any{since(s, 7*24*time.Hour)} }},
-	{"kind net.* since 30d order asc", listColumns + ` WHERE kind GLOB ? AND ts >= ? AND level >= 1 ORDER BY ts ASC LIMIT 50`,
-		func(s *benchStore) []any { return []any{"net.*", since(s, 30*24*time.Hour)} }},
-	{"path ~/.aws/* since 30d", listColumns + ` WHERE path GLOB ? AND ts >= ? AND level >= 1 ORDER BY ts DESC LIMIT 50`,
-		func(s *benchStore) []any { return []any{"/Users/dev/.aws/*", since(s, 30*24*time.Hour)} }},
-	{"unexplained since 7d", listColumns + ` WHERE tool_use_id IS NULL AND ts >= ? AND level >= 1 ORDER BY ts DESC LIMIT 50`,
-		func(s *benchStore) []any { return []any{since(s, 7*24*time.Hour)} }},
+// countQueries are the --group-by and dashcam sessions queries, as hand-written SQL until the
+// index has an API for them.
+var countQueries = []benchQuery{
 	{"group-by agent since 30d", `SELECT agent, level, COUNT(*) FROM events WHERE ts >= ? GROUP BY agent, level`,
 		func(s *benchStore) []any { return []any{since(s, 30*24*time.Hour)} }},
 	{"group-by model since 30d", `SELECT provider, model, level, COUNT(*) FROM events WHERE ts >= ?
@@ -128,7 +139,22 @@ var benchQueries = []benchQuery{
 
 func BenchmarkQuery(b *testing.B) {
 	s := loadStore(b)
-	for _, q := range benchQueries {
+	for _, lq := range listQueries {
+		b.Run(lq.name, func(b *testing.B) {
+			q := lq.query(s)
+			query, args := q.build()
+			b.Logf("plan: %s", queryPlan(b, s.ix, query, args))
+			var rows []Row
+			for b.Loop() {
+				var err error
+				if rows, err = s.ix.Query(b.Context(), q); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(len(rows)), "rows")
+		})
+	}
+	for _, q := range countQueries {
 		b.Run(q.name, func(b *testing.B) {
 			args := q.args(s)
 			b.Logf("plan: %s", queryPlan(b, s.ix, q.sql, args))
