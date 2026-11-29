@@ -107,7 +107,7 @@ func BenchmarkRebuild(b *testing.B) {
 	dir := b.TempDir()
 	writeBenchStore(b, dir)
 	for b.Loop() {
-		if err := Rebuild(b.Context(), dir); err != nil {
+		if _, err := Rebuild(b.Context(), dir); err != nil {
 			b.Fatal(err)
 		}
 	}

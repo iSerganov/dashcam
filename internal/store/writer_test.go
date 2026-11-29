@@ -38,7 +38,8 @@ func (s *RebuildSuite) TestOpenWriterBringsTheIndexLevelWithTheSegments() {
 			s.Equal(!c.wantRebuilt, os.SameFile(original, opened), "index file kept rather than rebuilt")
 			got := s.snapshot()
 
-			s.Require().NoError(Rebuild(s.T().Context(), s.dir))
+			_, err = Rebuild(s.T().Context(), s.dir)
+			s.Require().NoError(err)
 			s.Equal(s.snapshot(), got, "OpenWriter leaves the index a rebuild would give")
 		})
 	}

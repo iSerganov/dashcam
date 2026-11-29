@@ -24,30 +24,129 @@ var (
 	sessionPrefix = []byte(`{"record_type":"` + event.RecordTypeSession + `"`)
 )
 
+// errKeptWAL is returned when closing the new index left its WAL, which holds pages the index
+// file may still need.
+var errKeptWAL = errors.New("closing the new index left its WAL")
+
 // Rebuild builds the index of the store in dataDir again from its segments, which hold every
-// record: each event, the last summary of each session, and the chain head. The new index is
-// written beside the old one and replaces it only once complete, so a failed rebuild leaves the
-// old index as it was. The caller must hold the store's writer, so no record is appended
-// meanwhile.
-func Rebuild(ctx context.Context, dataDir string) error {
+// record: each event, the last summary of each session, and the chain head. It skips a line that
+// does not hold an event or a session it can decode, so one damaged line does not leave the store
+// without an index, and returns how many lines it skipped. The head is the hash of the last line
+// that has one, skipped or not.
+//
+// The new index is written beside the old one and replaces it only once complete, so a failed
+// rebuild leaves the old index as it was. The caller must hold the store's writer, so no record
+// is appended meanwhile, and nothing may have the index open for writing: a handle opened before
+// the rebuild would go on writing to the replaced file.
+func Rebuild(ctx context.Context, dataDir string) (int, error) {
 	final := IndexPath(dataDir)
 	temp := final + ".rebuild"
-	if err := removeFiles(temp, temp+"-wal", temp+"-shm"); err != nil {
-		return err
+	if err := removeIndex(temp); err != nil {
+		return 0, err
 	}
 	ix, err := index.Open(ctx, temp)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if err := fill(ctx, ix, EventsDir(dataDir)); err != nil {
-		return errors.Join(fmt.Errorf("rebuild index: %w", err), ix.Close(), removeFiles(temp, temp+"-wal", temp+"-shm"))
+	skipped, err := fill(ctx, ix, EventsDir(dataDir))
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("rebuild index: %w", err), ix.Close(), removeIndex(temp))
 	}
 	if err := ix.Close(); err != nil {
-		return fmt.Errorf("rebuild index: %w", err)
+		return 0, fmt.Errorf("rebuild index: %w", err)
 	}
-	// The old index's WAL must go before the rename, or SQLite would replay it into the new file.
-	// The new index was closed cleanly, so it has no WAL of its own.
-	if err := removeFiles(final+"-wal", final+"-shm"); err != nil {
+	if err := replace(temp, final); err != nil {
+		return 0, errors.Join(err, removeIndex(temp))
+	}
+	return skipped, nil
+}
+
+func fill(ctx context.Context, ix *index.Index, eventsDir string) (int, error) {
+	x := &indexer{ix: ix}
+	err := segment.Scan(eventsDir, func(loc segment.Location, line []byte) error {
+		return x.add(ctx, loc, line)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return x.skipped, x.flush(ctx)
+}
+
+// An indexer adds records to an index the way the writer did: events in batches, each session's
+// latest summary, and the chain head. It skips a line that holds no event or session it can
+// decode, and counts it.
+type indexer struct {
+	ix      *index.Index
+	batch   []index.Entry
+	head    string
+	skipped int
+}
+
+func (x *indexer) add(ctx context.Context, loc segment.Location, line []byte) error {
+	x.head = hashOr(line, x.head)
+	ev, rec := decode(line)
+	switch {
+	case ev != nil:
+		x.batch = append(x.batch, index.Entry{Event: ev, Segment: loc.Segment, Offset: loc.Offset})
+		if len(x.batch) == rebuildBatch {
+			return x.flush(ctx)
+		}
+	case rec != nil:
+		return x.ix.UpsertSession(ctx, rec)
+	default:
+		x.skipped++
+	}
+	return nil
+}
+
+func (x *indexer) flush(ctx context.Context) error {
+	// Every flush records the head, including the last, which may hold no events when the store
+	// ends with session summaries. With no hash seen, there is nothing to record.
+	if x.head == "" {
+		return nil
+	}
+	err := x.ix.InsertEvents(ctx, x.batch, x.head)
+	x.batch = x.batch[:0]
+	return err
+}
+
+// decode returns the event or the session summary a line holds, or neither when the line holds
+// no record it can read.
+func decode(line []byte) (*event.Event, *event.SessionRecord) {
+	switch {
+	case bytes.HasPrefix(line, eventPrefix):
+		ev := &event.Event{}
+		if json.Unmarshal(line, ev) == nil {
+			return ev, nil
+		}
+	case bytes.HasPrefix(line, sessionPrefix):
+		rec := &event.SessionRecord{}
+		if json.Unmarshal(line, rec) == nil {
+			return nil, rec
+		}
+	}
+	return nil, nil
+}
+
+// hashOr returns the hash of a sealed line, or head when the line has none.
+func hashOr(line []byte, head string) string {
+	if hash, err := chain.HashOf(line); err == nil {
+		return hash
+	}
+	return head
+}
+
+// replace renames the closed index at temp over final. The old index's WAL goes first, or SQLite
+// would replay it into the new file. The new index must have none of its own: a final checkpoint
+// that failed leaves the WAL beside temp, and the rename would leave it behind.
+func replace(temp, final string) error {
+	switch _, err := os.Stat(temp + "-wal"); {
+	case err == nil:
+		return errKeptWAL
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("check the new index's WAL: %w", err)
+	}
+	if err := removeFiles(walFiles(final)...); err != nil {
 		return err
 	}
 	if err := os.Rename(temp, final); err != nil {
@@ -56,60 +155,13 @@ func Rebuild(ctx context.Context, dataDir string) error {
 	return syncDir(filepath.Dir(final))
 }
 
-func fill(ctx context.Context, ix *index.Index, eventsDir string) error {
-	x := &indexer{ix: ix}
-	err := segment.Scan(eventsDir, func(loc segment.Location, line []byte) error {
-		return x.add(ctx, loc, line)
-	})
-	if err != nil {
-		return err
-	}
-	return x.flush(ctx)
+// walFiles are the files SQLite keeps beside a database in WAL mode.
+func walFiles(db string) []string {
+	return []string{db + "-wal", db + "-shm"}
 }
 
-// An indexer adds records to an index the way the writer did: events in batches, each session's
-// latest summary, and the chain head.
-type indexer struct {
-	ix    *index.Index
-	batch []index.Entry
-	head  string
-}
-
-func (x *indexer) add(ctx context.Context, loc segment.Location, line []byte) error {
-	var err error
-	if x.head, err = chain.HashOf(line); err != nil {
-		return fmt.Errorf("%s offset %d: %w", loc.Segment, loc.Offset, err)
-	}
-	switch {
-	case bytes.HasPrefix(line, eventPrefix):
-		ev := &event.Event{}
-		if err := json.Unmarshal(line, ev); err != nil {
-			return fmt.Errorf("%s offset %d: %w", loc.Segment, loc.Offset, err)
-		}
-		x.batch = append(x.batch, index.Entry{Event: ev, Segment: loc.Segment, Offset: loc.Offset})
-		if len(x.batch) == rebuildBatch {
-			return x.flush(ctx)
-		}
-		return nil
-	case bytes.HasPrefix(line, sessionPrefix):
-		var rec event.SessionRecord
-		if err := json.Unmarshal(line, &rec); err != nil {
-			return fmt.Errorf("%s offset %d: %w", loc.Segment, loc.Offset, err)
-		}
-		return x.ix.UpsertSession(ctx, &rec)
-	}
-	return fmt.Errorf("%s offset %d: unknown record type", loc.Segment, loc.Offset)
-}
-
-func (x *indexer) flush(ctx context.Context) error {
-	// Every flush records the head, including the last, which may hold no events when the store
-	// ends with session summaries. With no record added, there is nothing to record.
-	if x.head == "" {
-		return nil
-	}
-	err := x.ix.InsertEvents(ctx, x.batch, x.head)
-	x.batch = x.batch[:0]
-	return err
+func removeIndex(path string) error {
+	return removeFiles(append(walFiles(path), path)...)
 }
 
 func removeFiles(paths ...string) error {

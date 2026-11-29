@@ -99,7 +99,7 @@ func openIndex(ctx context.Context, dataDir string) (*index.Index, error) {
 }
 
 func rebuildAndOpen(ctx context.Context, dataDir string) (*index.Index, error) {
-	if err := Rebuild(ctx, dataDir); err != nil {
+	if _, err := Rebuild(ctx, dataDir); err != nil {
 		return nil, err
 	}
 	return index.Open(ctx, IndexPath(dataDir))
