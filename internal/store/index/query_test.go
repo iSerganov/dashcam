@@ -11,13 +11,17 @@ const (
 	agentCodex     = "codex-cli"
 	providerOpenAI = "openai"
 	sessionClaude  = "s_claude"
+	providerClaude = "anthropic"
+	modelCodex     = "gpt-5.1-codex"
+	modelClaude    = "claude-opus-4-6"
+	kindNet        = "net.*"
 )
 
 func queryFixture() []*event.Event {
 	claude := &event.Session{ID: sessionClaude, Agent: event.Agent{Name: agentClaude},
-		Model: &event.Model{Provider: "anthropic", Name: "claude-opus-4-6"}}
+		Model: &event.Model{Provider: providerClaude, Name: modelClaude}}
 	codex := &event.Session{ID: "s_codex", Agent: event.Agent{Name: agentCodex},
-		Model: &event.Model{Provider: providerOpenAI, Name: "gpt-5.1-codex"}}
+		Model: &event.Model{Provider: providerOpenAI, Name: modelCodex}}
 	explained := &event.Intent{Tool: "Bash", ToolUseID: "toolu_1"}
 	at := ts.Add
 	return []*event.Event{
@@ -53,7 +57,7 @@ func (s *IndexSuite) TestQuerySelectsAndOrdersEvents() {
 		{"session", Query{Session: sessionClaude}, ids("e2", "e1")},
 		{"agent", Query{Agent: agentCodex}, ids("e5", "e4", "e3")},
 		{"provider and model glob", Query{Provider: providerOpenAI, Model: "gpt-5*"}, ids("e5", "e4", "e3")},
-		{"kind glob", Query{Kind: "net.*"}, ids("e5", "e2")},
+		{"kind glob", Query{Kind: kindNet}, ids("e5", "e2")},
 		{"path glob", Query{Path: "/Users/dev/.aws/*"}, ids("e1")},
 		{"minimum level", Query{MinLevel: event.LevelHigh}, ids("e4", "e2")},
 		{"unexplained keeps events with no tool call", Query{Unexplained: true}, ids("e4", "e2")},
