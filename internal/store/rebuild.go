@@ -1,0 +1,174 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/store/chain"
+	"github.com/iSerganov/dashcam/internal/store/index"
+	"github.com/iSerganov/dashcam/internal/store/segment"
+)
+
+const rebuildBatch = 1000
+
+// Every record's JSON starts with its record_type, so a line's type is known before decoding it.
+var (
+	eventPrefix   = []byte(`{"record_type":"` + event.RecordTypeEvent + `"`)
+	sessionPrefix = []byte(`{"record_type":"` + event.RecordTypeSession + `"`)
+)
+
+// errKeptWAL is returned when closing the new index left its WAL, which holds pages the index
+// file may still need.
+var errKeptWAL = errors.New("closing the new index left its WAL")
+
+// Rebuild builds the index of the store in dataDir again from its segments, which hold every
+// record: each event, the last summary of each session, and the chain head. It skips a line that
+// does not hold an event or a session it can decode, so one damaged line does not leave the store
+// without an index, and returns how many lines it skipped. The head is the hash of the last line
+// that has one, skipped or not.
+//
+// The new index is written beside the old one and replaces it only once complete, so a failed
+// rebuild leaves the old index as it was. The caller must hold the store's writer, so no record
+// is appended meanwhile, and nothing may have the index open for writing: a handle opened before
+// the rebuild would go on writing to the replaced file.
+func Rebuild(ctx context.Context, dataDir string) (int, error) {
+	final := IndexPath(dataDir)
+	temp := final + ".rebuild"
+	if err := removeIndex(temp); err != nil {
+		return 0, err
+	}
+	ix, err := index.Open(ctx, temp)
+	if err != nil {
+		return 0, err
+	}
+	skipped, err := fill(ctx, ix, EventsDir(dataDir))
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("rebuild index: %w", err), ix.Close(), removeIndex(temp))
+	}
+	if err := ix.Close(); err != nil {
+		return 0, fmt.Errorf("rebuild index: %w", err)
+	}
+	if err := replace(temp, final); err != nil {
+		return 0, errors.Join(err, removeIndex(temp))
+	}
+	return skipped, nil
+}
+
+func fill(ctx context.Context, ix *index.Index, eventsDir string) (int, error) {
+	var batch []index.Entry
+	var head string
+	skipped := 0
+	// Every flush records the head, including the last one, which may hold no events when the
+	// store ends with session summaries. Only a store with no hash at all records none.
+	flush := func() error {
+		if head == "" {
+			return nil
+		}
+		err := ix.InsertEvents(ctx, batch, head)
+		batch = batch[:0]
+		return err
+	}
+	err := segment.Scan(eventsDir, func(loc segment.Location, line []byte) error {
+		head = hashOr(line, head)
+		ev, rec := decode(line)
+		switch {
+		case ev != nil:
+			batch = append(batch, index.Entry{Event: ev, Segment: loc.Segment, Offset: loc.Offset})
+			if len(batch) == rebuildBatch {
+				return flush()
+			}
+		case rec != nil:
+			return ix.UpsertSession(ctx, rec)
+		default:
+			skipped++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return skipped, flush()
+}
+
+// decode returns the event or the session summary a line holds, or neither when the line holds
+// no record it can read.
+func decode(line []byte) (*event.Event, *event.SessionRecord) {
+	switch {
+	case bytes.HasPrefix(line, eventPrefix):
+		ev := &event.Event{}
+		if json.Unmarshal(line, ev) == nil {
+			return ev, nil
+		}
+	case bytes.HasPrefix(line, sessionPrefix):
+		rec := &event.SessionRecord{}
+		if json.Unmarshal(line, rec) == nil {
+			return nil, rec
+		}
+	}
+	return nil, nil
+}
+
+// hashOr returns the hash of a sealed line, or head when the line has none.
+func hashOr(line []byte, head string) string {
+	if hash, err := chain.HashOf(line); err == nil {
+		return hash
+	}
+	return head
+}
+
+// replace renames the closed index at temp over final. The old index's WAL goes first, or SQLite
+// would replay it into the new file. The new index must have none of its own: a final checkpoint
+// that failed leaves the WAL beside temp, and the rename would leave it behind.
+func replace(temp, final string) error {
+	switch _, err := os.Stat(temp + "-wal"); {
+	case err == nil:
+		return errKeptWAL
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("check the new index's WAL: %w", err)
+	}
+	if err := removeFiles(walFiles(final)...); err != nil {
+		return err
+	}
+	if err := os.Rename(temp, final); err != nil {
+		return fmt.Errorf("replace index: %w", err)
+	}
+	return syncDir(filepath.Dir(final))
+}
+
+// walFiles are the files SQLite keeps beside a database in WAL mode.
+func walFiles(db string) []string {
+	return []string{db + "-wal", db + "-shm"}
+}
+
+func removeIndex(path string) error {
+	return removeFiles(append(walFiles(path), path)...)
+}
+
+func removeFiles(paths ...string) error {
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", p, err)
+		}
+	}
+	return nil
+}
+
+func syncDir(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
+}
