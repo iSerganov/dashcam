@@ -51,7 +51,8 @@ and the Phase 0 spikes.
 | Lint | `make lint` |
 | Benchmarks | `make bench` |
 | Index benchmark: group-by and sessions over 1M events (about 30 s) | `make bench.store` |
-| Query benchmark: first page of full records for every filter, 1M events (about 50 s) | `make bench.query` |
+| Query benchmark: first page of full records for every filter, and two read to the end, 1M events (about 65 s) | `make bench.query` |
+| Write 1M events to segments, then time `dashcam verify` (about 30 s) | `make bench.verify` |
 | eslogger cost: rate, agent share and CPU (root) | `make spike.eslogger` |
 | Record eslogger fixtures for this macOS (root) | `make fixtures.eslogger` |
 | Socket polling of agent process trees | `make spike.sockets` |

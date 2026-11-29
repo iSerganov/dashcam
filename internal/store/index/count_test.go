@@ -7,7 +7,7 @@ import (
 )
 
 func (s *IndexSuite) TestCountGroupsEventsPerLevel() {
-	codexCounts := event.LevelCounts{Total: 3, High: 1, Low: 1, Info: 1}
+	codexCounts := event.LevelCounts{Total: 3, High: 2, Low: 1}
 	claudeCounts := event.LevelCounts{Total: 2, Critical: 1, Medium: 1}
 	cases := []struct {
 		name string
