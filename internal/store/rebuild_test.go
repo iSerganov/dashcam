@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,8 +68,10 @@ func (s *RebuildSuite) TestRebuildGivesTheIndexTheWriterBuilt() {
 			want := s.snapshot()
 			c.damage()
 
-			s.Require().NoError(Rebuild(s.T().Context(), s.dir))
+			skipped, err := Rebuild(s.T().Context(), s.dir)
+			s.Require().NoError(err)
 
+			s.Zero(skipped)
 			s.Equal(want, s.snapshot())
 			for _, suffix := range c.wantGoneOf {
 				s.NoFileExists(IndexPath(s.dir) + suffix)
@@ -77,14 +80,72 @@ func (s *RebuildSuite) TestRebuildGivesTheIndexTheWriterBuilt() {
 	}
 }
 
+func (s *RebuildSuite) TestRebuildSkipsALineItCannotReadAndCountsIt() {
+	sealed := `,"prev_hash":"sha256:genesis","hash":"sha256:` + strings.Repeat("0", 64) + `"}`
+	cases := []struct {
+		name string
+		line string
+		// hashed says the line still has a hash, which becomes the head.
+		hashed bool
+	}{
+		{name: "line that is not a record", line: "not a record"},
+		{name: "record of an unknown type", line: `{"record_type":"checkpoint"` + sealed, hashed: true},
+		{name: "event that does not decode", line: `{"record_type":"event","id":7` + sealed, hashed: true},
+		{name: "session that does not decode", line: `{"record_type":"session","id":7` + sealed, hashed: true},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.writeStore()
+			want := s.snapshot()
+			s.writeSegment(lastSegment, []byte(c.line+"\n"))
+
+			skipped, err := Rebuild(s.T().Context(), s.dir)
+			s.Require().NoError(err)
+
+			s.Equal(1, skipped)
+			if c.hashed {
+				want.head = "sha256:" + strings.Repeat("0", 64)
+			}
+			s.Equal(want, s.snapshot())
+		})
+	}
+}
+
 func (s *RebuildSuite) TestRebuildLeavesTheOldIndexWhenASegmentCannotBeRead() {
 	s.writeStore()
 	want := s.snapshot()
-	s.Require().NoError(os.WriteFile(filepath.Join(EventsDir(s.dir), "events-00000099-2026112723.ndjson"), []byte("not a record\n"), 0o600))
+	s.writeSegment(lastSegment+".zst", []byte("not zstd"))
 
-	s.Require().Error(Rebuild(s.T().Context(), s.dir))
+	_, err := Rebuild(s.T().Context(), s.dir)
+	s.Require().Error(err)
 	s.Equal(want, s.snapshot())
 	s.NoFileExists(IndexPath(s.dir) + ".rebuild")
+}
+
+func (s *RebuildSuite) TestReplaceRefusesANewIndexThatKeptItsWAL() {
+	final := filepath.Join(s.dir, "index.db")
+	temp := final + ".rebuild"
+	for path, content := range map[string]string{final: "old", final + "-wal": "old wal", temp: "new", temp + "-wal": "new wal"} {
+		s.Require().NoError(os.WriteFile(path, []byte(content), 0o600))
+	}
+
+	s.Require().ErrorIs(replace(temp, final), errKeptWAL)
+
+	root, err := os.OpenRoot(s.dir)
+	s.Require().NoError(err)
+	defer func() { s.Require().NoError(root.Close()) }()
+	for name, content := range map[string]string{"index.db": "old", "index.db-wal": "old wal"} {
+		got, err := root.ReadFile(name)
+		s.Require().NoError(err)
+		s.Equal(content, string(got), name)
+	}
+}
+
+// lastSegment sorts after every segment writeStore writes.
+const lastSegment = "events-00000099-2026112723.ndjson"
+
+func (s *RebuildSuite) writeSegment(name string, content []byte) {
+	s.Require().NoError(os.WriteFile(filepath.Join(EventsDir(s.dir), name), content, 0o600))
 }
 
 // writeStore records synthetic events over a few hours, as dashcamd would: each batch appended
