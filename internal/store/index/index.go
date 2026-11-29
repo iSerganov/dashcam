@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -58,10 +60,17 @@ func Open(ctx context.Context, path string) (*Index, error) {
 	return &Index{db: db}, nil
 }
 
-// OpenReadOnly opens an existing index for reading. It never creates or changes the file, so
-// dashcam can read the index that dashcamd writes.
+// OpenReadOnly opens an existing index for reading. It never creates or changes a file, so
+// dashcam can read the index that dashcamd writes, also without write access to its folder.
 func OpenReadOnly(ctx context.Context, path string) (*Index, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	dsn := "file:" + path + "?mode=ro&_pragma=busy_timeout(5000)"
+	// A reader of a WAL database must create the -shm file, which needs a writable folder.
+	// SQLite removes -wal and -shm when the last writer closes, so no -wal file means no writer:
+	// the file cannot change while it is read, and immutable reads it with no -shm at all.
+	if _, err := os.Stat(path + "-wal"); errors.Is(err, fs.ErrNotExist) {
+		dsn += "&immutable=1"
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open index %s: %w", path, err)
 	}

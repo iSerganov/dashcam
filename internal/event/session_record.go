@@ -63,3 +63,20 @@ type LevelCounts struct {
 	Low      int `json:"LOW"`
 	Info     int `json:"INFO"`
 }
+
+// Add counts n more events at level l, in the total and in that level's count.
+func (c *LevelCounts) Add(l Level, n int) {
+	c.Total += n
+	switch l {
+	case LevelCritical:
+		c.Critical += n
+	case LevelHigh:
+		c.High += n
+	case LevelMedium:
+		c.Medium += n
+	case LevelLow:
+		c.Low += n
+	case LevelInfo:
+		c.Info += n
+	}
+}

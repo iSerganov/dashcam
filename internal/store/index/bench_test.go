@@ -83,12 +83,6 @@ func BenchmarkInsert(b *testing.B) {
 	b.ReportMetric(float64(done)/b.Elapsed().Seconds(), "events/s")
 }
 
-type benchQuery struct {
-	name string
-	sql  string
-	args func(s *benchStore) []any
-}
-
 // listQueries mirrors the dashcam query options, each with the CLI defaults (--since 24h,
 // --min-level LOW, --sort time, --order desc, --limit 50) unless the option overrides them. A
 // query marked walk is also read to its end at walkSize rows a page, as dashcam query --all does:
@@ -108,7 +102,7 @@ var listQueries = []struct {
 		return page(s, 7*24*time.Hour, Query{MinLevel: event.LevelHigh, Sort: SortLevel})
 	}, false},
 	{"kind net.* since 30d order asc", func(s *benchStore) Query {
-		return page(s, 30*24*time.Hour, Query{Kind: "net.*", Ascending: true})
+		return page(s, 30*24*time.Hour, Query{Kind: kindNet, Ascending: true})
 	}, true},
 	{"path ~/.aws/* since 30d", func(s *benchStore) Query { return page(s, 30*24*time.Hour, Query{Path: "/Users/dev/.aws/*"}) }, false},
 	{"unexplained since 7d", func(s *benchStore) Query { return page(s, 7*24*time.Hour, Query{Unexplained: true}) }, false},
@@ -123,22 +117,15 @@ func page(s *benchStore, since time.Duration, q Query) Query {
 	return q
 }
 
-func since(s *benchStore, d time.Duration) int64 { return s.lastTS - d.Nanoseconds() }
-
-// countQueries are the --group-by and dashcam sessions queries, as hand-written SQL until the
-// index has an API for them.
-var countQueries = []benchQuery{
-	{"group-by agent since 30d", `SELECT agent, level, COUNT(*) FROM events WHERE ts >= ? GROUP BY agent, level`,
-		func(s *benchStore) []any { return []any{since(s, 30*24*time.Hour)} }},
-	{"group-by model since 30d", `SELECT provider, model, level, COUNT(*) FROM events WHERE ts >= ?
-		GROUP BY provider, model, level`,
-		func(s *benchStore) []any { return []any{since(s, 30*24*time.Hour)} }},
-	{"group-by session since 24h", `SELECT session_id, level, COUNT(*) FROM events WHERE ts >= ?
-		GROUP BY session_id, level LIMIT 50`,
-		func(s *benchStore) []any { return []any{since(s, 24*time.Hour)} }},
-	{"sessions since 24h", `SELECT id, agent, workspace, started_at, worst_score, counts FROM sessions
-		WHERE started_at >= ? ORDER BY started_at DESC LIMIT 50`,
-		func(s *benchStore) []any { return []any{since(s, 24*time.Hour)} }},
+// countQueries are the --group-by queries over every level, as Gate 0 timed them.
+var countQueries = []struct {
+	name  string
+	since time.Duration
+	by    GroupBy
+}{
+	{"group-by agent since 30d", 30 * 24 * time.Hour, GroupAgent},
+	{"group-by model since 30d", 30 * 24 * time.Hour, GroupModel},
+	{"group-by session since 24h", 24 * time.Hour, GroupSession},
 }
 
 func BenchmarkQuery(b *testing.B) {
@@ -170,17 +157,37 @@ func BenchmarkQuery(b *testing.B) {
 			b.ReportMetric(float64(rows), "rows")
 		})
 	}
-	for _, q := range countQueries {
-		b.Run(q.name, func(b *testing.B) {
-			args := q.args(s)
-			b.Logf("plan: %s", queryPlan(b, s.ix, q.sql, args))
-			rows := 0
+	benchCounts(b, s)
+}
+
+func benchCounts(b *testing.B, s *benchStore) {
+	b.Helper()
+	for _, cq := range countQueries {
+		b.Run(cq.name, func(b *testing.B) {
+			q := Query{Since: time.Unix(0, s.lastTS-cq.since.Nanoseconds())}
+			query, args := countSQL(q, cq.by)
+			b.Logf("plan: %s", queryPlan(b, s.ix, query, args))
+			var groups []Group
 			for b.Loop() {
-				rows = runQuery(b, s.ix, q.sql, args)
+				var err error
+				if groups, err = s.ix.Count(b.Context(), q, cq.by); err != nil {
+					b.Fatal(err)
+				}
 			}
-			b.ReportMetric(float64(rows), "rows")
+			b.ReportMetric(float64(len(groups)), "groups")
 		})
 	}
+	b.Run("sessions since 24h", func(b *testing.B) {
+		f := SessionFilter{Since: time.Unix(0, s.lastTS-(24*time.Hour).Nanoseconds()), Limit: pageSize}
+		var sessions []event.SessionRecord
+		for b.Loop() {
+			var err error
+			if sessions, err = s.ix.Sessions(b.Context(), f); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.ReportMetric(float64(len(sessions)), "rows")
+	})
 }
 
 func walk(b *testing.B, ix *Index, q Query) int {
@@ -197,37 +204,6 @@ func walk(b *testing.B, ix *Index, q Query) int {
 		n += len(rows)
 		q.After = &rows[len(rows)-1]
 	}
-}
-
-func runQuery(b *testing.B, ix *Index, query string, args []any) int {
-	b.Helper()
-	rows, err := ix.db.QueryContext(b.Context(), query, args...)
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer func() { _ = rows.Close() }()
-	cols, err := rows.Columns()
-	if err != nil {
-		b.Fatal(err)
-	}
-	dest := make([]any, len(cols))
-	for i := range dest {
-		dest[i] = new(any)
-	}
-	n := 0
-	for rows.Next() {
-		if err := rows.Scan(dest...); err != nil {
-			b.Fatal(err)
-		}
-		n++
-	}
-	if err := rows.Err(); err != nil {
-		b.Fatal(err)
-	}
-	if n > pageSize {
-		b.Fatalf("query returned %d rows, more than a page", n)
-	}
-	return n
 }
 
 func queryPlan(b *testing.B, ix *Index, query string, args []any) string {
