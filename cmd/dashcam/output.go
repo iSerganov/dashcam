@@ -16,6 +16,20 @@ import (
 
 const colorReset = "\x1b[0m"
 
+// The headings of the columns that the sessions, query and --group-by tables share.
+const (
+	colAgent = "AGENT"
+	colModel = "MODEL"
+)
+
+// colorize wraps text in the ANSI colour when on is true and a colour is given.
+func colorize(text, ansi string, on bool) string {
+	if !on || ansi == "" {
+		return text
+	}
+	return ansi + text + colorReset
+}
+
 // levelColor is the colour of each level in a terminal; LOW stays plain.
 var levelColor = map[event.Level]string{
 	event.LevelCritical: "\x1b[1;31m",
@@ -66,10 +80,7 @@ func (t *table) writeRow(b *strings.Builder, row []cell, widths []int, color boo
 	parts := make([]string, len(row))
 	for i, c := range row {
 		pad := strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c.text))
-		text := c.text
-		if color && c.color != "" {
-			text = c.color + text + colorReset
-		}
+		text := colorize(c.text, c.color, color)
 		if t.cols[i].right {
 			parts[i] = pad + text
 		} else {
@@ -200,18 +211,53 @@ func cutMiddle(s string, width int) string {
 	return string(r[:head]) + "…" + string(r[len(r)-(width-1-head):])
 }
 
-// byteSize writes a byte count in decimal units with one decimal, such as 1.3 KB.
+// byteSize writes a byte count in binary units with at most one decimal, such as 1.3 KiB or 20 GiB.
 func byteSize(n int64) string {
-	if n < 1000 {
+	if n < 1024 {
 		return strconv.FormatInt(n, 10) + " B"
 	}
-	v := float64(n)
+	v := float64(n) / 1024
+	units := []string{"KiB", "MiB", "GiB", "TiB"}
 	unit := 0
-	units := []string{"KB", "MB", "GB", "TB"}
-	for v /= 1000; v >= 999.95 && unit < len(units)-1; v /= 1000 {
+	for ; v >= 1023.95 && unit < len(units)-1; v /= 1024 {
 		unit++
 	}
-	return strconv.FormatFloat(v, 'f', 1, 64) + " " + units[unit]
+	return strings.TrimSuffix(strconv.FormatFloat(v, 'f', 1, 64), ".0") + " " + units[unit]
+}
+
+// writeObject writes v as one indented JSON object, or with ndjson on one line.
+func writeObject(w io.Writer, format output, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	if format == outputJSON {
+		enc.SetIndent("", "  ")
+	}
+	return enc.Encode(v)
+}
+
+// A field is one labelled entry of a report such as dashcam status. A field with several values
+// takes a line for each, and one with none is left out.
+type field struct {
+	label  string
+	values []string
+}
+
+// writeFields writes each field's label and values, with the values lined up.
+func writeFields(w io.Writer, fields []field) error {
+	width := 0
+	for _, f := range fields {
+		width = max(width, utf8.RuneCountInString(f.label))
+	}
+	var b strings.Builder
+	for _, f := range fields {
+		label := f.label
+		for _, v := range f.values {
+			b.WriteString(label + strings.Repeat(" ", width+2-utf8.RuneCountInString(label)) + v + "\n")
+			label = ""
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // thousands writes a count with a comma between each group of three digits.

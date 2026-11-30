@@ -28,7 +28,7 @@ and the Phase 0 spikes.
 
 | Path | What it holds |
 |---|---|
-| `cmd/dashcam` | The CLI that queries the store. `dashcam sessions` lists agent sessions; `dashcam query` lists the events that match its filters, as a table, JSON or NDJSON; `dashcam verify` checks the hash chain of every stored record |
+| `cmd/dashcam` | The CLI that queries the store. `dashcam sessions` lists agent sessions; `dashcam query` lists the events that match its filters, as a table, JSON or NDJSON, or counts them with `--group-by`; `dashcam explain` shows why an event got its score; `dashcam status` reports the store and says when the size cap shortened the history; `dashcam verify` checks the hash chain of every stored record |
 | `cmd/dashcamd` | The daemon that records agent activity into the store |
 | `internal/event` | Event schema v1: events, sessions, kinds, path classes and severity levels |
 | `internal/event/synth` | Deterministic synthetic events for benchmarks and tests |

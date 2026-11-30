@@ -27,6 +27,13 @@ var (
 
 const testHome = "/Users/dev"
 
+// Arguments and case names that several command tests share.
+const (
+	argJSON     = "--output json"
+	argAll      = "--all"
+	caseNoStore = "a store that does not exist yet"
+)
+
 // cliSuite runs dashcam commands against a store it builds from a fixture in testdata.
 type cliSuite struct {
 	suite.Suite
@@ -47,6 +54,35 @@ func (s *cliSuite) writeStore() {
 	s.Require().NoError(w.Close())
 }
 
+// appendAt appends recs with the store's clock at at. Records appended at an earlier hour than
+// the fixture's sit in an older segment, which retention can remove.
+func (s *cliSuite) appendAt(at time.Time, recs ...chain.Record) {
+	w, err := store.OpenWriter(s.T().Context(), s.dir, func() time.Time { return at })
+	s.Require().NoError(err)
+	s.Require().NoError(w.Append(s.T().Context(), recs...))
+	s.Require().NoError(w.Close())
+}
+
+// retain runs retention as of now, and requires it to remove something.
+func (s *cliSuite) retain(now time.Time, r store.Retention) {
+	w, err := store.OpenWriter(s.T().Context(), s.dir, func() time.Time { return now })
+	s.Require().NoError(err)
+	_, removed, err := w.Retain(s.T().Context(), now, r)
+	s.Require().NoError(err)
+	s.Require().True(removed)
+	s.Require().NoError(w.Close())
+}
+
+// fillerID is the ID of fillerEvent, which tests put in an old segment for retention to remove.
+const fillerID = "01M80000000000000000F1LLER"
+
+func fillerEvent(at time.Time) *event.Event {
+	return &event.Event{
+		RecordType: event.RecordTypeEvent, ID: fillerID, Time: at, Host: "dev-mbp", Source: "darwin.eslogger",
+		Kind: event.KindProcExec, Proc: event.Proc{PID: 1, Exe: "/usr/bin/true"}, Score: 25, Level: event.LevelLow,
+	}
+}
+
 func appendLines[T any, P interface {
 	*T
 	chain.Record
@@ -64,7 +100,7 @@ func (s *cliSuite) run(color bool, args ...string) (stdout, stderr string, err e
 	var out, errOut bytes.Buffer
 	root := newRootCmd(env{
 		stdout: &out, stderr: &errOut,
-		now: func() time.Time { return testNow }, loc: testZone, home: testHome, color: color, batch: 3,
+		now: func() time.Time { return testNow }, loc: testZone, home: testHome, color: color, batch: 3, retention: store.DefaultRetention,
 	})
 	root.SetArgs(append(args, "--data-dir", s.dir))
 	err = root.ExecuteContext(s.T().Context())

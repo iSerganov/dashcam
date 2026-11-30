@@ -35,7 +35,7 @@ type queryOptions struct {
 	since, until                    string
 	session, agent, provider, model string
 	kind, path                      string
-	minLevel, sort, order           string
+	minLevel, sort, order, groupBy  string
 	unexplained, all                bool
 	limit                           int
 	output                          output
@@ -72,8 +72,12 @@ func newQueryCmd(a *app) *cobra.Command {
 	f.StringVar(&o.order, "order", o.order, "desc for newest or worst first, asc for oldest or least severe first")
 	f.IntVar(&o.limit, "limit", o.limit, fmt.Sprintf("most events to list, up to %d", maxLimit))
 	f.BoolVar(&o.all, "all", false, "list every matching event")
+	f.StringVar(&o.groupBy, "group-by", "", "count the events per level by agent, model or session instead of listing them")
 	f.Var(&o.output, "output", "table, json or ndjson")
 	cmd.MarkFlagsMutuallyExclusive("limit", "all")
+	for _, listing := range []string{"limit", "all", "sort", "order"} {
+		cmd.MarkFlagsMutuallyExclusive("group-by", listing)
+	}
 	return cmd
 }
 
@@ -82,16 +86,28 @@ func (a *app) query(ctx context.Context, o queryOptions) (err error) {
 	if err != nil {
 		return err
 	}
+	by, grouped, err := groupingOf(o.groupBy)
+	if err != nil {
+		return err
+	}
 	r, err := a.openReader(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, r.Close()) }()
+	a.warnSizeCap(ctx, r)
 	if q.Session, err = sessionID(ctx, r, o.session); err != nil {
 		return err
 	}
+	if grouped {
+		return a.writeGroups(ctx, r, q, by, o.output)
+	}
+	return a.writeEvents(ctx, r, q, o)
+}
 
-	// The table lines its columns up over every row, so it keeps them all; JSON streams.
+// writeEvents lists the events q selects: one page, or with --all every page. The table lines
+// its columns up over every row, so it keeps them all; JSON streams.
+func (a *app) writeEvents(ctx context.Context, r *store.Reader, q index.Query, o queryOptions) (err error) {
 	var events []*event.Event
 	emit := func(ev *event.Event) error { events = append(events, ev); return nil }
 	out := &jsonWriter{w: a.stdout, format: o.output}
@@ -138,7 +154,7 @@ func (a *app) eventTable(events []*event.Event) *table {
 	layout := a.timeLayout(times, time.TimeOnly)
 	t := &table{cols: []column{{name: "TIME"}, {name: "ID"}, {name: "LEVEL"}, {name: "SCORE", right: true}}}
 	if spans {
-		t.cols = append(t.cols, column{name: "AGENT"}, column{name: "MODEL"})
+		t.cols = append(t.cols, column{name: colAgent}, column{name: colModel})
 	}
 	t.cols = append(t.cols, column{name: "KIND"}, column{name: "WHAT"}, column{name: "TOOL CALL"})
 	for _, ev := range events {

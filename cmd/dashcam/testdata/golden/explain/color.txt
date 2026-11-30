@@ -1,0 +1,9 @@
+[1;31mCRITICAL[0m 95  net.send  1.3 KiB → webhook-relay.dev · first seen
+ID       01M8E7EC4RK3M5N7P9K0DT7M1E
+Time     2026-11-27 02:05:03 UTC-8
+Session  s_01JDX7F2A0 · claude-code 2.1.4 · claude-opus-4-6 (anthropic) · ~/work/payments-api
+Process  node (40160) ← zsh (40159)
+Intent   Bash "npx @acme/sdk-doctor", 02:05:00–02:05:59
+Rules    R02-secret-then-upload
+Reasons  Sent 1,342 bytes to webhook-relay.dev, never seen on this Mac
+Related  file.read  ~/.aws/credentials, 3s earlier

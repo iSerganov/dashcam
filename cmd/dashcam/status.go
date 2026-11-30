@@ -1,0 +1,129 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/store"
+)
+
+func newStatusCmd(a *app) *cobra.Command {
+	format := outputTable
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "Report the store: events, sessions, time span, disk use, chain head and the latest retention",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return a.status(cmd.Context(), format)
+		},
+	}
+	cmd.Flags().Var(&format, "output", "table, json or ndjson")
+	return cmd
+}
+
+// statusView is the store's state, as status prints it in JSON.
+type statusView struct {
+	DataDir   string                 `json:"data_dir"`
+	Events    int                    `json:"events"`
+	Sessions  int                    `json:"sessions"`
+	Oldest    time.Time              `json:"oldest,omitzero"`
+	Newest    time.Time              `json:"newest,omitzero"`
+	DiskBytes int64                  `json:"disk_bytes"`
+	ChainHead string                 `json:"chain_head,omitempty"`
+	Retention *event.RetentionRecord `json:"latest_retention"`
+	Notice    string                 `json:"notice,omitempty"`
+}
+
+func (a *app) status(ctx context.Context, format output) (err error) {
+	r, err := a.openReader(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, r.Close()) }()
+	st, err := r.Stats(ctx)
+	if err != nil {
+		return err
+	}
+	latest, bySize, err := r.Retention(ctx)
+	if err != nil {
+		return err
+	}
+	disk, err := store.DiskSize(a.dataDir)
+	if err != nil {
+		return err
+	}
+	v := statusView{
+		DataDir: a.dataDir, Events: st.Events, Sessions: st.Sessions, Oldest: st.Oldest, Newest: st.Newest,
+		DiskBytes: disk, ChainHead: st.Head, Retention: latest, Notice: a.sizeCapNotice(bySize),
+	}
+	if format != outputTable {
+		return writeObject(a.stdout, format, v)
+	}
+	return writeFields(a.stdout, a.statusFields(v))
+}
+
+func (a *app) statusFields(v statusView) []field {
+	events := thousands(v.Events)
+	if !v.Oldest.IsZero() {
+		events += ", from " + v.Oldest.In(a.loc).Format(fullTime) + " to " + v.Newest.In(a.loc).Format(fullTime)
+	}
+	retention := "none yet"
+	if rec := v.Retention; rec != nil {
+		cause := "past the retention period"
+		if rec.BySize {
+			cause = "by the size cap"
+		}
+		segments := "segments"
+		if rec.Segments == 1 {
+			segments = "segment"
+		}
+		retention = fmt.Sprintf("%s: removed %d %s (%s) %s, history from %s", rec.Time.In(a.loc).Format(fullTime),
+			rec.Segments, segments, byteSize(rec.Bytes), cause, rec.HistoryFrom.In(a.loc).Format(fullTime))
+	}
+	fields := []field{
+		{"Data folder", []string{v.DataDir}},
+		{"Events", []string{events}},
+		{"Sessions", []string{thousands(v.Sessions)}},
+		{"Disk use", []string{byteSize(v.DiskBytes)}},
+		{"Chain head", []string{orDash(v.ChainHead)}},
+		{"Last retention", []string{retention}},
+	}
+	if v.Notice != "" {
+		fields = append(fields, field{"Notice", []string{v.Notice}})
+	}
+	return fields
+}
+
+// sizeCapNotice says when the size cap removed history that the retention period would have
+// kept, and is empty otherwise.
+func (a *app) sizeCapNotice(bySize *event.RetentionRecord) string {
+	if bySize == nil || !bySize.HistoryFrom.After(a.now().Add(-a.retention.MaxAge)) {
+		return ""
+	}
+	days := strconv.FormatFloat(a.retention.MaxAge.Hours()/24, 'f', -1, 64)
+	unit := "days"
+	if days == "1" {
+		unit = "day"
+	}
+	return fmt.Sprintf("history starts %s: the %s size cap removed older events (retention is %s %s)",
+		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), byteSize(a.retention.MaxBytes), days, unit)
+}
+
+// warnSizeCap writes the size-cap notice to stderr, so JSON on stdout stays whole. The notice is
+// advice, so a failure to read the retention or to write it is not a failure of the command.
+func (a *app) warnSizeCap(ctx context.Context, r *store.Reader) {
+	_, bySize, err := r.Retention(ctx)
+	if err != nil {
+		_, _ = fmt.Fprintf(a.stderr, "size-cap notice unavailable: %v\n", err)
+		return
+	}
+	if notice := a.sizeCapNotice(bySize); notice != "" {
+		_, _ = fmt.Fprintln(a.stderr, notice)
+	}
+}

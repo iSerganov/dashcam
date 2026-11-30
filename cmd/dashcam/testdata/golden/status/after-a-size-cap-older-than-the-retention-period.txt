@@ -1,0 +1,6 @@
+Data folder     DATA
+Events          20, from 2026-11-25 08:31:10 UTC-8 to 2026-11-27 02:12:00 UTC-8
+Sessions        7
+Disk use        73.3 KiB
+Chain head      sha256:6f101850ec777db0565295c98a773e249cc3c6f62532de455c420153908add2b
+Last retention  2026-11-07 06:00:00 UTC-8: removed 1 segment (264 B) by the size cap, history from 2026-11-07 05:00:00 UTC-8

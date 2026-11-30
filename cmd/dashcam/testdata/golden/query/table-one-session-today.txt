@@ -1,7 +1,7 @@
-TIME      ID        LEVEL     SCORE  KIND       WHAT                                     TOOL CALL
-02:12:00  FW9P3GXA  LOW          35  priv.tcc   osascript -e tell app "Finder"           ✓ Bash
-02:10:00  1EV8N2FW  LOW          24  proc.exec  npm test                                 ✓ Bash
-02:06:00  T7M1EV8N  MEDIUM       50  os.screen  screencapture -x /tmp/s.png              ✗ none
-02:05:03  K0DT7M1E  CRITICAL     95  net.send   1.3 KB → webhook-relay.dev · first seen  ✓ Bash
-02:05:00  CS6K0DT7  HIGH         78  file.read  ~/.aws/credentials                       ✗ none
-02:03:00  5JZCS6K0  HIGH         65  file.read  ~/work/payments-api/.env                 ✓ Read
+TIME      ID        LEVEL     SCORE  KIND       WHAT                                      TOOL CALL
+02:12:00  FW9P3GXA  LOW          35  priv.tcc   osascript -e tell app "Finder"            ✓ Bash
+02:10:00  1EV8N2FW  LOW          24  proc.exec  npm test                                  ✓ Bash
+02:06:00  T7M1EV8N  MEDIUM       50  os.screen  screencapture -x /tmp/s.png               ✗ none
+02:05:03  K0DT7M1E  CRITICAL     95  net.send   1.3 KiB → webhook-relay.dev · first seen  ✓ Bash
+02:05:00  CS6K0DT7  HIGH         78  file.read  ~/.aws/credentials                        ✗ none
+02:03:00  5JZCS6K0  HIGH         65  file.read  ~/work/payments-api/.env                  ✓ Read

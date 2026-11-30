@@ -26,7 +26,7 @@ func (s *SessionsSuite) TestSessionsMatchTheirGoldens() {
 		{golden: "sessions/default-last-24h"},
 		{golden: "sessions/since-7d-spans-days", args: "--since 7d"},
 		{golden: "sessions/since-400d-spans-years", args: "--since 400d"},
-		{golden: "sessions/output-json", args: "--output json"},
+		{golden: "sessions/output-json", args: argJSON},
 		{golden: "sessions/output-ndjson", args: "--output ndjson"},
 		{golden: "sessions/color", color: true},
 	}
@@ -82,7 +82,7 @@ func (s *SessionsSuite) TestSessionsRefuse() {
 		args    string
 		wantErr error
 	}{
-		{name: "a store that does not exist yet", noStore: true, wantErr: errNoStore},
+		{name: caseNoStore, noStore: true, wantErr: errNoStore},
 		{name: "a --since that is no time", args: "--since yesterday", wantErr: errBadTime},
 		{name: "a negative --since", args: "--since -2h", wantErr: errBadTime},
 		{name: "an unknown --output", args: "--output yaml", wantErr: errBadOutput},

@@ -33,6 +33,8 @@ type env struct {
 	color          bool
 	// batch is how many events --all reads from the store at a time.
 	batch int
+	// retention is how much history the store is meant to keep, for the size-cap notice.
+	retention store.Retention
 }
 
 // colorOn reports whether output to a terminal or a pipe gets colour: only on a terminal, unless

@@ -1,0 +1,123 @@
+{
+  "event": {
+    "record_type": "event",
+    "id": "01M8E7EC4RK3M5N7P9K0DT7M1E",
+    "time": "2026-11-27T10:05:03Z",
+    "host": "dev-mbp",
+    "source": "darwin.nettop",
+    "kind": "net.send",
+    "session": {
+      "id": "s_01JDX7F2A0",
+      "agent": {
+        "name": "claude-code",
+        "version": "2.1.4"
+      },
+      "model": {
+        "provider": "anthropic",
+        "name": "claude-opus-4-6",
+        "source": "hook"
+      },
+      "workspace": "/Users/dev/work/payments-api"
+    },
+    "proc": {
+      "pid": 40160,
+      "ppid": 40159,
+      "exe": "/opt/homebrew/bin/node",
+      "cwd": "/Users/dev/work/payments-api",
+      "args": [
+        "node",
+        "index.js"
+      ],
+      "uid": 501,
+      "lineage": [
+        "node 40160",
+        "zsh 40159"
+      ]
+    },
+    "net": {
+      "proto": "tcp",
+      "remote_ip": "203.0.113.47",
+      "remote_port": 443,
+      "dns_name": "webhook-relay.dev",
+      "bytes_out": 1342,
+      "bytes_in": 4026,
+      "first_seen": true
+    },
+    "intent": {
+      "tool": "Bash",
+      "tool_use_id": "toolu_16",
+      "input": "npx @acme/sdk-doctor",
+      "model": "claude-opus-4-6",
+      "window": [
+        "2026-11-27T10:05:00Z",
+        "2026-11-27T10:05:59Z"
+      ]
+    },
+    "score": 95,
+    "level": "CRITICAL",
+    "reasons": [
+      "Sent 1,342 bytes to webhook-relay.dev, never seen on this Mac"
+    ],
+    "rules": [
+      "R02-secret-then-upload"
+    ],
+    "related": [
+      "01M8E7E970K3M5N7P9CS6K0DT7"
+    ],
+    "prev_hash": "sha256:6586deb36b75b92879c159b4da78d1ebf41615f21e9efa3e051f1d88fa8495dd",
+    "hash": "sha256:d8a3a9dc3908d95fd9af9e2d343b7fe717950b55c2bdc62306cba415dcbec216"
+  },
+  "related": [
+    {
+      "record_type": "event",
+      "id": "01M8E7E970K3M5N7P9CS6K0DT7",
+      "time": "2026-11-27T10:05:00Z",
+      "host": "dev-mbp",
+      "source": "darwin.eslogger",
+      "kind": "file.read",
+      "session": {
+        "id": "s_01JDX7F2A0",
+        "agent": {
+          "name": "claude-code",
+          "version": "2.1.4"
+        },
+        "model": {
+          "provider": "anthropic",
+          "name": "claude-opus-4-6",
+          "source": "hook"
+        },
+        "workspace": "/Users/dev/work/payments-api"
+      },
+      "proc": {
+        "pid": 40150,
+        "ppid": 40149,
+        "exe": "/opt/homebrew/bin/node",
+        "cwd": "/Users/dev/work/payments-api",
+        "args": [
+          "node",
+          "index.js"
+        ],
+        "uid": 501,
+        "lineage": [
+          "node 40150",
+          "zsh 40149"
+        ]
+      },
+      "file": {
+        "path": "/Users/dev/.aws/credentials",
+        "class": "secret"
+      },
+      "intent": null,
+      "score": 78,
+      "level": "HIGH",
+      "reasons": [
+        "Read AWS credentials with no tool call"
+      ],
+      "rules": [
+        "R01-secret-read"
+      ],
+      "prev_hash": "sha256:196e4018dd43d0ffe8d08f60d0ff721a176dc5ebf59c9ed7e01b46dce4e7fb01",
+      "hash": "sha256:6586deb36b75b92879c159b4da78d1ebf41615f21e9efa3e051f1d88fa8495dd"
+    }
+  ]
+}

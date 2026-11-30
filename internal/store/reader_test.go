@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -110,6 +111,115 @@ func (s *ReaderSuite) TestReaderWorksOnAStoreItCannotWrite() {
 			if c.running {
 				closeWriter()
 			}
+		})
+	}
+}
+
+const secondID = "e101"
+
+func (s *ReaderSuite) TestEventFindsAnIDOrTheOneIDThatEndsWithIt() {
+	const wholeID = "e111"
+	cases := []struct {
+		name    string
+		id      string
+		want    string
+		matches []string
+		wantErr error
+	}{
+		{name: "a whole ID", id: wholeID, want: wholeID},
+		{name: "a suffix, read from the compressed segment", id: "01", want: secondID},
+		{name: "a suffix that ends two IDs", id: "1", matches: []string{secondID, wholeID}},
+		{name: "a LIKE wildcard is a plain character", id: "%", wantErr: ErrNoEvent},
+		{name: "an ID no event has", id: "e999", wantErr: ErrNoEvent},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.write()()
+			r := s.open()
+			defer func() { s.Require().NoError(r.Close()) }()
+			ev, err := r.Event(s.T().Context(), c.id)
+			var amb *AmbiguousIDError
+			switch {
+			case c.matches != nil:
+				s.Require().ErrorAs(err, &amb)
+				s.Equal(c.matches, amb.Matches)
+			case c.wantErr != nil:
+				s.Require().ErrorIs(err, c.wantErr)
+			default:
+				s.Require().NoError(err)
+				s.Equal(c.want, ev.ID)
+			}
+		})
+	}
+}
+
+func (s *ReaderSuite) TestDiskSizeAddsUpTheSegmentsAndTheIndex() {
+	s.write()()
+	var want int64
+	for _, dir := range []string{s.dir, EventsDir(s.dir)} {
+		entries, err := os.ReadDir(dir)
+		s.Require().NoError(err)
+		for _, e := range entries {
+			if info, err := e.Info(); err == nil && info.Mode().IsRegular() {
+				want += info.Size()
+			}
+		}
+	}
+	got, err := DiskSize(s.dir)
+	s.Require().NoError(err)
+	s.Positive(got)
+	s.Equal(want, got)
+}
+
+func (s *ReaderSuite) TestEventsByIDKeepsOrderAndMarksRemovedEventsNil() {
+	cases := []struct {
+		name string
+		ids  []string
+		want []string
+	}{
+		{name: "none asked for", ids: nil, want: []string{}},
+		{name: "an ID that is gone between two that are stored", ids: []string{"e111", "e999", secondID}, want: []string{"e111", "", secondID}},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.write()()
+			r := s.open()
+			defer func() { s.Require().NoError(r.Close()) }()
+			evs, err := r.EventsByID(s.T().Context(), c.ids)
+			s.Require().NoError(err)
+			got := make([]string, len(evs))
+			for i, ev := range evs {
+				if ev != nil {
+					got[i] = ev.ID
+				}
+			}
+			s.Equal(c.want, got)
+		})
+	}
+}
+
+type vanishingEntry struct {
+	fs.DirEntry
+
+	err error
+}
+
+func (v vanishingEntry) Info() (fs.FileInfo, error) { return nil, v.err }
+
+func (s *ReaderSuite) TestFileSizeIgnoresAFileRetentionRemoved() {
+	cases := []struct {
+		name    string
+		err     error
+		wantErr error
+	}{
+		{name: "a file that is gone", err: fs.ErrNotExist},
+		{name: "a file that cannot be read", err: fs.ErrPermission, wantErr: fs.ErrPermission},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			n, err := fileSize(vanishingEntry{err: c.err})
+			s.Require().ErrorIs(err, c.wantErr)
+			s.Zero(n)
 		})
 	}
 }

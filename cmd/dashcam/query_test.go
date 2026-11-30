@@ -37,7 +37,11 @@ func (s *QuerySuite) TestQueryMatchesItsGoldens() {
 		{golden: "query/table-spanning-sessions-and-days"},
 		{golden: "query/table-one-session-today", args: "--session latest"},
 		{golden: "query/table-color", color: true, args: "--session latest --sort level"},
-		{golden: "query/output-json", args: "--output json"},
+		{golden: "query/group-by-agent", args: "--group-by agent"},
+		{golden: "query/group-by-model-over-a-week", args: "--group-by model --since 7d --min-level info"},
+		{golden: "query/group-by-session-of-one-provider", args: "--group-by session --provider openai --since 7d"},
+		{golden: "query/group-by-output-json", args: "--group-by agent --output json"},
+		{golden: "query/output-json", args: argJSON},
 		{golden: "query/all-output-ndjson", args: "--all --since 7d --min-level info --output ndjson"},
 	}
 	for _, c := range cases {
@@ -60,7 +64,7 @@ func (s *QuerySuite) TestQuerySelects() {
 		want []int
 	}{
 		{name: "the last 24 hours at LOW and above, newest first", want: newest},
-		{name: "every page of --all", args: "--all", want: newest},
+		{name: "every page of --all", args: argAll, want: newest},
 		{name: "INFO and above", args: "--min-level info", want: []int{20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7}},
 		{name: "HIGH and above", args: "--min-level HIGH", want: []int{16, 15, 14, 11}},
 		{
@@ -105,7 +109,7 @@ func (s *QuerySuite) TestMoreEventsAreSaidOnStderrOnlyWhenTheyMatch() {
 	}{
 		{name: "a page shorter than the matches", args: "--limit 10", wantErr: "more events match: use --limit or --all\n"},
 		{name: "a page as long as the matches", args: "--limit 11"},
-		{name: "every page", args: "--all"},
+		{name: "every page", args: argAll},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
@@ -117,6 +121,15 @@ func (s *QuerySuite) TestMoreEventsAreSaidOnStderrOnlyWhenTheyMatch() {
 	}
 }
 
+func (s *QuerySuite) TestGroupByRefusesFlagsThatShapeAListing() {
+	for _, flag := range []string{"--limit 5", argAll, "--sort level", "--order asc"} {
+		s.Run(flag, func() {
+			_, _, err := s.run(false, strings.Fields("query --group-by agent "+flag)...)
+			s.Require().ErrorContains(err, "group-by")
+		})
+	}
+}
+
 func (s *QuerySuite) TestQueryRefuses() {
 	cases := []struct {
 		name    string
@@ -124,13 +137,14 @@ func (s *QuerySuite) TestQueryRefuses() {
 		args    string
 		wantErr error
 	}{
-		{name: "a store that does not exist yet", noStore: true, args: "--output ndjson", wantErr: errNoStore},
+		{name: caseNoStore, noStore: true, args: "--output ndjson", wantErr: errNoStore},
 		{name: "a --until that is no time", args: "--until tomorrow", wantErr: errBadTime},
 		{name: "an unknown --min-level", args: "--min-level SEVERE", wantErr: errBadValue},
 		{name: "an unknown --sort", args: "--sort score", wantErr: errBadValue},
 		{name: "an unknown --order", args: "--order up", wantErr: errBadValue},
 		{name: "a --limit below 1", args: "--limit 0", wantErr: errBadValue},
 		{name: "a --limit above the cap", args: "--limit 10001", wantErr: errBadValue},
+		{name: "an unknown --group-by", noStore: true, args: "--group-by kind", wantErr: errBadValue},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
@@ -229,6 +243,8 @@ func (s *QuerySuite) TestNoMatchingEventsIsSaidOnStderr() {
 	s.Equal("no events match\n", errOut)
 }
 
+const exampleHost = "example.org"
+
 func (s *QuerySuite) TestWhatDigestsEachKindFamily() {
 	long := "python3 -c " + strings.Repeat("x", 60)
 	cases := []struct {
@@ -248,18 +264,23 @@ func (s *QuerySuite) TestWhatDigestsEachKindFamily() {
 		},
 		{
 			name: "a flow to a DNS name seen for the first time",
-			ev:   event.Event{Kind: event.KindNetSend, Net: &event.Net{DNSName: "example.org", TLSSNI: "cdn.example.org", BytesOut: 1342, FirstSeen: true}},
-			want: "1.3 KB → example.org · first seen",
+			ev:   event.Event{Kind: event.KindNetSend, Net: &event.Net{DNSName: exampleHost, TLSSNI: "cdn." + exampleHost, BytesOut: 1342, FirstSeen: true}},
+			want: "1.3 KiB → " + exampleHost + " · first seen",
 		},
 		{
 			name: "a flow with only an SNI",
-			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{TLSSNI: "example.org", BytesOut: 12}},
-			want: "12 B → example.org",
+			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{TLSSNI: exampleHost, BytesOut: 12}},
+			want: "12 B → " + exampleHost,
+		},
+		{
+			name: "a flow of a whole number of gigabytes",
+			ev:   event.Event{Kind: event.KindNetSend, Net: &event.Net{DNSName: exampleHost, BytesOut: 20 << 30}},
+			want: "20 GiB → " + exampleHost,
 		},
 		{
 			name: "a flow with only an IPv6 address",
-			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{RemoteIP: "2001:db8::1", RemotePort: 443, BytesOut: 2_500_000}},
-			want: "2.5 MB → [2001:db8::1]:443",
+			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{RemoteIP: "2001:db8::1", RemotePort: 443, BytesOut: 5 << 19}},
+			want: "2.5 MiB → [2001:db8::1]:443",
 		},
 		{
 			name: "a process shows its command line",

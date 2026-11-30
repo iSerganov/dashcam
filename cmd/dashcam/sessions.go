@@ -49,6 +49,7 @@ func (a *app) sessions(ctx context.Context, o sessionsOptions) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, r.Close()) }()
+	a.warnSizeCap(ctx, r)
 	list, err := r.Sessions(ctx, index.SessionFilter{Since: since, Agent: o.agent, Limit: o.limit})
 	if err != nil {
 		return err
@@ -97,7 +98,7 @@ func (a *app) sessionTable(list []event.SessionRecord) *table {
 	}
 	layout := a.timeLayout(starts, "15:04")
 	t := &table{cols: []column{
-		{name: "SESSION"}, {name: "AGENT"}, {name: "MODEL"}, {name: "WORKSPACE"},
+		{name: "SESSION"}, {name: colAgent}, {name: colModel}, {name: "WORKSPACE"},
 		{name: "START"}, {name: "EVENTS", right: true}, {name: "WORST"},
 	}}
 	for _, s := range list {

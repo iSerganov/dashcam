@@ -1,0 +1,49 @@
+[
+  {
+    "agent": "claude-code",
+    "sessions": 1,
+    "events": {
+      "total": 6,
+      "CRITICAL": 1,
+      "HIGH": 2,
+      "MEDIUM": 1,
+      "LOW": 2,
+      "INFO": 0
+    }
+  },
+  {
+    "agent": "codex-cli",
+    "sessions": 1,
+    "events": {
+      "total": 2,
+      "CRITICAL": 0,
+      "HIGH": 1,
+      "MEDIUM": 0,
+      "LOW": 1,
+      "INFO": 0
+    }
+  },
+  {
+    "agent": "cursor",
+    "sessions": 1,
+    "events": {
+      "total": 2,
+      "CRITICAL": 0,
+      "HIGH": 0,
+      "MEDIUM": 1,
+      "LOW": 1,
+      "INFO": 0
+    }
+  },
+  {
+    "sessions": 0,
+    "events": {
+      "total": 1,
+      "CRITICAL": 0,
+      "HIGH": 0,
+      "MEDIUM": 1,
+      "LOW": 0,
+      "INFO": 0
+    }
+  }
+]
