@@ -75,7 +75,9 @@ type Proc struct {
 	PPID      int    `json:"ppid,omitempty"`
 	Exe       string `json:"exe"`
 	SigningID string `json:"signing_id,omitempty"`
-	Cwd       string `json:"cwd,omitempty"`
+	// TeamID is the Apple Developer Team ID the binary is signed with; empty for Apple's own.
+	TeamID string `json:"team_id,omitempty"`
+	Cwd    string `json:"cwd,omitempty"`
 	// Args holds the command line with secrets redacted.
 	Args []string `json:"args,omitempty"`
 	UID  int      `json:"uid,omitempty"`

@@ -29,6 +29,7 @@ func (s *GoldenSuite) TestEventRecordsRoundTrip() {
 		{"secret file read linked to a tool call", "event_file_read_secret.json"},
 		{"unexplained persistence write keeps a null intent", "event_file_write_unexplained.json"},
 		{"process not attributed to any session keeps a null session", "event_proc_exec_unattributed.json"},
+		{"exec of a third-party binary keeps its signing and Team IDs", "event_proc_exec_signed.json"},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {

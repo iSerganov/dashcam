@@ -1,0 +1,248 @@
+package eslogger
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/suite"
+
+	"github.com/iSerganov/dashcam/internal/event"
+)
+
+type DecodeSuite struct {
+	suite.Suite
+}
+
+func TestDecodeSuite(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(DecodeSuite))
+}
+
+const testProcess = `{"audit_token":{"pid":4100,"pidversion":77,"euid":501},"ppid":4000,` +
+	`"executable":{"path":"/Users/dev/.local/bin/claude"},"signing_id":"com.example.claude","team_id":"Q7X2ZK4M9P"}`
+
+// line builds an eslogger message from testProcess and one event, as eslogger prints them.
+func line(name, payload string) []byte {
+	return fmt.Appendf(nil, `{"time":"2026-11-28T19:52:18.872082834Z","global_seq_num":1219,`+
+		`"process":%s,"event":{%q:%s}}`, testProcess, name, payload)
+}
+
+func (s *DecodeSuite) TestEnvelopeFillsTheEventAndRecord() {
+	rec, stored, err := Decode(line("exit", `{"stat":0}`))
+	s.Require().NoError(err)
+	s.Require().True(stored)
+
+	s.Equal(Record{
+		Event: event.Event{
+			RecordType: event.RecordTypeEvent,
+			Time:       time.Date(2026, 11, 28, 19, 52, 18, 872082834, time.UTC),
+			Source:     Source,
+			Kind:       event.KindProcExit,
+			Proc: event.Proc{
+				PID: 4100, PPID: 4000, Exe: "/Users/dev/.local/bin/claude",
+				SigningID: "com.example.claude", TeamID: "Q7X2ZK4M9P", UID: 501,
+			},
+			Level: event.LevelInfo,
+		},
+		Seq:        1219,
+		PIDVersion: 77,
+	}, rec)
+}
+
+func (s *DecodeSuite) TestProcessEvents() {
+	cases := []struct {
+		name           string
+		event, payload string
+		wantProc       event.Proc
+		wantPIDVersion int
+		wantScript     string
+	}{
+		{
+			name:  "exec records the new image, its args and cwd, not the process that called exec",
+			event: "exec",
+			payload: `{"target":{"audit_token":{"pid":4100,"pidversion":78,"euid":501},"ppid":4000,` +
+				`"executable":{"path":"/usr/bin/git"},"signing_id":"com.apple.git","team_id":null},` +
+				`"args":["git","status"],"cwd":{"path":"/Users/dev/work"},"script":null,"env":["HOME=<redacted>"]}`,
+			wantProc: event.Proc{
+				PID: 4100, PPID: 4000, Exe: "/usr/bin/git", SigningID: "com.apple.git", UID: 501,
+				Args: []string{"git", "status"}, Cwd: "/Users/dev/work",
+			},
+			wantPIDVersion: 78,
+		},
+		{
+			name:  "exec of a shebang script keeps the script path apart from the interpreter",
+			event: "exec",
+			payload: `{"target":{"audit_token":{"pid":4100,"pidversion":78,"euid":501},"ppid":4000,` +
+				`"executable":{"path":"/usr/local/bin/node"}},"args":["node","/usr/local/bin/codex"],` +
+				`"cwd":{"path":"/Users/dev/work"},"script":{"path":"/usr/local/bin/codex"}}`,
+			wantProc: event.Proc{
+				PID: 4100, PPID: 4000, Exe: "/usr/local/bin/node", UID: 501,
+				Args: []string{"node", "/usr/local/bin/codex"}, Cwd: "/Users/dev/work",
+			},
+			wantPIDVersion: 78,
+			wantScript:     "/usr/local/bin/codex",
+		},
+		{
+			name:  "fork records the child with the forking process as its parent",
+			event: "fork",
+			payload: `{"child":{"audit_token":{"pid":4101,"pidversion":79,"euid":501},"ppid":4100,` +
+				`"executable":{"path":"/Users/dev/.local/bin/claude"},"team_id":"Q7X2ZK4M9P"}}`,
+			wantProc: event.Proc{
+				PID: 4101, PPID: 4100, Exe: "/Users/dev/.local/bin/claude", TeamID: "Q7X2ZK4M9P", UID: 501,
+			},
+			wantPIDVersion: 79,
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			rec, stored, err := Decode(line(c.event, c.payload))
+			s.Require().NoError(err)
+			s.Require().True(stored)
+			s.Equal(c.wantProc, rec.Event.Proc)
+			s.Equal(c.wantPIDVersion, rec.PIDVersion)
+			s.Equal(c.wantScript, rec.Script)
+		})
+	}
+}
+
+func (s *DecodeSuite) TestOpenAndCloseEvents() {
+	s.runFileCases([]fileCase{
+		{
+			name:       "open for reading only is a read",
+			event:      "open",
+			payload:    `{"fflag":1048577,"file":{"path":"/Users/dev/.aws/credentials"}}`,
+			wantStored: true,
+			wantKind:   event.KindFileRead,
+			wantFile:   &event.File{Path: "/Users/dev/.aws/credentials"},
+		},
+		{
+			name:       "open for writing is an open",
+			event:      "open",
+			payload:    `{"fflag":3,"file":{"path":"/Users/dev/work/main.go"}}`,
+			wantStored: true,
+			wantKind:   event.KindFileOpen,
+			wantFile:   &event.File{Path: "/Users/dev/work/main.go"},
+		},
+		{
+			name:       "close of a modified file is a write",
+			event:      "close",
+			payload:    `{"modified":true,"target":{"path":"/Users/dev/work/main.go"}}`,
+			wantStored: true,
+			wantKind:   event.KindFileWrite,
+			wantFile:   &event.File{Path: "/Users/dev/work/main.go"},
+		},
+		{
+			name:    "close of an unmodified file is not stored",
+			event:   "close",
+			payload: `{"modified":false,"target":{"path":"/Users/dev/work/main.go"}}`,
+		},
+	})
+}
+
+func (s *DecodeSuite) TestEventsOntoANewName() {
+	s.runFileCases([]fileCase{
+		{
+			name:       "create of a new name joins the folder and the file name",
+			event:      "create",
+			payload:    `{"destination_type":1,"destination":{"new_path":{"dir":{"path":"/Users/dev/work"},"filename":"new.go","mode":420}}}`,
+			wantStored: true,
+			wantKind:   event.KindFileCreate,
+			wantFile:   &event.File{Path: "/Users/dev/work/new.go"},
+		},
+		{
+			name:  "rename onto a new name keeps the old path",
+			event: "rename",
+			payload: `{"source":{"path":"/Users/dev/work/old.go"},"destination_type":1,` +
+				`"destination":{"new_path":{"dir":{"path":"/Users/dev/work"},"filename":"new.go"}}}`,
+			wantStored: true,
+			wantKind:   event.KindFileRename,
+			wantFile:   &event.File{Path: "/Users/dev/work/new.go", OldPath: "/Users/dev/work/old.go"},
+		},
+	})
+}
+
+func (s *DecodeSuite) TestMalformedLinesAreErrors() {
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	var fieldErr *FieldError
+	cases := []struct {
+		name    string
+		line    []byte
+		wantErr error
+		wantAs  any
+	}{
+		{name: "a truncated line", line: line("exit", `{"stat":0}`)[:40], wantAs: &syntaxErr},
+		{name: "a line that is not JSON", line: []byte("eslogger: not permitted"), wantAs: &syntaxErr},
+		{
+			name:    "a message with no event",
+			line:    fmt.Appendf(nil, `{"time":"2026-11-28T19:52:18Z","process":%s,"event":{}}`, testProcess),
+			wantErr: errNotOneEvent,
+		},
+		{
+			name: "a message with two events",
+			line: fmt.Appendf(nil, `{"time":"2026-11-28T19:52:18Z","process":%s,"event":{"exit":{},"fork":{}}}`,
+				testProcess),
+			wantErr: errNotOneEvent,
+		},
+		{name: "an event with no decoder", line: line("mount", `{}`), wantErr: ErrUnknownEvent},
+		{name: "a field of the wrong type", line: line("open", `{"fflag":"r","file":{"path":"/x"}}`), wantAs: &typeErr},
+		{name: "a file event with no path", line: line("unlink", `{"target":{}}`), wantAs: &fieldErr},
+		{name: "a create with no destination", line: line("create", `{"destination":{}}`), wantAs: &fieldErr},
+		{name: "an exec with no target", line: line("exec", `{"args":["git"]}`), wantAs: &fieldErr},
+		{
+			name:   "a message with no process",
+			line:   []byte(`{"time":"2026-11-28T19:52:18Z","event":{"exit":{"stat":0}}}`),
+			wantAs: &fieldErr,
+		},
+		{
+			name:   "a message with no time",
+			line:   fmt.Appendf(nil, `{"process":%s,"event":{"exit":{"stat":0}}}`, testProcess),
+			wantAs: &fieldErr,
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			_, stored, err := Decode(c.line)
+			s.Require().Error(err)
+			s.False(stored)
+			if c.wantErr != nil {
+				s.Require().ErrorIs(err, c.wantErr)
+			}
+			if c.wantAs != nil {
+				s.Require().ErrorAs(err, c.wantAs)
+			}
+		})
+	}
+}
+
+func (s *DecodeSuite) TestErrorsLeaveOutTheLinesPathsAndArgs() {
+	_, _, err := Decode(line("exec", `{"target":{"audit_token":{"pid":"4100"}},"args":["mysql","-psecret"],`+
+		`"cwd":{"path":"/Users/dev/secret-project"}}`))
+	s.Require().Error(err)
+	s.NotContains(err.Error(), "secret")
+	s.Contains(err.Error(), "exec")
+}
+
+type fileCase struct {
+	name           string
+	event, payload string
+	wantStored     bool
+	wantKind       event.Kind
+	wantFile       *event.File
+}
+
+func (s *DecodeSuite) runFileCases(cases []fileCase) {
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			rec, stored, err := Decode(line(c.event, c.payload))
+			s.Require().NoError(err)
+			s.Require().Equal(c.wantStored, stored)
+			if c.wantStored {
+				s.Equal(c.wantKind, rec.Event.Kind)
+				s.Equal(c.wantFile, rec.Event.File)
+			}
+		})
+	}
+}
