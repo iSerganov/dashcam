@@ -6,17 +6,34 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"time"
 )
 
+// State says what the supervisor is doing.
+type State string
+
+// The states Stats reports.
+const (
+	StateStarting   State = "starting"
+	StateRunning    State = "running"
+	StateRestarting State = "restarting"
+	// StateNoFullDiskAccess means eslogger refused to start because dashcamd lacks Full Disk Access.
+	StateNoFullDiskAccess State = "no_full_disk_access"
+)
+
 // Stats is a snapshot of the counts kept while reading eslogger's output.
 type Stats struct {
+	State State
 	// Lines counts every line read; each one ends as an event, a skipped line or a decode error.
 	Lines, Events, Skipped, DecodeErrors int64
 	// Dropped counts the global_seq_num values that never arrived: events Endpoint Security dropped.
 	Dropped  int64
+	Restarts int64
 	LastLine time.Time
+	// Subscribed and Missing are the wanted events this eslogger offers and the ones it does not.
+	Subscribed, Missing []string
 }
 
 // reader decodes eslogger's output and keeps the counts Stats reports. It is safe for one
@@ -28,11 +45,14 @@ type reader struct {
 	stats Stats
 }
 
-// Stats returns a copy of the counters.
+// Stats returns a copy of the counters. It is safe to call while Run runs.
 func (rd *reader) Stats() Stats {
 	rd.mu.Lock()
 	defer rd.mu.Unlock()
-	return rd.stats
+	st := rd.stats
+	st.Subscribed = slices.Clone(st.Subscribed)
+	st.Missing = slices.Clone(st.Missing)
+	return st
 }
 
 // read decodes stdout line by line until EOF. A line longer than maxLine is a decode error and
@@ -89,6 +109,7 @@ func (rd *reader) count(rec Record, stored bool, err error, lastSeq *uint64) {
 	st := &rd.stats
 	st.Lines++
 	st.LastLine = time.Now()
+	st.State = StateRunning
 	switch {
 	case err != nil:
 		st.DecodeErrors++
@@ -103,4 +124,10 @@ func (rd *reader) count(rec Record, stored bool, err error, lastSeq *uint64) {
 		st.Dropped += int64(rec.Seq - *lastSeq - 1) //nolint:gosec // a gap is far below MaxInt64
 	}
 	*lastSeq = rec.Seq
+}
+
+func (rd *reader) update(change func(*Stats)) {
+	rd.mu.Lock()
+	defer rd.mu.Unlock()
+	change(&rd.stats)
 }

@@ -34,6 +34,7 @@ func (s *ReadSuite) TestEveryFixtureLineIsSentOrCounted() {
 	st := rd.Stats()
 	s.Len(recs, int(stored))
 	s.Equal(counts{int64(len(lines)), stored, int64(len(lines)) - stored, 0}, counts{st.Lines, st.Events, st.Skipped, st.DecodeErrors})
+	s.Equal(StateRunning, st.State)
 	s.False(st.LastLine.IsZero())
 }
 
