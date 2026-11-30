@@ -155,7 +155,7 @@ func writeBenchStore(b *testing.B, dir string) *benchStore {
 	}
 	sessions := g.Sessions()
 	for _, rec := range sessions {
-		if err := ix.UpsertSession(b.Context(), rec); err != nil {
+		if err := ix.UpsertSession(b.Context(), rec, ""); err != nil {
 			b.Fatal(err)
 		}
 	}

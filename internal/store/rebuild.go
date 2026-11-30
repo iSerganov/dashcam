@@ -30,7 +30,7 @@ var (
 var errKeptWAL = errors.New("closing the new index left its WAL")
 
 // Rebuild builds the index of the store in dataDir again from its segments, which hold every
-// record: each event, the last summary of each session, the latest retention, and the chain head.
+// record: each event, the last summary of each session, the retention records, and the chain head.
 // It skips a line that does not hold a record it can decode, so one damaged line does not leave the store
 // without an index, and returns how many lines it skipped. The head is the hash of the last line
 // that has one, skipped or not.
@@ -74,7 +74,7 @@ func fill(ctx context.Context, ix *index.Index, eventsDir string) (int, error) {
 }
 
 // An indexer adds records to an index the way the writer did: events in batches, each session's
-// latest summary, the latest retention, and the chain head. It skips a line that holds no record
+// latest summary, the retention records, and the chain head. It skips a line that holds no record
 // it can decode, and counts it.
 type indexer struct {
 	ix      *index.Index
@@ -92,9 +92,9 @@ func (x *indexer) add(ctx context.Context, loc segment.Location, line []byte) er
 			return x.flush(ctx)
 		}
 	case *event.SessionRecord:
-		return x.ix.UpsertSession(ctx, rec)
+		return x.ix.UpsertSession(ctx, rec, loc.Segment)
 	case *event.RetentionRecord:
-		return x.ix.SetRetention(ctx, rec)
+		return x.ix.SetRetention(ctx, rec, loc.Segment)
 	default:
 		x.skipped++
 	}

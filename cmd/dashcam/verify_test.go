@@ -89,7 +89,7 @@ func (s *VerifySuite) verifyCases() []verifyCase {
 		{
 			name:    "store without an index is refused",
 			tamper:  func(string) { s.Require().NoError(os.Remove(store.IndexPath(s.dir))) },
-			wantErr: errNoIndex,
+			wantErr: store.ErrNoIndex,
 		},
 		{
 			name:    "oldest segment removed by hand, with no retention record, is refused",
@@ -111,11 +111,16 @@ func (s *VerifySuite) verifyCases() []verifyCase {
 			},
 			wantOut: "3 records before it are waiting for retention to remove them",
 		},
+		{
+			name:    "store with no records yet is intact",
+			tamper:  func(string) { s.emptyStore() },
+			wantOut: "the store holds no records yet",
+		},
 	}
 }
 
 func (s *VerifySuite) buildStore(unindexed int) string {
-	w, err := segment.Open(store.EventsDir(s.dir), func() time.Time { return s.clock })
+	w, err := segment.Open(store.EventsDir(s.dir), s.now)
 	s.Require().NoError(err)
 	ix, err := index.Open(s.T().Context(), store.IndexPath(s.dir))
 	s.Require().NoError(err)
@@ -159,12 +164,23 @@ func (s *VerifySuite) oldestSegment() string {
 }
 
 func (s *VerifySuite) retain() {
-	w, err := store.OpenWriter(s.T().Context(), s.dir, time.Now)
+	w, err := store.OpenWriter(s.T().Context(), s.dir, s.now)
 	s.Require().NoError(err)
-	_, ok, err := w.Retain(s.T().Context(), time.Now().Add(30*24*time.Hour), store.DefaultRetention)
+	_, ok, err := w.Retain(s.T().Context(), s.clock.Add(30*24*time.Hour), store.DefaultRetention)
 	s.Require().NoError(err)
 	s.Require().True(ok)
 	s.Require().NoError(w.Close())
+}
+
+func (s *VerifySuite) emptyStore() {
+	s.Require().NoError(os.RemoveAll(s.dir))
+	w, err := store.OpenWriter(s.T().Context(), s.dir, s.now)
+	s.Require().NoError(err)
+	s.Require().NoError(w.Close())
+}
+
+func (s *VerifySuite) now() time.Time {
+	return s.clock
 }
 
 func (s *VerifySuite) runVerify() (string, error) {

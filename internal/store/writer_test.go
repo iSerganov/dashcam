@@ -8,6 +8,7 @@ import (
 
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/event/synth"
+	"github.com/iSerganov/dashcam/internal/store/chain"
 	"github.com/iSerganov/dashcam/internal/store/segment"
 )
 
@@ -45,16 +46,27 @@ func (s *RebuildSuite) TestOpenWriterBringsTheIndexLevelWithTheSegments() {
 	}
 }
 
-func (s *RebuildSuite) TestAppendRefusesAnUnknownRecordBeforeWritingAnything() {
-	s.writeStore()
-	before := s.snapshot()
-	w, err := OpenWriter(s.T().Context(), s.dir, s.now)
-	s.Require().NoError(err)
+func (s *RebuildSuite) TestAppendRefusesARecordThatIsNotAnEventOrASessionBeforeWritingAnything() {
+	cases := []struct {
+		name string
+		rec  chain.Record
+	}{
+		{"record of an unknown type", &unknownRecord{}},
+		{"retention record, which only Retain writes", &event.RetentionRecord{RecordType: event.RecordTypeRetention, Anchor: "sha256:forged"}},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.writeStore()
+			before := s.snapshot()
+			w, err := OpenWriter(s.T().Context(), s.dir, s.now)
+			s.Require().NoError(err)
 
-	err = w.Append(s.T().Context(), &event.Event{ID: "e1"}, &unknownRecord{})
-	s.Require().Error(err)
-	s.Require().NoError(w.Close())
-	s.Equal(before, s.snapshot())
+			err = w.Append(s.T().Context(), &event.Event{ID: "e1"}, c.rec)
+			s.Require().ErrorContains(err, "Append takes events and session summaries")
+			s.Require().NoError(w.Close())
+			s.Equal(before, s.snapshot())
+		})
+	}
 }
 
 type unknownRecord struct {

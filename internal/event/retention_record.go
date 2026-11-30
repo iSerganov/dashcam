@@ -12,7 +12,7 @@ type RetentionRecord struct {
 	Through  string `json:"through"`
 	Segments int    `json:"segments"`
 	Bytes    int64  `json:"bytes"`
-	// HistoryFrom is when the last removed segment was closed: no record kept is older.
+	// HistoryFrom is when the newest removed segment ended: every record kept was written after.
 	HistoryFrom time.Time `json:"history_from"`
 	// Anchor is the hash the oldest record kept links to, where verifying the chain starts.
 	Anchor string `json:"anchor"`

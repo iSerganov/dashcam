@@ -2,6 +2,7 @@ package segment
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -188,6 +189,22 @@ func plainStream(file *os.File, compressed bool) (io.Reader, func(), error) {
 		return nil, nil, err
 	}
 	return dec, dec.Close, nil
+}
+
+var errStopReading = errors.New("stop reading")
+
+// firstLine returns the first line of a segment, newline excluded, or nil when it has none. It
+// stops reading there, so a compressed segment is decompressed only up to that line.
+func firstLine(root *os.Root, f segmentFile) ([]byte, error) {
+	var first []byte
+	err := readLines(root, f, func(_ int64, line []byte) error {
+		first = bytes.Clone(line)
+		return errStopReading
+	})
+	if errors.Is(err, errStopReading) {
+		err = nil
+	}
+	return first, err
 }
 
 func lastCompressedLine(root *os.Root, f segmentFile) ([]byte, error) {

@@ -13,7 +13,15 @@ CREATE TABLE IF NOT EXISTS sessions (
   started_at    INTEGER,
   ended_at      INTEGER,
   worst_score   INTEGER,
-  counts        TEXT
+  counts        TEXT,
+  segment       TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS retentions (
+  hash    TEXT PRIMARY KEY,
+  segment TEXT NOT NULL,
+  by_size INTEGER NOT NULL,
+  record  TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS events (

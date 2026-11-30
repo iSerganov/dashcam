@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,49 +9,17 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
-	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/event/synth"
 	"github.com/iSerganov/dashcam/internal/store/chain"
-	"github.com/iSerganov/dashcam/internal/store/index"
 )
 
 type RebuildSuite struct {
-	suite.Suite
-
-	dir   string
-	clock time.Time
+	storeSuite
 }
 
 func TestRebuildSuite(t *testing.T) {
 	t.Parallel()
 	suite.Run(t, new(RebuildSuite))
-}
-
-func (s *RebuildSuite) SetupTest() {
-	s.dir = s.T().TempDir()
-}
-
-func (s *RebuildSuite) SetupSubTest() {
-	s.SetupTest()
-}
-
-// rowView is an index row without its rowid, which only has to keep the rows' order: after
-// retention deletes rows, a rebuilt index numbers them from 1 again.
-type rowView struct {
-	ID      string
-	Time    time.Time
-	Level   event.Level
-	Score   int
-	Segment string
-	Offset  int64
-}
-
-type indexSnapshot struct {
-	rows      []rowView
-	counts    map[index.GroupBy][]index.Group
-	sessions  []event.SessionRecord
-	head      string
-	retention [2]*event.RetentionRecord
 }
 
 func (s *RebuildSuite) TestRebuildGivesTheIndexTheWriterBuilt() {
@@ -187,40 +154,4 @@ func (s *RebuildSuite) batch(g *synth.Generator, n int) []chain.Record {
 		recs[i] = ev
 	}
 	return recs
-}
-
-func (s *RebuildSuite) now() time.Time {
-	return s.clock
-}
-
-func (s *RebuildSuite) snapshot() indexSnapshot {
-	ctx := context.Background()
-	ix, err := index.OpenReadOnly(ctx, IndexPath(s.dir))
-	s.Require().NoError(err)
-	defer func() { s.Require().NoError(ix.Close()) }()
-
-	snap := indexSnapshot{counts: map[index.GroupBy][]index.Group{}}
-	q := index.Query{Ascending: true, Limit: 1000}
-	for {
-		rows, err := ix.Query(ctx, q)
-		s.Require().NoError(err)
-		for _, r := range rows {
-			snap.rows = append(snap.rows, rowView{r.ID, r.Time, r.Level, r.Score, r.Segment, r.Offset})
-		}
-		if len(rows) < q.Limit {
-			break
-		}
-		q.After = &rows[len(rows)-1]
-	}
-	for _, by := range []index.GroupBy{index.GroupAgent, index.GroupModel, index.GroupSession} {
-		snap.counts[by], err = ix.Count(ctx, index.Query{}, by)
-		s.Require().NoError(err)
-	}
-	snap.sessions, err = ix.Sessions(ctx, index.SessionFilter{})
-	s.Require().NoError(err)
-	snap.head, err = ix.Head(ctx)
-	s.Require().NoError(err)
-	snap.retention[0], snap.retention[1], err = ix.Retention(ctx)
-	s.Require().NoError(err)
-	return snap
 }

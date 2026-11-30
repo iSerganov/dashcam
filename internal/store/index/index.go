@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion is the index layout this package reads and writes.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 const headKey = "chain_head"
 
@@ -46,8 +46,10 @@ type Entry struct {
 
 // Open opens or creates the index at path in WAL mode, so readers never block the writer.
 func Open(ctx context.Context, path string) (*Index, error) {
-	dsn := "file:" + path +
-		"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)"
+	// journal_size_limit cuts the WAL back to 64 MiB after a checkpoint, so one large retention
+	// does not leave it large for as long as dashcamd runs.
+	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)" +
+		"&_pragma=busy_timeout(5000)&_pragma=journal_size_limit(67108864)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open index %s: %w", path, err)
@@ -128,17 +130,12 @@ func (ix *Index) InsertEvents(ctx context.Context, entries []Entry, head string)
 				return fmt.Errorf("insert event %s: %w", e.Event.ID, err)
 			}
 		}
-		if err := setMeta(ctx, tx, headKey, head); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, headKey, head); err != nil {
 			return fmt.Errorf("record chain head: %w", err)
 		}
 		return nil
 	})
-}
-
-func setMeta(ctx context.Context, tx *sql.Tx, key, value string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
-		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value)
-	return err
 }
 
 // Head returns the chain head recorded by the last InsertEvents, or "" before the first one.
@@ -155,7 +152,9 @@ func (ix *Index) Head(ctx context.Context) (string, error) {
 }
 
 // UpsertSession writes a session summary, replacing any earlier summary of the same session.
-func (ix *Index) UpsertSession(ctx context.Context, rec *event.SessionRecord) error {
+// segment is the segment that holds the summary's line, so Forget removes the session when
+// retention removes that segment, as a rebuild would no longer find it.
+func (ix *Index) UpsertSession(ctx context.Context, rec *event.SessionRecord, segment string) error {
 	models, err := json.Marshal(rec.Models)
 	if err != nil {
 		return fmt.Errorf("encode models of session %s: %w", rec.ID, err)
@@ -166,11 +165,11 @@ func (ix *Index) UpsertSession(ctx context.Context, rec *event.SessionRecord) er
 	}
 	_, err = ix.db.ExecContext(ctx, `INSERT OR REPLACE INTO sessions
 		(id, agent, agent_version, agent_vendor, models, workspace,
-		 started_at, ended_at, worst_score, counts)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 started_at, ended_at, worst_score, counts, segment)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.ID, rec.Agent.Name, nullable(rec.Agent.Version), nullable(rec.Agent.Vendor),
 		string(models), nullable(rec.Workspace), rec.Started.UnixNano(), nullableTime(rec.Ended),
-		rec.WorstScore, string(counts))
+		rec.WorstScore, string(counts), segment)
 	if err != nil {
 		return fmt.Errorf("upsert session %s: %w", rec.ID, err)
 	}
