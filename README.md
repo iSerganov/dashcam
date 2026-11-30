@@ -138,7 +138,8 @@ status 1.
 
 `dashcamd` runs Apple's `eslogger`, which needs root and Full Disk Access for the app that
 starts it. It stores only the events of agent process trees: an agent and every process it
-starts. It runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
+starts. It runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops. It builds on Linux too, but
+exits there: Linux has no collector yet.
 
 ```sh
 sudo ./bin/dashcamd --data-dir /tmp/dashcam

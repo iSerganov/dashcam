@@ -1,5 +1,3 @@
-//go:build darwin
-
 package main
 
 import (
@@ -29,7 +27,7 @@ func (s *FlagsSuite) TestFlagsSetTheConfig() {
 		want config
 	}{
 		{"no flags give the defaults", nil, config{
-			dataDir: store.DefaultDataDir, eslogger: "/usr/bin/eslogger", agents: defaultAgents,
+			dataDir: store.DefaultDataDir, agents: defaultAgents,
 			retention: store.DefaultRetention, timing: defaultTiming,
 		}},
 		{"every flag is read, and agent names are trimmed", []string{

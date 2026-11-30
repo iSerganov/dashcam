@@ -1,8 +1,6 @@
-//go:build darwin
-
-// Command dashcamd is the Dashcam daemon: it records what AI coding agents do on this Mac.
-// It runs eslogger, keeps the events of agent process trees and writes them to the store, until
-// it receives SIGINT or SIGTERM.
+// Command dashcamd is the Dashcam daemon: it records what AI coding agents do on this machine.
+// On macOS it runs eslogger, keeps the events of agent process trees and writes them to the
+// store, until it receives SIGINT or SIGTERM. Linux has no collector yet.
 package main
 
 import (
@@ -19,8 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
-	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 	"github.com/iSerganov/dashcam/internal/store"
 )
 
@@ -48,6 +44,11 @@ func start(args []string, logger *slog.Logger) int {
 		fmt.Fprintln(os.Stderr, "dashcamd:", err)
 		return 2
 	}
+	src, running, err := collector(cfg, logger)
+	if err != nil {
+		logger.Error("dashcamd cannot record here", "err", err)
+		return 1
+	}
 	host, err := os.Hostname()
 	if err != nil {
 		logger.Error("reading the host name failed", "err", err)
@@ -57,8 +58,8 @@ func start(args []string, logger *slog.Logger) int {
 	defer stop()
 	r := &recorder{
 		cfg:     cfg,
-		src:     eslogger.New(eslogger.Config{Path: cfg.eslogger, Logger: logger}),
-		running: proctree.Running,
+		src:     src,
+		running: running,
 		logger:  logger,
 		now:     time.Now,
 		host:    host,
@@ -76,7 +77,7 @@ func parseFlags(args []string) (config, error) {
 	cfg := config{retention: store.DefaultRetention, timing: defaultTiming}
 	fs := flag.NewFlagSet("dashcamd", flag.ContinueOnError)
 	fs.StringVar(&cfg.dataDir, "data-dir", store.DefaultDataDir, "folder that holds the store")
-	fs.StringVar(&cfg.eslogger, "eslogger", eslogger.DefaultPath, "eslogger binary to run")
+	fs.StringVar(&cfg.eslogger, "eslogger", "", "eslogger binary to run on macOS (default /usr/bin/eslogger)")
 	agents := fs.String("agents", strings.Join(defaultAgents, ","), "comma-separated command names of the agents to record")
 	days := fs.Int("retention-days", 14, "days of events to keep")
 	fs.Func("retention-size", "most disk space the store may use, such as 500MiB (default 20GiB)", func(v string) error {

@@ -1,3 +1,5 @@
+//go:build darwin
+
 // Package replays holds safe, synthetic replays of the incident patterns in doc/phase-0.md.
 // The scripts are the content; this test checks that each one runs and stays in its sandbox.
 package replays
