@@ -3,8 +3,11 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"syscall"
 	"time"
 
 	"github.com/mattn/go-isatty"
@@ -14,7 +17,11 @@ import (
 )
 
 func main() {
-	if err := newRootCmd(processEnv()).Execute(); err != nil {
+	// Ctrl-C cancels the context, which is how tail and query --follow end with status 0.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := newRootCmd(processEnv()).ExecuteContext(ctx)
+	stop()
+	if err != nil {
 		os.Exit(1)
 	}
 }
@@ -37,7 +44,7 @@ func newRootCmd(e env) *cobra.Command {
 	root.SetOut(e.stdout)
 	root.SetErr(e.stderr)
 	root.PersistentFlags().StringVar(&a.dataDir, "data-dir", store.DefaultDataDir, "folder holding the events and the index")
-	root.AddCommand(newVerifyCmd(a), newSessionsCmd(a), newQueryCmd(a), newExplainCmd(a), newStatusCmd(a))
+	root.AddCommand(newVerifyCmd(a), newSessionsCmd(a), newQueryCmd(a), newExplainCmd(a), newStatusCmd(a), newTailCmd(a))
 	return root
 }
 
@@ -55,6 +62,7 @@ func processEnv() env {
 		color:     colorOn(isatty.IsTerminal(os.Stdout.Fd()), os.Getenv),
 		batch:     2000,
 		retention: store.DefaultRetention,
+		poll:      time.Second,
 	}
 }
 

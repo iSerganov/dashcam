@@ -1,0 +1,5 @@
+TIME      ID        LEVEL  SCORE  KIND       WHAT                            TOOL CALL
+02:10:00  1EV8N2FW  LOW       24  proc.exec  npm test                        ✓ Bash
+02:12:00  FW9P3GXA  LOW       35  priv.tcc   osascript -e tell app "Finder"  ✓ Bash
+01:00:00  LATE0001  LOW       30  proc.exec  /usr/bin/true                   ✗ none
+04:00:00  FRESH002  LOW       33  proc.exec  /usr/bin/true                   ✗ none

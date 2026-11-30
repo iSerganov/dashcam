@@ -117,6 +117,27 @@ func scanRow(row interface{ Scan(dest ...any) error }) (Row, error) {
 	return r, nil
 }
 
+// MaxRowid returns the rowid of the last row indexed, or 0 when there is none: the cursor that
+// Inserted continues from.
+func (ix *Index) MaxRowid(ctx context.Context) (int64, error) {
+	var rowid int64
+	if err := ix.db.QueryRowContext(ctx, "SELECT coalesce(max(rowid), 0) FROM events").Scan(&rowid); err != nil {
+		return 0, fmt.Errorf("find last row: %w", err)
+	}
+	return rowid, nil
+}
+
+// Inserted returns the rows q's filters select among those inserted after the rowid after, up to
+// and with through, in the order they were inserted. q's order and paging are ignored. Following
+// rowids, not times, also returns an event older than one already returned, as a collector that
+// delivers late writes it.
+func (ix *Index) Inserted(ctx context.Context, q Query, after, through int64) ([]Row, error) {
+	where, args := q.filters()
+	where, args = append(where, "rowid > ?", "rowid <= ?"), append(args, after, through)
+	return ix.rows(ctx, "follow events", "SELECT "+rowColumns+" FROM events WHERE "+
+		strings.Join(where, " AND ")+" ORDER BY rowid", args...)
+}
+
 // FindID returns the rows of the events whose ID is id, or ends with it when it is shorter than
 // a full ID: at most 10, so a short suffix cannot list the whole index. A suffix scans every ID.
 func (ix *Index) FindID(ctx context.Context, id string) ([]Row, error) {

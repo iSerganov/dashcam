@@ -34,7 +34,8 @@ var schemaSQL string
 
 // Index is a writable handle on one index file. Only dashcamd writes the index.
 type Index struct {
-	db *sql.DB
+	db        *sql.DB
+	immutable bool
 }
 
 // Entry is one event and the location of its full record in the segments.
@@ -69,7 +70,9 @@ func OpenReadOnly(ctx context.Context, path string) (*Index, error) {
 	// A reader of a WAL database must create the -shm file, which needs a writable folder.
 	// SQLite removes -wal and -shm when the last writer closes, so no -wal file means no writer:
 	// the file cannot change while it is read, and immutable reads it with no -shm at all.
-	if _, err := os.Stat(path + "-wal"); errors.Is(err, fs.ErrNotExist) {
+	_, err := os.Stat(path + "-wal")
+	immutable := errors.Is(err, fs.ErrNotExist)
+	if immutable {
 		dsn += "&immutable=1"
 	}
 	db, err := sql.Open("sqlite", dsn)
@@ -79,7 +82,13 @@ func OpenReadOnly(ctx context.Context, path string) (*Index, error) {
 	if err := checkVersion(ctx, db); err != nil {
 		return nil, errors.Join(fmt.Errorf("open index %s: %w", path, err), db.Close())
 	}
-	return &Index{db: db}, nil
+	return &Index{db: db, immutable: immutable}, nil
+}
+
+// Immutable reports whether the index was opened read-only with no writer running. Such a handle
+// never sees rows written later: reopen it to read them.
+func (ix *Index) Immutable() bool {
+	return ix.immutable
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

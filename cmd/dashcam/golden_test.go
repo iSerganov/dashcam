@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/iSerganov/dashcam/internal/event"
@@ -29,9 +32,11 @@ const testHome = "/Users/dev"
 
 // Arguments and case names that several command tests share.
 const (
-	argJSON     = "--output json"
-	argAll      = "--all"
-	caseNoStore = "a store that does not exist yet"
+	argJSON      = "--output json"
+	argAll       = "--all"
+	argSortLevel = "--sort level"
+	argOrderAsc  = "--order asc"
+	caseNoStore  = "a store that does not exist yet"
 )
 
 // cliSuite runs dashcam commands against a store it builds from a fixture in testdata.
@@ -98,13 +103,47 @@ func appendLines[T any, P interface {
 
 func (s *cliSuite) run(color bool, args ...string) (stdout, stderr string, err error) {
 	var out, errOut bytes.Buffer
+	err = s.root(&out, &errOut, color, args...).ExecuteContext(s.T().Context())
+	return out.String(), errOut.String(), err
+}
+
+// root returns the dashcam command, with args, on the suite's store and the test env.
+func (s *cliSuite) root(out, errOut io.Writer, color bool, args ...string) *cobra.Command {
 	root := newRootCmd(env{
-		stdout: &out, stderr: &errOut,
-		now: func() time.Time { return testNow }, loc: testZone, home: testHome, color: color, batch: 3, retention: store.DefaultRetention,
+		stdout: out, stderr: errOut, now: func() time.Time { return testNow }, loc: testZone, home: testHome,
+		color: color, batch: 3, retention: store.DefaultRetention, poll: 5 * time.Millisecond,
 	})
 	root.SetArgs(append(args, "--data-dir", s.dir))
-	err = root.ExecuteContext(s.T().Context())
-	return out.String(), errOut.String(), err
+	return root
+}
+
+// fixtureIDs returns the IDs of the events on the given lines of testdata/events.ndjson,
+// counted from 1.
+func (s *cliSuite) fixtureIDs(lines []int) []string {
+	data, err := os.ReadFile(filepath.Join("testdata", "events.ndjson"))
+	s.Require().NoError(err)
+	var all []string
+	for line := range bytes.Lines(data) {
+		var ev event.Event
+		s.Require().NoError(json.Unmarshal(line, &ev))
+		all = append(all, ev.ID)
+	}
+	ids := make([]string, 0, len(lines))
+	for _, n := range lines {
+		ids = append(ids, all[n-1])
+	}
+	return ids
+}
+
+// ndjsonIDs returns the ID of each event in out, one NDJSON line each.
+func (s *cliSuite) ndjsonIDs(out string) []string {
+	ids := []string{}
+	for line := range strings.Lines(out) {
+		var ev event.Event
+		s.Require().NoError(json.Unmarshal([]byte(line), &ev))
+		ids = append(ids, ev.ID)
+	}
+	return ids
 }
 
 // golden compares got with testdata/golden/<name>.txt, or rewrites that file with -update.

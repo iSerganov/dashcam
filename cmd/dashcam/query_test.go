@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -80,9 +79,9 @@ func (s *QuerySuite) TestQuerySelects() {
 		{name: "a kind glob", args: "--kind file.*", want: []int{15, 14, 13, 12}},
 		{name: "a path glob under the home", args: "--path ~/.aws/*", want: []int{15}},
 		{name: "unexplained events", args: "--unexplained", want: []int{17, 15, 11, 7}},
-		{name: "worst first", args: "--sort level", want: byLevel},
+		{name: "worst first", args: argSortLevel, want: byLevel},
 		{name: "least severe first, over every page", args: "--sort level --order asc --all", want: reversed(byLevel)},
-		{name: "oldest first", args: "--order asc", want: reversed(newest)},
+		{name: "oldest first", args: argOrderAsc, want: reversed(newest)},
 		{name: "the newest two", args: "--limit 2", want: []int{20, 18}},
 	}
 	for _, c := range cases {
@@ -90,13 +89,7 @@ func (s *QuerySuite) TestQuerySelects() {
 			s.writeStore()
 			out, _, err := s.run(false, strings.Fields("query --output ndjson "+c.args)...)
 			s.Require().NoError(err)
-			got := []string{}
-			for line := range strings.Lines(out) {
-				var ev event.Event
-				s.Require().NoError(json.Unmarshal([]byte(line), &ev))
-				got = append(got, ev.ID)
-			}
-			s.Equal(s.fixtureIDs(c.want), got)
+			s.Equal(s.fixtureIDs(c.want), s.ndjsonIDs(out))
 		})
 	}
 }
@@ -328,24 +321,6 @@ func (s *QuerySuite) TestParseTimeReadsDurationsDaysTimesAndDates() {
 			s.True(c.want.Equal(got), "got %s", got)
 		})
 	}
-}
-
-// fixtureIDs returns the IDs of the events on the given lines of testdata/events.ndjson,
-// counted from 1.
-func (s *QuerySuite) fixtureIDs(lines []int) []string {
-	data, err := os.ReadFile(filepath.Join("testdata", "events.ndjson"))
-	s.Require().NoError(err)
-	var all []string
-	for line := range bytes.Lines(data) {
-		var ev event.Event
-		s.Require().NoError(json.Unmarshal(line, &ev))
-		all = append(all, ev.ID)
-	}
-	ids := make([]string, 0, len(lines))
-	for _, n := range lines {
-		ids = append(ids, all[n-1])
-	}
-	return ids
 }
 
 func reversed(lines []int) []int {

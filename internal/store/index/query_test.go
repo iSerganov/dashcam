@@ -161,6 +161,34 @@ func (s *IndexSuite) TestLatestSession() {
 	}
 }
 
+func (s *IndexSuite) TestInsertedReturnsTheRowsInARowidRangeInInsertOrder() {
+	cases := []struct {
+		name           string
+		q              Query
+		after, through int64
+		want           []string
+	}{
+		{name: "the rows after one and through another", after: 2, through: 4, want: ids("e3", "e4")},
+		{name: "the filters apply, and order and paging do not", q: Query{Kind: kindNet, Sort: SortLevel, Limit: 1}, through: 5, want: ids("e2", "e5")},
+		{name: "nothing after the last row", after: 5, through: 5, want: nil},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.insertFixture()
+			last, err := s.ix.MaxRowid(s.T().Context())
+			s.Require().NoError(err)
+			s.Equal(int64(5), last)
+			rows, err := s.ix.Inserted(s.T().Context(), c.q, c.after, c.through)
+			s.Require().NoError(err)
+			var got []string
+			for _, r := range rows {
+				got = append(got, r.ID)
+			}
+			s.Equal(c.want, got)
+		})
+	}
+}
+
 func (s *IndexSuite) queryIDs(q Query) []string {
 	rows, err := s.ix.Query(s.T().Context(), q)
 	s.Require().NoError(err)

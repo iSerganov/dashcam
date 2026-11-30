@@ -99,6 +99,49 @@ func (r *Reader) Events(ctx context.Context, q index.Query) (Page, error) {
 	return page, nil
 }
 
+// followTries is how often Follow reads again when retention removes a segment under it: the
+// index no longer lists the rows of a removed segment, so the second read succeeds.
+const followTries = 2
+
+// Follow returns the events q's filters select among those indexed after cursor, in the order
+// they were indexed, and the cursor to pass next time. A cursor of 0 starts at the first event.
+// A Reader that is Immutable never sees new events, so a caller following them reopens it.
+func (r *Reader) Follow(ctx context.Context, q index.Query, cursor int64) ([]*event.Event, int64, error) {
+	last, err := r.ix.MaxRowid(ctx)
+	if err != nil || last == cursor {
+		return nil, cursor, err
+	}
+	if last < cursor {
+		// Retention removed every row and new ones were numbered from 1 again.
+		cursor = 0
+	}
+	var events []*event.Event
+	for range followTries {
+		var rows []index.Row
+		if rows, err = r.ix.Inserted(ctx, q, cursor, last); err != nil {
+			return nil, cursor, err
+		}
+		if events, err = r.records(rows); !errors.Is(err, ErrRemoved) {
+			break
+		}
+	}
+	if err != nil {
+		return nil, cursor, err
+	}
+	return events, last, nil
+}
+
+// Cursor returns the Follow cursor after every event indexed so far.
+func (r *Reader) Cursor(ctx context.Context) (int64, error) {
+	return r.ix.MaxRowid(ctx)
+}
+
+// Immutable reports whether the Reader was opened while no writer ran, so it cannot see later
+// writes.
+func (r *Reader) Immutable() bool {
+	return r.ix.Immutable()
+}
+
 // Event returns the event whose ID is id or ends with it. It returns ErrNoEvent when no event
 // matches, and an *AmbiguousIDError when more than one does.
 func (r *Reader) Event(ctx context.Context, id string) (*event.Event, error) {
