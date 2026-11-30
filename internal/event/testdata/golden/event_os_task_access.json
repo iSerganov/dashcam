@@ -1,0 +1,29 @@
+{
+  "record_type": "event",
+  "id": "01JDX7P4K8M2N6Q0R3S5T7V9W3",
+  "time": "2026-11-27T10:08:02.75-08:00",
+  "host": "dev-mac",
+  "source": "darwin.eslogger",
+  "kind": "os.task_access",
+  "session": null,
+  "proc": {
+    "pid": 50190,
+    "ppid": 50140,
+    "exe": "/usr/bin/lldb",
+    "signing_id": "com.apple.lldb",
+    "uid": 501
+  },
+  "target": {
+    "pid": 50140,
+    "ppid": 50112,
+    "exe": "/Users/dev/.local/bin/claude",
+    "signing_id": "com.example.claude",
+    "team_id": "Q7X2ZK4M9P",
+    "uid": 501
+  },
+  "intent": null,
+  "score": 0,
+  "level": "INFO",
+  "prev_hash": "sha256:8a3f",
+  "hash": "sha256:9b4a"
+}
