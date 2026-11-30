@@ -1,0 +1,266 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/suite"
+
+	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/store"
+	"github.com/iSerganov/dashcam/internal/store/index"
+)
+
+type QuerySuite struct {
+	cliSuite
+}
+
+func TestQuerySuite(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(QuerySuite))
+}
+
+func (s *QuerySuite) TestQueryMatchesItsGoldens() {
+	cases := []struct {
+		golden string
+		args   string
+	}{
+		{golden: "query/output-json", args: "--output json"},
+		{golden: "query/all-output-ndjson", args: "--all --since 7d --min-level info --output ndjson"},
+	}
+	for _, c := range cases {
+		s.Run(c.golden, func() {
+			s.writeStore()
+			out, errOut, err := s.run(false, strings.Fields("query "+c.args)...)
+			s.Require().NoError(err)
+			s.Empty(errOut)
+			s.golden(c.golden, out)
+		})
+	}
+}
+
+func (s *QuerySuite) TestQuerySelects() {
+	newest := []int{20, 18, 17, 16, 15, 14, 13, 12, 11, 9, 7}
+	byLevel := []int{16, 15, 11, 14, 17, 12, 7, 20, 13, 9, 18}
+	cases := []struct {
+		name string
+		args string
+		want []int
+	}{
+		{name: "the last 24 hours at LOW and above, newest first", want: newest},
+		{name: "every page of --all", args: "--all", want: newest},
+		{name: "INFO and above", args: "--min-level info", want: []int{20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7}},
+		{name: "HIGH and above", args: "--min-level HIGH", want: []int{16, 15, 14, 11}},
+		{
+			name: "a --until date is read in the local zone and excludes an event at its first instant",
+			args: "--since 7d --until 2026-11-26", want: []int{4, 3, 2},
+		},
+		{name: "the latest session", args: "--session latest", want: []int{20, 18, 17, 16, 15, 14}},
+		{name: "a session drops the 24-hour default", args: "--session s_01JDX4A1B2", want: []int{4, 3, 2}},
+		{name: "a session with an explicit --since keeps it", args: "--session s_01JDX4A1B2 --since 24h"},
+		{name: "one agent", args: "--agent codex-cli", want: []int{11, 9}},
+		{name: "one provider", args: "--provider anthropic --since 7d", want: []int{20, 18, 17, 16, 15, 14, 4, 3, 2}},
+		{name: "a model glob", args: "--model gpt-5*", want: []int{13, 12, 11, 9}},
+		{name: "a kind glob", args: "--kind file.*", want: []int{15, 14, 13, 12}},
+		{name: "a path glob under the home", args: "--path ~/.aws/*", want: []int{15}},
+		{name: "unexplained events", args: "--unexplained", want: []int{17, 15, 11, 7}},
+		{name: "worst first", args: "--sort level", want: byLevel},
+		{name: "least severe first, over every page", args: "--sort level --order asc --all", want: reversed(byLevel)},
+		{name: "oldest first", args: "--order asc", want: reversed(newest)},
+		{name: "the newest two", args: "--limit 2", want: []int{20, 18}},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.writeStore()
+			out, _, err := s.run(false, strings.Fields("query --output ndjson "+c.args)...)
+			s.Require().NoError(err)
+			got := []string{}
+			for line := range strings.Lines(out) {
+				var ev event.Event
+				s.Require().NoError(json.Unmarshal([]byte(line), &ev))
+				got = append(got, ev.ID)
+			}
+			s.Equal(s.fixtureIDs(c.want), got)
+		})
+	}
+}
+
+func (s *QuerySuite) TestMoreEventsAreSaidOnStderrOnlyWhenTheyMatch() {
+	cases := []struct {
+		name    string
+		args    string
+		wantErr string
+	}{
+		{name: "a page shorter than the matches", args: "--limit 10", wantErr: "more events match: use --limit or --all\n"},
+		{name: "a page as long as the matches", args: "--limit 11"},
+		{name: "every page", args: "--all"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.writeStore()
+			_, errOut, err := s.run(false, strings.Fields("query --output ndjson "+c.args)...)
+			s.Require().NoError(err)
+			s.Equal(c.wantErr, errOut)
+		})
+	}
+}
+
+func (s *QuerySuite) TestQueryRefuses() {
+	cases := []struct {
+		name    string
+		noStore bool
+		args    string
+		wantErr error
+	}{
+		{name: "a store that does not exist yet", noStore: true, args: "--output ndjson", wantErr: errNoStore},
+		{name: "the table, which comes later", wantErr: errNoTable},
+		{name: "a --until that is no time", args: "--until tomorrow", wantErr: errBadTime},
+		{name: "an unknown --min-level", args: "--min-level SEVERE", wantErr: errBadValue},
+		{name: "an unknown --sort", args: "--sort score", wantErr: errBadValue},
+		{name: "an unknown --order", args: "--order up", wantErr: errBadValue},
+		{name: "a --limit below 1", args: "--limit 0", wantErr: errBadValue},
+		{name: "a --limit above the cap", args: "--limit 10001", wantErr: errBadValue},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			if !c.noStore {
+				s.writeStore()
+			}
+			_, _, err := s.run(false, strings.Fields("query "+c.args)...)
+			s.Require().ErrorIs(err, c.wantErr)
+		})
+	}
+}
+
+func (s *QuerySuite) TestQueryWritesNoJSONWhenTheStoreCannotBeRead() {
+	s.writeStore()
+	segments, err := filepath.Glob(filepath.Join(store.EventsDir(s.dir), "*"))
+	s.Require().NoError(err)
+	for _, seg := range segments {
+		s.Require().NoError(os.Remove(seg))
+	}
+	out, _, err := s.run(false, "query", "--output", "json", "--all")
+	s.Require().ErrorIs(err, store.ErrRemoved)
+	s.Empty(out)
+}
+
+type flakyReader struct {
+	eventReader
+
+	calls     int
+	failCalls []int
+}
+
+func (f *flakyReader) Events(ctx context.Context, q index.Query) (store.Page, error) {
+	f.calls++
+	if slices.Contains(f.failCalls, f.calls) {
+		return store.Page{}, fmt.Errorf("read: %w", store.ErrRemoved)
+	}
+	return f.eventReader.Events(ctx, q)
+}
+
+func (s *QuerySuite) TestWriteAllRereadsAPageWhoseSegmentRetentionRemoved() {
+	cases := []struct {
+		name      string
+		failCalls []int
+		wantErr   error
+	}{
+		{name: "a second page read again once", failCalls: []int{2}},
+		{name: "a second page read again until the last try", failCalls: []int{2, 3}},
+		{name: "a second page that fails every try", failCalls: []int{2, 3, 4}, wantErr: store.ErrRemoved},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.writeStore()
+			r, err := store.OpenReader(s.T().Context(), s.dir)
+			s.Require().NoError(err)
+			defer func() { s.Require().NoError(r.Close()) }()
+			var out bytes.Buffer
+			q := index.Query{Since: testNow.Add(-24 * time.Hour), MinLevel: event.LevelLow, Limit: 3}
+
+			err = writeAll(s.T().Context(), &flakyReader{eventReader: r, failCalls: c.failCalls}, q, &jsonWriter{w: &out, format: outputNDJSON})
+			s.Require().ErrorIs(err, c.wantErr)
+			if c.wantErr == nil {
+				s.Equal(11, strings.Count(out.String(), "\n"))
+			}
+		})
+	}
+}
+
+func (s *QuerySuite) TestExpandHomeReadsTheHomeLiterally() {
+	cases := []struct {
+		name    string
+		home    string
+		path    string
+		want    string
+		wantErr error
+	}{
+		{name: "a glob with no tilde", home: "/Users/dev", path: "/etc/*", want: "/etc/*"},
+		{name: "a glob under the home", home: "/Users/dev", path: "~/.aws/*", want: "/Users/dev/.aws/*"},
+		{name: "a home with glob characters", home: "/Users/a*b?[c]", path: "~/x", want: "/Users/a[*]b[?][[]c]/x"},
+		{name: "a tilde with no home", path: "~/.aws/*", wantErr: errNoHome},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			got, err := env{home: c.home}.expandHome(c.path)
+			s.Require().ErrorIs(err, c.wantErr)
+			s.Equal(c.want, got)
+		})
+	}
+}
+
+func (s *QuerySuite) TestParseTimeReadsDurationsDaysTimesAndDates() {
+	cases := []struct {
+		name    string
+		value   string
+		want    time.Time
+		wantErr error
+	}{
+		{name: "minutes", value: "90m", want: testNow.Add(-90 * time.Minute)},
+		{name: "days", value: "7d", want: testNow.AddDate(0, 0, -7)},
+		{name: "an RFC 3339 time", value: "2026-11-20T10:00:00+02:00", want: time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)},
+		{name: "a date in the local zone", value: "2026-11-20", want: time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)},
+		{name: "negative days", value: "-1d", wantErr: errBadTime},
+		{name: "a word", value: "yesterday", wantErr: errBadTime},
+		{name: "a date with no day", value: "2026-11", wantErr: errBadTime},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			got, err := parseTime(c.value, testNow, testZone)
+			s.Require().ErrorIs(err, c.wantErr)
+			s.True(c.want.Equal(got), "got %s", got)
+		})
+	}
+}
+
+// fixtureIDs returns the IDs of the events on the given lines of testdata/events.ndjson,
+// counted from 1.
+func (s *QuerySuite) fixtureIDs(lines []int) []string {
+	data, err := os.ReadFile(filepath.Join("testdata", "events.ndjson"))
+	s.Require().NoError(err)
+	var all []string
+	for line := range bytes.Lines(data) {
+		var ev event.Event
+		s.Require().NoError(json.Unmarshal(line, &ev))
+		all = append(all, ev.ID)
+	}
+	ids := make([]string, 0, len(lines))
+	for _, n := range lines {
+		ids = append(ids, all[n-1])
+	}
+	return ids
+}
+
+func reversed(lines []int) []int {
+	out := slices.Clone(lines)
+	slices.Reverse(out)
+	return out
+}

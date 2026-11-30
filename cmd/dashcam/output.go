@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"strconv"
@@ -79,21 +80,59 @@ func (t *table) writeRow(b *strings.Builder, row []cell, widths []int, color boo
 
 // writeJSON writes items as one indented JSON array, or with ndjson as one object per line.
 func writeJSON[T any](w io.Writer, format output, items []T) error {
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
-	if format == outputNDJSON {
-		for _, item := range items {
-			if err := enc.Encode(item); err != nil {
-				return err
-			}
+	j := &jsonWriter{w: w, format: format}
+	for _, item := range items {
+		if err := j.write(item); err != nil {
+			return err
 		}
+	}
+	return j.close()
+}
+
+// A jsonWriter writes each item as it comes, so a long list never sits in memory: as elements of
+// one indented JSON array, or with ndjson as one object per line.
+type jsonWriter struct {
+	w      io.Writer
+	format output
+	n      int
+}
+
+func (j *jsonWriter) write(item any) error {
+	var b bytes.Buffer
+	switch {
+	case j.format == outputNDJSON:
+	case j.n == 0:
+		b.WriteString("[\n  ")
+	default:
+		b.WriteString(",\n  ")
+	}
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if j.format == outputJSON {
+		enc.SetIndent("  ", "  ")
+	}
+	if err := enc.Encode(item); err != nil {
+		return err
+	}
+	if j.format == outputJSON {
+		b.Truncate(b.Len() - 1)
+	}
+	j.n++
+	_, err := j.w.Write(b.Bytes())
+	return err
+}
+
+// close ends the JSON array; an ndjson stream needs no end.
+func (j *jsonWriter) close() error {
+	if j.format == outputNDJSON {
 		return nil
 	}
-	if items == nil {
-		items = []T{}
+	end := "\n]\n"
+	if j.n == 0 {
+		end = "[]\n"
 	}
-	enc.SetIndent("", "  ")
-	return enc.Encode(items)
+	_, err := io.WriteString(j.w, end)
+	return err
 }
 
 // tilde shows a path under the viewer's home as ~/….

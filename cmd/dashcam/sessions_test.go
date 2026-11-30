@@ -32,7 +32,7 @@ func (s *SessionsSuite) TestSessionsMatchTheirGoldens() {
 	}
 	for _, c := range cases {
 		s.Run(c.golden, func() {
-			s.writeSessions()
+			s.writeStore()
 			out, errOut, err := s.run(c.color, strings.Fields("sessions "+c.args)...)
 			s.Require().NoError(err)
 			s.Empty(errOut)
@@ -61,7 +61,7 @@ func (s *SessionsSuite) TestSessionsSelect() {
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
-			s.writeSessions()
+			s.writeStore()
 			out, _, err := s.run(false, strings.Fields("sessions --output ndjson "+c.args)...)
 			s.Require().NoError(err)
 			var got []string
@@ -90,7 +90,7 @@ func (s *SessionsSuite) TestSessionsRefuse() {
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			if !c.noStore {
-				s.writeSessions()
+				s.writeStore()
 			}
 			_, _, err := s.run(false, strings.Fields("sessions "+c.args)...)
 			s.Require().ErrorIs(err, c.wantErr)
@@ -99,7 +99,7 @@ func (s *SessionsSuite) TestSessionsRefuse() {
 }
 
 func (s *SessionsSuite) TestNoSessionsInTheWindowIsSaidOnStderr() {
-	s.writeSessions()
+	s.writeStore()
 	out, errOut, err := s.run(false, "sessions", "--since", "1m")
 	s.Require().NoError(err)
 	s.Empty(out)

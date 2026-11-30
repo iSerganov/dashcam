@@ -67,6 +67,11 @@ func (r *Reader) Sessions(ctx context.Context, f index.SessionFilter) ([]event.S
 	return r.ix.Sessions(ctx, f)
 }
 
+// LatestSession returns the ID of the session that started last, or index.ErrNoSessions.
+func (r *Reader) LatestSession(ctx context.Context) (string, error) {
+	return r.ix.LatestSession(ctx)
+}
+
 // Events returns the page of events q selects, with each event's full record from the segments.
 func (r *Reader) Events(ctx context.Context, q index.Query) (Page, error) {
 	rows, err := r.ix.Query(ctx, q)
