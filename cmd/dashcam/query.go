@@ -26,9 +26,15 @@ type eventReader interface {
 	Events(ctx context.Context, q index.Query) (store.Page, error)
 }
 
+// The default --sort and --order, the only ones --follow takes.
+const (
+	sortTime  = "time"
+	orderDesc = "desc"
+)
+
 var (
-	sorts  = map[string]index.Sort{"time": index.SortTime, "level": index.SortLevel}
-	orders = map[string]bool{"desc": false, "asc": true}
+	sorts  = map[string]index.Sort{sortTime: index.SortTime, "level": index.SortLevel}
+	orders = map[string]bool{orderDesc: false, "asc": true}
 )
 
 type queryOptions struct {
@@ -36,14 +42,14 @@ type queryOptions struct {
 	session, agent, provider, model string
 	kind, path                      string
 	minLevel, sort, order, groupBy  string
-	unexplained, all                bool
+	unexplained, all, follow        bool
 	limit                           int
 	output                          output
 }
 
 func newQueryCmd(a *app) *cobra.Command {
 	o := queryOptions{
-		since: "24h", minLevel: "LOW", sort: "time", order: "desc",
+		since: "24h", minLevel: "LOW", sort: sortTime, order: orderDesc,
 		limit: index.DefaultLimit, output: outputTable,
 	}
 	cmd := &cobra.Command{
@@ -73,6 +79,7 @@ func newQueryCmd(a *app) *cobra.Command {
 	f.IntVar(&o.limit, "limit", o.limit, fmt.Sprintf("most events to list, up to %d", maxLimit))
 	f.BoolVar(&o.all, "all", false, "list every matching event")
 	f.StringVar(&o.groupBy, "group-by", "", "count the events per level by agent, model or session instead of listing them")
+	f.BoolVar(&o.follow, "follow", false, "after the latest events, show each new one as it is recorded, until Ctrl-C")
 	f.Var(&o.output, "output", "table, json or ndjson")
 	cmd.MarkFlagsMutuallyExclusive("limit", "all")
 	for _, listing := range []string{"limit", "all", "sort", "order"} {
@@ -85,6 +92,11 @@ func (a *app) query(ctx context.Context, o queryOptions) (err error) {
 	q, err := a.eventQuery(o)
 	if err != nil {
 		return err
+	}
+	if o.follow {
+		if err := checkFollow(o); err != nil {
+			return err
+		}
 	}
 	by, grouped, err := groupingOf(o.groupBy)
 	if err != nil {
@@ -101,6 +113,9 @@ func (a *app) query(ctx context.Context, o queryOptions) (err error) {
 	}
 	if grouped {
 		return a.writeGroups(ctx, r, q, by, o.output)
+	}
+	if o.follow {
+		return a.follow(ctx, &r, q, o)
 	}
 	return a.writeEvents(ctx, r, q, o)
 }
@@ -145,31 +160,45 @@ func (a *app) writeEventTable(events []*event.Event) error {
 // eventTable shows one event a row. AGENT and MODEL are shown only when the events come from more
 // than one session.
 func (a *app) eventTable(events []*event.Event) *table {
-	times := make([]time.Time, len(events))
 	spans := false
-	for i, ev := range events {
-		times[i] = ev.Time
+	for _, ev := range events {
 		spans = spans || sessionOf(ev) != sessionOf(events[0])
 	}
-	layout := a.timeLayout(times, time.TimeOnly)
-	t := &table{cols: []column{{name: "TIME"}, {name: "ID"}, {name: "LEVEL"}, {name: "SCORE", right: true}}}
-	if spans {
-		t.cols = append(t.cols, column{name: colAgent}, column{name: colModel})
-	}
-	t.cols = append(t.cols, column{name: "KIND"}, column{name: "WHAT"}, column{name: "TOOL CALL"})
+	t := &table{cols: eventColumns(spans)}
+	layout := a.eventTimeLayout(events)
 	for _, ev := range events {
-		row := []cell{
-			{text: ev.Time.In(a.loc).Format(layout)},
-			{text: ev.ID[max(0, len(ev.ID)-8):]},
-			{text: ev.Level.String(), color: levelColor[ev.Level]},
-			{text: strconv.Itoa(ev.Score)},
-		}
-		if spans {
-			row = append(row, cell{text: agentName(ev)}, cell{text: eventModel(ev)})
-		}
-		t.rows = append(t.rows, append(row, cell{text: string(ev.Kind)}, cell{text: a.what(ev)}, cell{text: toolCall(ev)}))
+		t.rows = append(t.rows, a.eventRow(ev, layout, spans))
 	}
 	return t
+}
+
+func eventColumns(spans bool) []column {
+	cols := []column{{name: "TIME"}, {name: "ID"}, {name: "LEVEL"}, {name: "SCORE", right: true}}
+	if spans {
+		cols = append(cols, column{name: colAgent}, column{name: colModel})
+	}
+	return append(cols, column{name: "KIND"}, column{name: "WHAT"}, column{name: "TOOL CALL"})
+}
+
+func (a *app) eventTimeLayout(events []*event.Event) string {
+	times := make([]time.Time, len(events))
+	for i, ev := range events {
+		times[i] = ev.Time
+	}
+	return a.timeLayout(times, time.TimeOnly)
+}
+
+func (a *app) eventRow(ev *event.Event, layout string, spans bool) []cell {
+	row := []cell{
+		{text: ev.Time.In(a.loc).Format(layout)},
+		{text: ev.ID[max(0, len(ev.ID)-8):]},
+		{text: ev.Level.String(), color: levelColor[ev.Level]},
+		{text: strconv.Itoa(ev.Score)},
+	}
+	if spans {
+		row = append(row, cell{text: agentName(ev)}, cell{text: eventModel(ev)})
+	}
+	return append(row, cell{text: string(ev.Kind)}, cell{text: a.what(ev)}, cell{text: toolCall(ev)})
 }
 
 func sessionOf(ev *event.Event) string {

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -90,13 +89,7 @@ func (s *QuerySuite) TestQuerySelects() {
 			s.writeStore()
 			out, _, err := s.run(false, strings.Fields("query --output ndjson "+c.args)...)
 			s.Require().NoError(err)
-			got := []string{}
-			for line := range strings.Lines(out) {
-				var ev event.Event
-				s.Require().NoError(json.Unmarshal([]byte(line), &ev))
-				got = append(got, ev.ID)
-			}
-			s.Equal(s.fixtureIDs(c.want), got)
+			s.Equal(s.fixtureIDs(c.want), s.ndjsonIDs(out))
 		})
 	}
 }
@@ -328,24 +321,6 @@ func (s *QuerySuite) TestParseTimeReadsDurationsDaysTimesAndDates() {
 			s.True(c.want.Equal(got), "got %s", got)
 		})
 	}
-}
-
-// fixtureIDs returns the IDs of the events on the given lines of testdata/events.ndjson,
-// counted from 1.
-func (s *QuerySuite) fixtureIDs(lines []int) []string {
-	data, err := os.ReadFile(filepath.Join("testdata", "events.ndjson"))
-	s.Require().NoError(err)
-	var all []string
-	for line := range bytes.Lines(data) {
-		var ev event.Event
-		s.Require().NoError(json.Unmarshal(line, &ev))
-		all = append(all, ev.ID)
-	}
-	ids := make([]string, 0, len(lines))
-	for _, n := range lines {
-		ids = append(ids, all[n-1])
-	}
-	return ids
 }
 
 func reversed(lines []int) []int {

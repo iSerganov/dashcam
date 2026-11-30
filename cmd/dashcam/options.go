@@ -35,6 +35,8 @@ type env struct {
 	batch int
 	// retention is how much history the store is meant to keep, for the size-cap notice.
 	retention store.Retention
+	// poll is how often --follow asks the index for new events.
+	poll time.Duration
 }
 
 // colorOn reports whether output to a terminal or a pipe gets colour: only on a terminal, unless
