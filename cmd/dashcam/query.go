@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,10 +15,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/store/index"
 )
 
-var (
-	errNoTable = errors.New("query has no table yet: use --output json or ndjson")
-	errNoHome  = errors.New("no home folder to expand ~/ in")
-)
+var errNoHome = errors.New("no home folder to expand ~/ in")
 
 const (
 	maxLimit  = 10_000
@@ -84,9 +82,6 @@ func (a *app) query(ctx context.Context, o queryOptions) (err error) {
 	if err != nil {
 		return err
 	}
-	if o.output == outputTable {
-		return errNoTable
-	}
 	r, err := a.openReader(ctx)
 	if err != nil {
 		return err
@@ -96,16 +91,101 @@ func (a *app) query(ctx context.Context, o queryOptions) (err error) {
 		return err
 	}
 
+	// The table lines its columns up over every row, so it keeps them all; JSON streams.
+	var events []*event.Event
+	emit := func(ev *event.Event) error { events = append(events, ev); return nil }
 	out := &jsonWriter{w: a.stdout, format: o.output}
+	if o.output != outputTable {
+		emit = func(ev *event.Event) error { return out.write(ev) }
+	}
+	more := false
 	if o.all {
-		err = writeAll(ctx, r, q, out)
+		err = writeAll(ctx, r, q, emit)
 	} else {
-		err = a.writePage(ctx, r, q, out)
+		more, err = writePage(ctx, r, q, emit)
 	}
 	if err != nil {
 		return err
 	}
-	return out.close()
+	if o.output != outputTable {
+		err = out.close()
+	} else {
+		err = a.writeEventTable(events)
+	}
+	if err == nil && more {
+		_, err = fmt.Fprintln(a.stderr, "more events match: use --limit or --all")
+	}
+	return err
+}
+
+func (a *app) writeEventTable(events []*event.Event) error {
+	if len(events) == 0 {
+		_, err := fmt.Fprintln(a.stderr, "no events match")
+		return err
+	}
+	return a.eventTable(events).write(a.stdout, a.color)
+}
+
+// eventTable shows one event a row. AGENT and MODEL are shown only when the events come from more
+// than one session.
+func (a *app) eventTable(events []*event.Event) *table {
+	times := make([]time.Time, len(events))
+	spans := false
+	for i, ev := range events {
+		times[i] = ev.Time
+		spans = spans || sessionOf(ev) != sessionOf(events[0])
+	}
+	layout := a.timeLayout(times, time.TimeOnly)
+	t := &table{cols: []column{{name: "TIME"}, {name: "ID"}, {name: "LEVEL"}, {name: "SCORE", right: true}}}
+	if spans {
+		t.cols = append(t.cols, column{name: "AGENT"}, column{name: "MODEL"})
+	}
+	t.cols = append(t.cols, column{name: "KIND"}, column{name: "WHAT"}, column{name: "TOOL CALL"})
+	for _, ev := range events {
+		row := []cell{
+			{text: ev.Time.In(a.loc).Format(layout)},
+			{text: ev.ID[max(0, len(ev.ID)-8):]},
+			{text: ev.Level.String(), color: levelColor[ev.Level]},
+			{text: strconv.Itoa(ev.Score)},
+		}
+		if spans {
+			row = append(row, cell{text: agentName(ev)}, cell{text: eventModel(ev)})
+		}
+		t.rows = append(t.rows, append(row, cell{text: string(ev.Kind)}, cell{text: a.what(ev)}, cell{text: toolCall(ev)}))
+	}
+	return t
+}
+
+func sessionOf(ev *event.Event) string {
+	if ev.Session == nil {
+		return ""
+	}
+	return ev.Session.ID
+}
+
+func agentName(ev *event.Event) string {
+	if ev.Session == nil {
+		return "-"
+	}
+	return ev.Session.Agent.Name
+}
+
+// eventModel names the model the way the index does: the tool call's model, else the session's.
+func eventModel(ev *event.Event) string {
+	if ev.Intent != nil && ev.Intent.Model != "" {
+		return ev.Intent.Model
+	}
+	if ev.Session == nil || ev.Session.Model == nil {
+		return "-"
+	}
+	return modelName([]event.Model{*ev.Session.Model})
+}
+
+func toolCall(ev *event.Event) string {
+	if ev.Intent == nil {
+		return "✗ none"
+	}
+	return "✓ " + ev.Intent.Tool
 }
 
 // eventQuery turns the flags into an index query, but for the session, which may need the store.
@@ -151,34 +231,31 @@ func sessionID(ctx context.Context, r *store.Reader, session string) (string, er
 	return r.LatestSession(ctx)
 }
 
-// writePage writes one page of q.Limit events, and says on stderr when more events match.
-func (a *app) writePage(ctx context.Context, r eventReader, q index.Query, out *jsonWriter) error {
+// writePage passes one page of q.Limit events to emit, and reports whether more events match.
+func writePage(ctx context.Context, r eventReader, q index.Query, emit func(*event.Event) error) (bool, error) {
 	limit := q.Limit
 	q.Limit++
 	page, err := readPage(ctx, r, q)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, ev := range page.Events[:min(limit, len(page.Events))] {
-		if err := out.write(ev); err != nil {
-			return err
+		if err := emit(ev); err != nil {
+			return false, err
 		}
 	}
-	if len(page.Events) > limit {
-		_, err = fmt.Fprintln(a.stderr, "more events match: use --limit or --all")
-	}
-	return err
+	return len(page.Events) > limit, nil
 }
 
-// writeAll writes every event q selects, a page at a time.
-func writeAll(ctx context.Context, r eventReader, q index.Query, out *jsonWriter) error {
+// writeAll passes every event q selects to emit, a page at a time.
+func writeAll(ctx context.Context, r eventReader, q index.Query, emit func(*event.Event) error) error {
 	for {
 		page, err := readPage(ctx, r, q)
 		if err != nil {
 			return err
 		}
 		for _, ev := range page.Events {
-			if err := out.write(ev); err != nil {
+			if err := emit(ev); err != nil {
 				return err
 			}
 		}

@@ -31,15 +31,19 @@ func TestQuerySuite(t *testing.T) {
 func (s *QuerySuite) TestQueryMatchesItsGoldens() {
 	cases := []struct {
 		golden string
+		color  bool
 		args   string
 	}{
+		{golden: "query/table-spanning-sessions-and-days"},
+		{golden: "query/table-one-session-today", args: "--session latest"},
+		{golden: "query/table-color", color: true, args: "--session latest --sort level"},
 		{golden: "query/output-json", args: "--output json"},
 		{golden: "query/all-output-ndjson", args: "--all --since 7d --min-level info --output ndjson"},
 	}
 	for _, c := range cases {
 		s.Run(c.golden, func() {
 			s.writeStore()
-			out, errOut, err := s.run(false, strings.Fields("query "+c.args)...)
+			out, errOut, err := s.run(c.color, strings.Fields("query "+c.args)...)
 			s.Require().NoError(err)
 			s.Empty(errOut)
 			s.golden(c.golden, out)
@@ -121,7 +125,6 @@ func (s *QuerySuite) TestQueryRefuses() {
 		wantErr error
 	}{
 		{name: "a store that does not exist yet", noStore: true, args: "--output ndjson", wantErr: errNoStore},
-		{name: "the table, which comes later", wantErr: errNoTable},
 		{name: "a --until that is no time", args: "--until tomorrow", wantErr: errBadTime},
 		{name: "an unknown --min-level", args: "--min-level SEVERE", wantErr: errBadValue},
 		{name: "an unknown --sort", args: "--sort score", wantErr: errBadValue},
@@ -184,9 +187,10 @@ func (s *QuerySuite) TestWriteAllRereadsAPageWhoseSegmentRetentionRemoved() {
 			s.Require().NoError(err)
 			defer func() { s.Require().NoError(r.Close()) }()
 			var out bytes.Buffer
+			jw := &jsonWriter{w: &out, format: outputNDJSON}
 			q := index.Query{Since: testNow.Add(-24 * time.Hour), MinLevel: event.LevelLow, Limit: 3}
 
-			err = writeAll(s.T().Context(), &flakyReader{eventReader: r, failCalls: c.failCalls}, q, &jsonWriter{w: &out, format: outputNDJSON})
+			err = writeAll(s.T().Context(), &flakyReader{eventReader: r, failCalls: c.failCalls}, q, func(ev *event.Event) error { return jw.write(ev) })
 			s.Require().ErrorIs(err, c.wantErr)
 			if c.wantErr == nil {
 				s.Equal(11, strings.Count(out.String(), "\n"))
@@ -213,6 +217,70 @@ func (s *QuerySuite) TestExpandHomeReadsTheHomeLiterally() {
 			got, err := env{home: c.home}.expandHome(c.path)
 			s.Require().ErrorIs(err, c.wantErr)
 			s.Equal(c.want, got)
+		})
+	}
+}
+
+func (s *QuerySuite) TestNoMatchingEventsIsSaidOnStderr() {
+	s.writeStore()
+	out, errOut, err := s.run(false, "query", "--since", "1m")
+	s.Require().NoError(err)
+	s.Empty(out)
+	s.Equal("no events match\n", errOut)
+}
+
+func (s *QuerySuite) TestWhatDigestsEachKindFamily() {
+	long := "python3 -c " + strings.Repeat("x", 60)
+	cases := []struct {
+		name string
+		ev   event.Event
+		want string
+	}{
+		{
+			name: "a file under the home",
+			ev:   event.Event{Kind: event.KindFileRead, File: &event.File{Path: testHome + "/.aws/credentials"}},
+			want: "~/.aws/credentials",
+		},
+		{
+			name: "a rename shows both paths",
+			ev:   event.Event{Kind: event.KindFileRename, File: &event.File{OldPath: "/tmp/a", Path: testHome + "/b"}},
+			want: "/tmp/a → ~/b",
+		},
+		{
+			name: "a flow to a DNS name seen for the first time",
+			ev:   event.Event{Kind: event.KindNetSend, Net: &event.Net{DNSName: "example.org", TLSSNI: "cdn.example.org", BytesOut: 1342, FirstSeen: true}},
+			want: "1.3 KB → example.org · first seen",
+		},
+		{
+			name: "a flow with only an SNI",
+			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{TLSSNI: "example.org", BytesOut: 12}},
+			want: "12 B → example.org",
+		},
+		{
+			name: "a flow with only an IPv6 address",
+			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{RemoteIP: "2001:db8::1", RemotePort: 443, BytesOut: 2_500_000}},
+			want: "2.5 MB → [2001:db8::1]:443",
+		},
+		{
+			name: "a process shows its command line",
+			ev:   event.Event{Kind: event.KindPrivSudo, Proc: event.Proc{Args: []string{"sudo", "-n", "true"}}},
+			want: "sudo -n true",
+		},
+		{
+			name: "a long command line loses its middle",
+			ev:   event.Event{Kind: event.KindProcExec, Proc: event.Proc{Args: strings.Fields(long)}},
+			want: "python3 -c xxxxxxxxxxxxxxxxxx…" + strings.Repeat("x", 30),
+		},
+		{
+			name: "a process with no arguments shows its executable",
+			ev:   event.Event{Kind: event.KindOSScreen, Proc: event.Proc{Exe: testHome + "/bin/grab"}},
+			want: "~/bin/grab",
+		},
+	}
+	e := env{home: testHome}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, e.what(&c.ev))
 		})
 	}
 }
