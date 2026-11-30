@@ -77,3 +77,60 @@ or `screensharing_attach`, are listed as not triggered. Read the files before co
 |---|---|---|
 | `-fixtures` | — | Folder to write fixtures to; switches the spike to fixture mode |
 | `-per-type` | `3` | Events to keep per event type, and per destination type for `create` and `rename` |
+| `-vm` | off | Record the events no trigger causes, from every process, for `-duration` (see below) |
+
+## Fixtures from a VM
+
+Nine subscribed events have no fixture, because no safe script on your own Mac causes them, and
+most come from system processes outside any script's tree: `su`, `authorization_judgement`,
+`tcc_modify`, `btm_launch_item_add`, `kextload`, `get_task`, `trace`, `remote_thread_create` and
+`screensharing_attach`. `-vm` records them in a throwaway macOS virtual machine:
+
+```sh
+make fixtures.eslogger.vm                     # 15 minutes
+make fixtures.eslogger.vm VM_DURATION=30m
+```
+
+`-vm` keeps every event of those nine types, from any process, up to `-per-type` each, and
+nothing else. That is safe only because the guest holds nothing of yours, so it refuses to run
+unless `sysctl kern.hv_vmm_present` is 1. Every kept line still goes through the sanitizer. Read
+every file before committing it.
+
+### Set up the VM
+
+Tart runs macOS guests on Apple's Virtualization framework.
+
+1. `brew install cirruslabs/cli/tart`
+2. Pick a macOS 26 image from [ghcr.io/cirruslabs](https://github.com/orgs/cirruslabs/packages),
+   on the same macOS release as your Mac if one exists, then
+   `tart clone ghcr.io/cirruslabs/<image>:latest dashcam-vm`. The image's page gives its login.
+3. `tart run dashcam-vm --dir=dashcam:<your checkout>` shares your checkout with the guest, at
+   `/Volumes/My Shared Files/dashcam`.
+
+In the guest: install the Xcode command line tools (`xcode-select --install`) and Go, give
+Terminal Full Disk Access, then, from a copy of the shared checkout inside the guest, start
+`make fixtures.eslogger.vm`.
+
+### Cause the events while it records
+
+| Event | What to do in the guest |
+|---|---|
+| `su` | `su $USER -c true`, and type the password |
+| `authorization_judgement` | Open a System Settings pane that asks for your password to unlock a change, such as Users & Groups |
+| `tcc_modify` | Grant Terminal a permission in Privacy & Security, or run `tccutil reset Camera` |
+| `btm_launch_item_add` | Write a LaunchAgent plist that runs `/usr/bin/true` to `~/Library/LaunchAgents/` and run `launchctl bootstrap gui/$(id -u) <plist>` |
+| `get_task`, `trace` | `sleep 600 &`, then `lldb -p $!`, then `detach` and `quit` |
+| `remote_thread_create` | In that `lldb` session, before `detach`: `process load /usr/lib/libz.dylib` |
+| `kextload` | `sudo kmutil load -b com.apple.filesystems.smbfs` |
+| `screensharing_attach` | Turn on Screen Sharing in General → Sharing, then from your Mac `open vnc://$(tart ip dashcam-vm)` |
+
+These are not guaranteed. `kextload` may need Reduced Security, set from the guest's Recovery,
+and a guest may not allow it. `remote_thread_create` may need SIP turned off in the guest. The
+spike lists any event it did not see as "none: not triggered"; record that in the results doc,
+with the reason.
+
+### Afterwards
+
+Copy the new `<event>.ndjson` files to the shared checkout's `testdata/eslogger/<version>/`, read
+each one, then delete the VM: `tart delete dashcam-vm`. The decoder's fixture test then needs a
+row for each new file.

@@ -35,6 +35,7 @@ func run() error {
 	only := flag.String("events", "", "comma-separated eslogger events to subscribe to instead of the roadmap's full set")
 	fixtureDir := flag.String("fixtures", "", "write sanitized fixtures from the trigger script to this folder instead of measuring")
 	perType := flag.Int("per-type", 3, "with -fixtures: how many events to keep per event type, and per destination type for create and rename")
+	vm := flag.Bool("vm", false, "with -fixtures: record the events no trigger can cause, from any process, for -duration; runs only in a virtual machine")
 	flag.Parse()
 	if os.Geteuid() != 0 {
 		return errors.New("eslogger needs root: run make spike.eslogger, which asks for your password")
@@ -50,9 +51,19 @@ func run() error {
 	if *only != "" {
 		wanted = strings.Split(*only, ",")
 	}
+	if *vm {
+		if *fixtureDir == "" {
+			return errors.New("-vm needs -fixtures")
+		}
+		hv, err := exec.CommandContext(ctx, "sysctl", "-n", "kern.hv_vmm_present").Output()
+		if err := errors.Join(err, inVM(string(hv))); err != nil {
+			return err
+		}
+		wanted = vmEvents
+	}
 	events, missing := subscribable(wanted, string(list))
 	if *fixtureDir != "" {
-		return recordFixtures(ctx, *fixtureDir, *perType, events, list)
+		return recordFixtures(ctx, *fixtureDir, *perType, events, list, vmDuration(*vm, *duration))
 	}
 	return measure(ctx, *duration, strings.Split(*agents, ","), events, missing)
 }

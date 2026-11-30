@@ -124,6 +124,36 @@ func (s *FixtureSuite) TestWriteSavesOneFilePerEventType() {
 	s.Equal(2, bytes.Count(open, []byte("\n")))
 }
 
+func (s *FixtureSuite) TestVMModeKeepsTheVMEventsOfAnyProcessAndNothingElse() {
+	f := testFixtures(2)
+	f.vm = true
+	f.add(line(1, 900, "/usr/libexec/tccd", "tcc_modify", `{}`))
+	f.add(line(2, 901, "/usr/bin/su", "su", `{}`))
+	f.add(openLine(3, 900))
+	f.add(forkLine(4, spikePID, 101))
+	s.Require().NoError(f.err)
+	s.Len(f.byType["tcc_modify"], 1)
+	s.Len(f.byType["su"], 1)
+	s.Len(f.byType, 2)
+}
+
+func (s *FixtureSuite) TestVMModeRunsOnlyInAVirtualMachine() {
+	cases := []struct {
+		name         string
+		hvVMMPresent string
+		wantErr      bool
+	}{
+		{"a virtual machine", "1\n", false},
+		{"a real Mac", "0\n", true},
+		{"a macOS with no such sysctl", "", true},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.wantErr, inVM(c.hvVMMPresent) != nil)
+		})
+	}
+}
+
 // spawnedLine is an exec by a process whose parent is the spike.
 func spawnedLine(seq, pid int, exe string) []byte {
 	return fmt.Appendf(nil,

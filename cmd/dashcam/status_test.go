@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/store"
 )
 
@@ -19,6 +21,8 @@ func TestStatusSuite(t *testing.T) {
 	t.Parallel()
 	suite.Run(t, new(StatusSuite))
 }
+
+const argQueryJSON = "query --output json"
 
 // sizeCapNotice is what the CLI says after a size cap removed the segment of fillerEvent, two
 // days before testNow; that segment ended at 05:00 on the 25th in testZone.
@@ -39,9 +43,31 @@ func (s *StatusSuite) TestStatusMatchesItsGoldens() {
 	cases := []struct {
 		golden    string
 		retention *retention
+		health    *health.File
 		args      string
 	}{
 		{golden: "status/no-retention-yet"},
+		{golden: "status/recording", health: dashcamdHealth(eslogger.StateRunning, testNow.Add(-5*time.Second), time.Time{})},
+		{
+			golden: "status/recording-json", args: argJSON,
+			health: dashcamdHealth(eslogger.StateRunning, testNow.Add(-5*time.Second), time.Time{}),
+		},
+		{
+			golden: "status/degraded-without-full-disk-access",
+			health: dashcamdHealth(eslogger.StateNoFullDiskAccess, testNow.Add(-5*time.Second), time.Time{}),
+		},
+		{
+			golden: "status/degraded-while-eslogger-restarts",
+			health: dashcamdHealth(eslogger.StateRestarting, testNow.Add(-5*time.Second), time.Time{}),
+		},
+		{
+			golden: "status/stopped-when-the-health-file-is-stale",
+			health: dashcamdHealth(eslogger.StateRunning, testNow.Add(-2*time.Minute), time.Time{}),
+		},
+		{
+			golden: "status/stopped-cleanly",
+			health: dashcamdHealth(eslogger.StateRunning, testNow.Add(-time.Minute), testNow.Add(-time.Minute)),
+		},
 		{
 			golden:    "status/after-a-retention-by-age",
 			retention: &retention{segmentAt: daysAgo(20), retainAt: testNow, r: store.DefaultRetention},
@@ -63,6 +89,7 @@ func (s *StatusSuite) TestStatusMatchesItsGoldens() {
 	for _, c := range cases {
 		s.Run(c.golden, func() {
 			s.writeRetained(c.retention)
+			s.writeHealth(c.health)
 			out, errOut, err := s.run(false, strings.Fields("status "+c.args)...)
 			s.Require().NoError(err)
 			s.Empty(errOut)
@@ -75,13 +102,14 @@ func (s *StatusSuite) TestOtherCommandsSayTheSizeCapNoticeOnStderrAndKeepJSONWho
 	cases := []struct {
 		name      string
 		retention retention
+		health    *health.File
 		args      string
 		wantErr   string
 	}{
 		{
 			name:      "query",
 			retention: retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap},
-			args:      "query --output json", wantErr: sizeCapNotice,
+			args:      argQueryJSON, wantErr: sizeCapNotice,
 		},
 		{
 			name:      "query grouped",
@@ -96,12 +124,19 @@ func (s *StatusSuite) TestOtherCommandsSayTheSizeCapNoticeOnStderrAndKeepJSONWho
 		{
 			name:      "query after a retention by age",
 			retention: retention{segmentAt: daysAgo(20), retainAt: testNow, r: store.DefaultRetention},
-			args:      "query --output json",
+			args:      argQueryJSON,
+		},
+		{
+			name:      "query after a size cap older than the one day dashcamd keeps",
+			retention: retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap},
+			health:    oneDayRetention(),
+			args:      argQueryJSON,
 		},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			s.writeRetained(&c.retention)
+			s.writeHealth(c.health)
 			out, errOut, err := s.run(false, strings.Fields(c.args)...)
 			s.Require().NoError(err)
 			s.Equal(c.wantErr, errOut)
@@ -113,6 +148,32 @@ func (s *StatusSuite) TestOtherCommandsSayTheSizeCapNoticeOnStderrAndKeepJSONWho
 func (s *StatusSuite) TestStatusRefusesAStoreThatDoesNotExistYet() {
 	_, _, err := s.run(false, "status")
 	s.Require().ErrorIs(err, errNoStore)
+}
+
+// dashcamdHealth is a health file dashcamd wrote at written, with eslogger in state, and
+// stopped cleanly at stopped unless it is zero.
+func dashcamdHealth(state eslogger.State, written, stopped time.Time) *health.File {
+	return &health.File{
+		PID: 4242, Started: testNow.Add(-time.Hour), Written: written, Stopped: stopped, LastBatch: written,
+		Collector: health.Collector{
+			State: string(state), EventsPerSec: 812.4, Lines: 260000, Events: 200000, Skipped: 60000,
+			Dropped: 12, Restarts: 1, LastLine: written, Missing: []string{"kextload"},
+		},
+		Filter:    health.Filter{Kept: 70000, Dropped: 130000, Tracked: 9},
+		Retention: health.RetentionOf(store.DefaultRetention),
+	}
+}
+
+func oneDayRetention() *health.File {
+	f := dashcamdHealth(eslogger.StateRunning, testNow, time.Time{})
+	f.Retention = health.RetentionOf(store.Retention{MaxAge: 24 * time.Hour, MaxBytes: 1 << 30})
+	return f
+}
+
+func (s *StatusSuite) writeHealth(f *health.File) {
+	if f != nil {
+		s.Require().NoError(health.Write(s.dir, f))
+	}
 }
 
 func (s *StatusSuite) writeRetained(rt *retention) {
