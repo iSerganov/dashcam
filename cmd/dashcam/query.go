@@ -14,7 +14,19 @@ import (
 	"github.com/iSerganov/dashcam/internal/store/index"
 )
 
-var errNoTable = errors.New("query has no table yet: use --output json or ndjson")
+var (
+	errNoTable = errors.New("query has no table yet: use --output json or ndjson")
+	errNoHome  = errors.New("no home folder to expand ~/ in")
+)
+
+const (
+	maxLimit  = 10_000
+	readTries = 3
+)
+
+type eventReader interface {
+	Events(ctx context.Context, q index.Query) (store.Page, error)
+}
 
 var (
 	sorts  = map[string]index.Sort{"time": index.SortTime, "level": index.SortLevel}
@@ -60,7 +72,7 @@ func newQueryCmd(a *app) *cobra.Command {
 	f.BoolVar(&o.unexplained, "unexplained", false, "only the events no tool call explains")
 	f.StringVar(&o.sort, "sort", o.sort, "time or level")
 	f.StringVar(&o.order, "order", o.order, "desc for newest or worst first, asc for oldest or least severe first")
-	f.IntVar(&o.limit, "limit", o.limit, "most events to list")
+	f.IntVar(&o.limit, "limit", o.limit, fmt.Sprintf("most events to list, up to %d", maxLimit))
 	f.BoolVar(&o.all, "all", false, "list every matching event")
 	f.Var(&o.output, "output", "table, json or ndjson")
 	cmd.MarkFlagsMutuallyExclusive("limit", "all")
@@ -90,21 +102,27 @@ func (a *app) query(ctx context.Context, o queryOptions) (err error) {
 	} else {
 		err = a.writePage(ctx, r, q, out)
 	}
-	return errors.Join(err, out.close())
+	if err != nil {
+		return err
+	}
+	return out.close()
 }
 
 // eventQuery turns the flags into an index query, but for the session, which may need the store.
 func (a *app) eventQuery(o queryOptions) (index.Query, error) {
 	q := index.Query{
 		Agent: o.agent, Provider: o.provider, Model: o.model, Kind: o.kind,
-		Path: a.expandHome(o.path), Unexplained: o.unexplained, Limit: o.limit,
+		Unexplained: o.unexplained, Limit: o.limit,
 	}
 	if o.all {
 		q.Limit = a.batch
-	} else if o.limit < 1 {
-		return q, fmt.Errorf("%w --limit %d: use 1 or more, or --all", errBadValue, o.limit)
+	} else if o.limit < 1 || o.limit > maxLimit {
+		return q, fmt.Errorf("%w --limit %d: use 1 to %d, or --all", errBadValue, o.limit, maxLimit)
 	}
 	var err error
+	if q.Path, err = a.expandHome(o.path); err != nil {
+		return q, err
+	}
 	for _, t := range []struct {
 		value string
 		into  *time.Time
@@ -134,10 +152,10 @@ func sessionID(ctx context.Context, r *store.Reader, session string) (string, er
 }
 
 // writePage writes one page of q.Limit events, and says on stderr when more events match.
-func (a *app) writePage(ctx context.Context, r *store.Reader, q index.Query, out *jsonWriter) error {
+func (a *app) writePage(ctx context.Context, r eventReader, q index.Query, out *jsonWriter) error {
 	limit := q.Limit
 	q.Limit++
-	page, err := r.Events(ctx, q)
+	page, err := readPage(ctx, r, q)
 	if err != nil {
 		return err
 	}
@@ -153,9 +171,9 @@ func (a *app) writePage(ctx context.Context, r *store.Reader, q index.Query, out
 }
 
 // writeAll writes every event q selects, a page at a time.
-func writeAll(ctx context.Context, r *store.Reader, q index.Query, out *jsonWriter) error {
+func writeAll(ctx context.Context, r eventReader, q index.Query, out *jsonWriter) error {
 	for {
-		page, err := r.Events(ctx, q)
+		page, err := readPage(ctx, r, q)
 		if err != nil {
 			return err
 		}
@@ -171,10 +189,27 @@ func writeAll(ctx context.Context, r *store.Reader, q index.Query, out *jsonWrit
 	}
 }
 
-// expandHome reads a leading ~/ as the viewer's home.
-func (e env) expandHome(path string) string {
-	if rest, ok := strings.CutPrefix(path, "~/"); ok {
-		return e.home + "/" + rest
+func readPage(ctx context.Context, r eventReader, q index.Query) (store.Page, error) {
+	var err error
+	for range readTries {
+		var page store.Page
+		if page, err = r.Events(ctx, q); !errors.Is(err, store.ErrRemoved) {
+			return page, err
+		}
 	}
-	return path
+	return store.Page{}, err
+}
+
+var globEscaper = strings.NewReplacer("*", "[*]", "?", "[?]", "[", "[[]")
+
+// expandHome reads a leading ~/ in a --path glob as the viewer's home, matched literally.
+func (e env) expandHome(path string) (string, error) {
+	rest, ok := strings.CutPrefix(path, "~/")
+	if !ok {
+		return path, nil
+	}
+	if e.home == "" {
+		return "", fmt.Errorf("%w --path %q", errNoHome, path)
+	}
+	return globEscaper.Replace(e.home) + "/" + rest, nil
 }

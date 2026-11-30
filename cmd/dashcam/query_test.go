@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +15,8 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/store"
+	"github.com/iSerganov/dashcam/internal/store/index"
 )
 
 type QuerySuite struct {
@@ -123,6 +127,7 @@ func (s *QuerySuite) TestQueryRefuses() {
 		{name: "an unknown --sort", args: "--sort score", wantErr: errBadValue},
 		{name: "an unknown --order", args: "--order up", wantErr: errBadValue},
 		{name: "a --limit below 1", args: "--limit 0", wantErr: errBadValue},
+		{name: "a --limit above the cap", args: "--limit 10001", wantErr: errBadValue},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
@@ -131,6 +136,83 @@ func (s *QuerySuite) TestQueryRefuses() {
 			}
 			_, _, err := s.run(false, strings.Fields("query "+c.args)...)
 			s.Require().ErrorIs(err, c.wantErr)
+		})
+	}
+}
+
+func (s *QuerySuite) TestQueryWritesNoJSONWhenTheStoreCannotBeRead() {
+	s.writeStore()
+	segments, err := filepath.Glob(filepath.Join(store.EventsDir(s.dir), "*"))
+	s.Require().NoError(err)
+	for _, seg := range segments {
+		s.Require().NoError(os.Remove(seg))
+	}
+	out, _, err := s.run(false, "query", "--output", "json", "--all")
+	s.Require().ErrorIs(err, store.ErrRemoved)
+	s.Empty(out)
+}
+
+type flakyReader struct {
+	eventReader
+
+	calls     int
+	failCalls []int
+}
+
+func (f *flakyReader) Events(ctx context.Context, q index.Query) (store.Page, error) {
+	f.calls++
+	if slices.Contains(f.failCalls, f.calls) {
+		return store.Page{}, fmt.Errorf("read: %w", store.ErrRemoved)
+	}
+	return f.eventReader.Events(ctx, q)
+}
+
+func (s *QuerySuite) TestWriteAllRereadsAPageWhoseSegmentRetentionRemoved() {
+	cases := []struct {
+		name      string
+		failCalls []int
+		wantErr   error
+	}{
+		{name: "a second page read again once", failCalls: []int{2}},
+		{name: "a second page read again until the last try", failCalls: []int{2, 3}},
+		{name: "a second page that fails every try", failCalls: []int{2, 3, 4}, wantErr: store.ErrRemoved},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.writeStore()
+			r, err := store.OpenReader(s.T().Context(), s.dir)
+			s.Require().NoError(err)
+			defer func() { s.Require().NoError(r.Close()) }()
+			var out bytes.Buffer
+			q := index.Query{Since: testNow.Add(-24 * time.Hour), MinLevel: event.LevelLow, Limit: 3}
+
+			err = writeAll(s.T().Context(), &flakyReader{eventReader: r, failCalls: c.failCalls}, q, &jsonWriter{w: &out, format: outputNDJSON})
+			s.Require().ErrorIs(err, c.wantErr)
+			if c.wantErr == nil {
+				s.Equal(11, strings.Count(out.String(), "\n"))
+			}
+		})
+	}
+}
+
+func (s *QuerySuite) TestExpandHomeReadsTheHomeLiterally() {
+	cases := []struct {
+		name    string
+		home    string
+		path    string
+		want    string
+		wantErr error
+	}{
+		{name: "a glob with no tilde", home: "/Users/dev", path: "/etc/*", want: "/etc/*"},
+		{name: "a glob under the home", home: "/Users/dev", path: "~/.aws/*", want: "/Users/dev/.aws/*"},
+		{name: "a home with glob characters", home: "/Users/a*b?[c]", path: "~/x", want: "/Users/a[*]b[?][[]c]/x"},
+		{name: "a tilde with no home", path: "~/.aws/*", wantErr: errNoHome},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			got, err := env{home: c.home}.expandHome(c.path)
+			s.Require().ErrorIs(err, c.wantErr)
+			s.Equal(c.want, got)
 		})
 	}
 }
