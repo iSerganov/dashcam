@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store/index"
@@ -72,37 +73,94 @@ func (r *Reader) LatestSession(ctx context.Context) (string, error) {
 	return r.ix.LatestSession(ctx)
 }
 
+// Count counts the events q's filters select, per level and per agent, model or session.
+func (r *Reader) Count(ctx context.Context, q index.Query, by index.GroupBy) ([]index.Group, error) {
+	return r.ix.Count(ctx, q, by)
+}
+
+// Stats returns the counts, the time span and the chain head the index holds.
+func (r *Reader) Stats(ctx context.Context) (index.Stats, error) {
+	return r.ix.Stats(ctx)
+}
+
 // Events returns the page of events q selects, with each event's full record from the segments.
 func (r *Reader) Events(ctx context.Context, q index.Query) (Page, error) {
 	rows, err := r.ix.Query(ctx, q)
 	if err != nil {
 		return Page{}, err
 	}
+	page := Page{}
+	if page.Events, err = r.records(rows); err != nil {
+		return Page{}, err
+	}
+	if q.Limit > 0 && len(rows) == q.Limit {
+		page.Next = &rows[len(rows)-1]
+	}
+	return page, nil
+}
+
+// Event returns the event whose ID is id or ends with it. It returns ErrNoEvent when no event
+// matches, and an *AmbiguousIDError when more than one does.
+func (r *Reader) Event(ctx context.Context, id string) (*event.Event, error) {
+	rows, err := r.ix.FindID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	switch len(rows) {
+	case 0:
+		return nil, fmt.Errorf("%w: %s", ErrNoEvent, id)
+	case 1:
+		evs, err := r.records(rows)
+		if err != nil {
+			return nil, err
+		}
+		return evs[0], nil
+	}
+	amb := &AmbiguousIDError{ID: id}
+	for _, row := range rows {
+		amb.Matches = append(amb.Matches, row.ID)
+	}
+	return nil, amb
+}
+
+// ErrNoEvent is returned by Reader.Event when no event has the ID asked for.
+var ErrNoEvent = errors.New("no event has this ID")
+
+// AmbiguousIDError is returned by Reader.Event when an ID suffix ends more than one event ID.
+type AmbiguousIDError struct {
+	ID string
+	// Matches holds up to 10 of the IDs it ends.
+	Matches []string
+}
+
+func (e *AmbiguousIDError) Error() string {
+	return fmt.Sprintf("%s ends more than one event ID: %s", e.ID, strings.Join(e.Matches, ", "))
+}
+
+// records reads the full record of each row from the segments.
+func (r *Reader) records(rows []index.Row) ([]*event.Event, error) {
 	locs := make([]segment.Location, len(rows))
 	for i, row := range rows {
 		locs[i] = segment.Location{Segment: row.Segment, Offset: row.Offset}
 	}
 	lines, err := r.segments.Read(locs)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Page{}, fmt.Errorf("%w: %w", ErrRemoved, err)
+		return nil, fmt.Errorf("%w: %w", ErrRemoved, err)
 	}
 	if err != nil {
-		return Page{}, err
+		return nil, err
 	}
 
-	page := Page{Events: make([]*event.Event, len(rows))}
+	events := make([]*event.Event, len(rows))
 	for i, line := range lines {
 		ev := &event.Event{}
 		if err := json.Unmarshal(line, ev); err != nil {
-			return Page{}, fmt.Errorf("decode record of event %s: %w", rows[i].ID, err)
+			return nil, fmt.Errorf("decode record of event %s: %w", rows[i].ID, err)
 		}
 		if ev.ID != rows[i].ID {
-			return Page{}, fmt.Errorf("%w: row of event %s points at record %s", ErrIndexMismatch, rows[i].ID, ev.ID)
+			return nil, fmt.Errorf("%w: row of event %s points at record %s", ErrIndexMismatch, rows[i].ID, ev.ID)
 		}
-		page.Events[i] = ev
+		events[i] = ev
 	}
-	if q.Limit > 0 && len(rows) == q.Limit {
-		page.Next = &rows[len(rows)-1]
-	}
-	return page, nil
+	return events, nil
 }

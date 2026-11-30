@@ -30,6 +30,8 @@ type Group struct {
 	Provider string
 	Model    string
 	Session  string
+	// Sessions is how many sessions the group's events come from.
+	Sessions int
 	Events   event.LevelCounts
 }
 
@@ -61,8 +63,13 @@ func (ix *Index) Count(ctx context.Context, q Query, by GroupBy) ([]Group, error
 		return nil, fmt.Errorf("count events: %w", err)
 	}
 
+	sessions, err := ix.countSessions(ctx, q, by)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Group, 0, len(groups))
 	for g, counts := range groups {
+		g.Sessions = sessions[g]
 		g.Events = *counts
 		out = append(out, g)
 	}
@@ -74,7 +81,38 @@ func (ix *Index) Count(ctx context.Context, q Query, by GroupBy) ([]Group, error
 	return out, nil
 }
 
+// countSessions counts the distinct sessions of each group. Per-level counts cannot be summed
+// into it, since a session has events at several levels, so it is a query of its own.
+func (ix *Index) countSessions(ctx context.Context, q Query, by GroupBy) (map[Group]int, error) {
+	query, args := groupSQL(q, by, "COUNT(DISTINCT session_id)", "")
+	rows, err := ix.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("count sessions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := map[Group]int{}
+	for rows.Next() {
+		var key [2]sql.NullString
+		var n int
+		if err := rows.Scan(&key[0], &key[1], &n); err != nil {
+			return nil, fmt.Errorf("read session count: %w", err)
+		}
+		out[groupOf(by, key[0].String, key[1].String)] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("count sessions: %w", err)
+	}
+	return out, nil
+}
+
+// countSQL counts q's events per group and level.
 func countSQL(q Query, by GroupBy) (string, []any) {
+	return groupSQL(q, by, "level, COUNT(*)", ", level")
+}
+
+// groupSQL selects the group's two key columns and then what, grouped by the key and then by.
+func groupSQL(q Query, by GroupBy, what, then string) (string, []any) {
 	// Every grouping selects two key columns, so one Scan reads them all. The key columns lead
 	// the indexes Gate 0 chose, so those indexes cover the count.
 	keys := map[GroupBy]string{
@@ -84,12 +122,37 @@ func countSQL(q Query, by GroupBy) (string, []any) {
 	}[by]
 	where, args := q.filters()
 	var b strings.Builder
-	b.WriteString("SELECT " + keys + ", level, COUNT(*) FROM events")
+	b.WriteString("SELECT " + keys + ", " + what + " FROM events")
 	if len(where) > 0 {
 		b.WriteString(" WHERE " + strings.Join(where, " AND "))
 	}
-	b.WriteString(" GROUP BY " + strings.ReplaceAll(keys, ", NULL", "") + ", level")
+	b.WriteString(" GROUP BY " + strings.ReplaceAll(keys, ", NULL", "") + then)
 	return b.String(), args
+}
+
+// Stats is what the index holds, for dashcam status.
+type Stats struct {
+	Events, Sessions int
+	// Oldest and Newest are the earliest and latest event times; zero when there is no event.
+	Oldest, Newest time.Time
+	// Head is the hash of the last record indexed.
+	Head string
+}
+
+// Stats counts the events and sessions, finds the oldest and newest event, and reads the head.
+func (ix *Index) Stats(ctx context.Context) (Stats, error) {
+	var st Stats
+	var oldest, newest sql.NullInt64
+	if err := ix.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM events), (SELECT COUNT(*) FROM sessions),
+		(SELECT MIN(ts) FROM events), (SELECT MAX(ts) FROM events)`).Scan(&st.Events, &st.Sessions, &oldest, &newest); err != nil {
+		return Stats{}, fmt.Errorf("read index stats: %w", err)
+	}
+	if oldest.Valid {
+		st.Oldest, st.Newest = time.Unix(0, oldest.Int64).UTC(), time.Unix(0, newest.Int64).UTC()
+	}
+	var err error
+	st.Head, err = ix.Head(ctx)
+	return st, err
 }
 
 func groupOf(by GroupBy, first, second string) Group {

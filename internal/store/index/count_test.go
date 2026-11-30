@@ -1,6 +1,7 @@
 package index
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
@@ -16,18 +17,18 @@ func (s *IndexSuite) TestCountGroupsEventsPerLevel() {
 		want []Group
 	}{
 		{"by agent, most events first", Query{}, GroupAgent, []Group{
-			{Agent: agentCodex, Events: codexCounts}, {Agent: agentClaude, Events: claudeCounts},
+			{Agent: agentCodex, Sessions: 1, Events: codexCounts}, {Agent: agentClaude, Sessions: 1, Events: claudeCounts},
 		}},
 		{"by model, with its provider", Query{}, GroupModel, []Group{
-			{Provider: providerOpenAI, Model: modelCodex, Events: codexCounts},
-			{Provider: providerClaude, Model: modelClaude, Events: claudeCounts},
+			{Provider: providerOpenAI, Model: modelCodex, Sessions: 1, Events: codexCounts},
+			{Provider: providerClaude, Model: modelClaude, Sessions: 1, Events: claudeCounts},
 		}},
 		{"by session", Query{}, GroupSession, []Group{
-			{Session: "s_codex", Events: codexCounts}, {Session: sessionClaude, Events: claudeCounts},
+			{Session: "s_codex", Sessions: 1, Events: codexCounts}, {Session: sessionClaude, Sessions: 1, Events: claudeCounts},
 		}},
 		{"query filters apply, and equal totals come in key order", Query{Kind: kindNet}, GroupAgent, []Group{
-			{Agent: agentClaude, Events: event.LevelCounts{Total: 1, Critical: 1}},
-			{Agent: agentCodex, Events: event.LevelCounts{Total: 1, Low: 1}},
+			{Agent: agentClaude, Sessions: 1, Events: event.LevelCounts{Total: 1, Critical: 1}},
+			{Agent: agentCodex, Sessions: 1, Events: event.LevelCounts{Total: 1, Low: 1}},
 		}},
 	}
 	for _, c := range cases {
@@ -38,6 +39,42 @@ func (s *IndexSuite) TestCountGroupsEventsPerLevel() {
 			s.Equal(c.want, got)
 		})
 	}
+}
+
+func (s *IndexSuite) TestCountCountsDistinctSessionsAcrossLevels() {
+	claude := &event.Session{ID: sessionClaude, Agent: event.Agent{Name: agentClaude}}
+	other := &event.Session{ID: "s_other", Agent: event.Agent{Name: agentClaude}}
+	entries := make([]Entry, 0, 4)
+	for i, ev := range []struct {
+		session *event.Session
+		score   int
+	}{{claude, 85}, {claude, 5}, {other, 85}, {nil, 5}} {
+		e := newEvent(fmt.Sprintf("e%d", i))
+		e.Session, e.Score, e.Level = ev.session, ev.score, event.LevelOf(ev.score)
+		entries = append(entries, Entry{Event: e, Segment: testSegment})
+	}
+	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, "sha256:e3"))
+
+	got, err := s.ix.Count(s.T().Context(), Query{}, GroupAgent)
+	s.Require().NoError(err)
+	s.Equal([]Group{
+		{Agent: agentClaude, Sessions: 2, Events: event.LevelCounts{Total: 3, Critical: 2, Info: 1}},
+		{Sessions: 0, Events: event.LevelCounts{Total: 1, Info: 1}},
+	}, got)
+}
+
+func (s *IndexSuite) TestStatsCountsAndSpansTheIndex() {
+	empty, err := s.ix.Stats(s.T().Context())
+	s.Require().NoError(err)
+	s.Equal(Stats{}, empty)
+
+	s.insertFixture()
+	for _, rec := range sessionFixture() {
+		s.Require().NoError(s.ix.UpsertSession(s.T().Context(), &rec, testSegment))
+	}
+	got, err := s.ix.Stats(s.T().Context())
+	s.Require().NoError(err)
+	s.Equal(Stats{Events: 5, Sessions: 3, Oldest: ts, Newest: ts.Add(3 * time.Hour), Head: "sha256:e5"}, got)
 }
 
 func (s *IndexSuite) TestCountGroupsUnattributedEventsUnderAnEmptyKey() {

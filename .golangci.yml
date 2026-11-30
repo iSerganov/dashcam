@@ -5,6 +5,8 @@ run:
 
 linters:
   settings:
+    cyclop:
+      max-complexity: 12
     dupl:
       threshold: 100
     staticcheck:

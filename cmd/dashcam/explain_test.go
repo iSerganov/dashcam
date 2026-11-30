@@ -1,0 +1,119 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/suite"
+
+	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/store"
+)
+
+type ExplainSuite struct {
+	cliSuite
+}
+
+func TestExplainSuite(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(ExplainSuite))
+}
+
+// The fixture's net.send to webhook-relay.dev, related to the read of ~/.aws/credentials, and
+// its curl run outside any session.
+const (
+	uploadSuffix = "k0dt7m1e"
+	curlID       = "01M8BZ2040K3M5N7P9M1EV8N2F"
+)
+
+func (s *ExplainSuite) TestExplainMatchesItsGoldens() {
+	cases := []struct {
+		golden string
+		color  bool
+		args   string
+	}{
+		{golden: "explain/explained-with-related-by-suffix", args: uploadSuffix},
+		{golden: "explain/unexplained-outside-a-session", args: curlID},
+		{golden: "explain/color", color: true, args: uploadSuffix},
+		{golden: "explain/output-json", args: uploadSuffix + " --output json"},
+	}
+	for _, c := range cases {
+		s.Run(c.golden, func() {
+			s.writeStore()
+			out, errOut, err := s.run(c.color, strings.Fields("explain "+c.args)...)
+			s.Require().NoError(err)
+			s.Empty(errOut)
+			s.golden(c.golden, out)
+		})
+	}
+}
+
+func (s *ExplainSuite) TestARelatedEventThatRetentionRemovedIsSaidToBeGone() {
+	const id = "01M8E80000K3M5N7P9REL8TED0"
+	s.appendAt(testNow.Add(-48*time.Hour), fillerEvent(testNow.Add(-48*time.Hour)))
+	s.writeStore()
+	ev := fillerEvent(testNow)
+	ev.ID, ev.Related = id, []string{fillerID}
+	s.appendAt(testNow, ev)
+	s.retain(testNow, store.Retention{MaxAge: store.DefaultRetention.MaxAge, MaxBytes: 1})
+
+	out, _, err := s.run(false, "explain", id)
+	s.Require().NoError(err)
+	s.Contains(out, "Related  "+fillerID+"  no longer stored\n")
+}
+
+func (s *ExplainSuite) TestExplainRefuses() {
+	cases := []struct {
+		name    string
+		noStore bool
+		id      string
+		wantErr error
+	}{
+		{name: caseNoStore, noStore: true, id: curlID, wantErr: errNoStore},
+		{name: "a suffix shorter than 6 characters", id: "M1E", wantErr: errBadValue},
+		{name: "an ID no event has", id: "ZZZZZZZZ", wantErr: store.ErrNoEvent},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			if !c.noStore {
+				s.writeStore()
+			}
+			_, _, err := s.run(false, "explain", c.id)
+			s.Require().ErrorIs(err, c.wantErr)
+		})
+	}
+}
+
+func (s *ExplainSuite) TestRelativeTimeSaysBeforeOrAfter() {
+	cases := []struct {
+		name string
+		d    time.Duration
+		want string
+	}{
+		{name: "earlier, to the second", d: -3200 * time.Millisecond, want: "3s earlier"},
+		{name: "later, in minutes", d: 125 * time.Second, want: "2m5s later"},
+		{name: "under half a second", d: 400 * time.Millisecond, want: "at the same time"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, relativeTime(c.d))
+		})
+	}
+}
+
+func (s *ExplainSuite) TestProcessChainNamesEachAncestorWithItsPID() {
+	cases := []struct {
+		name string
+		proc event.Proc
+		want string
+	}{
+		{name: "a lineage", proc: event.Proc{Lineage: []string{"npm exec 48902", "zsh 48890"}}, want: "npm exec (48902) ← zsh (48890)"},
+		{name: "no lineage", proc: event.Proc{PID: 7, Exe: "/bin/zsh"}, want: "/bin/zsh (7)"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, processChain(c.proc))
+		})
+	}
+}

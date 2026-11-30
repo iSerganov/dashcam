@@ -70,9 +70,13 @@ type Row struct {
 // starts after the row in q.After, so pages never repeat or skip a row while inserts continue.
 func (ix *Index) Query(ctx context.Context, q Query) ([]Row, error) {
 	query, args := q.build()
+	return ix.rows(ctx, "query events", query, args...)
+}
+
+func (ix *Index) rows(ctx context.Context, what, query string, args ...any) ([]Row, error) {
 	rows, err := ix.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("query events: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -85,7 +89,7 @@ func (ix *Index) Query(ctx context.Context, q Query) ([]Row, error) {
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("query events: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	return out, nil
 }
@@ -112,6 +116,23 @@ func scanRow(row interface{ Scan(dest ...any) error }) (Row, error) {
 	r.Time = time.Unix(0, ts).UTC()
 	return r, nil
 }
+
+// FindID returns the rows of the events whose ID is id, or ends with it when it is shorter than
+// a full ID: at most 10, so a short suffix cannot list the whole index. A suffix scans every ID.
+func (ix *Index) FindID(ctx context.Context, id string) ([]Row, error) {
+	cond := "id LIKE '%' || ? ESCAPE '\\'"
+	if len(id) == idLength {
+		cond = "id = ?"
+	} else {
+		id = likeEscaper.Replace(id)
+	}
+	return ix.rows(ctx, "find event "+id, "SELECT "+rowColumns+" FROM events WHERE "+cond+" ORDER BY id LIMIT 10", id)
+}
+
+// idLength is the length of a ULID, the ID of every event.
+const idLength = 26
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 
 // LatestSession returns the ID of the session that started last, for dashcam query --session
 // latest. Of sessions that started at the same instant, it returns the one written last.

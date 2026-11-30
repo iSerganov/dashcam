@@ -1,0 +1,22 @@
+{
+  "data_dir": "DATA",
+  "events": 20,
+  "sessions": 7,
+  "oldest": "2026-11-25T16:31:10Z",
+  "newest": "2026-11-27T10:12:00Z",
+  "disk_bytes": 93602,
+  "chain_head": "sha256:cec6170879d38d1b74b6ac2c29d45f8b2875cf218765d14469606278c3e4a129",
+  "latest_retention": {
+    "record_type": "retention",
+    "time": "2026-11-27T12:00:00Z",
+    "through": "events-00000001-2026112512.ndjson",
+    "segments": 1,
+    "bytes": 266,
+    "history_from": "2026-11-25T13:00:00Z",
+    "anchor": "sha256:d8a309b40c4ac4501b0f38c62562a0dd0adcea63bb4708cea76e398fa058c235",
+    "by_size": true,
+    "prev_hash": "sha256:afc21e67109c8d20f6d18b39a557b0127c89dc154cb4038bbcef30f121390f85",
+    "hash": "sha256:cec6170879d38d1b74b6ac2c29d45f8b2875cf218765d14469606278c3e4a129"
+  },
+  "notice": "history starts 2026-11-25: the 20 GB size cap removed older events (retention is 14 days)"
+}

@@ -114,6 +114,60 @@ func (s *ReaderSuite) TestReaderWorksOnAStoreItCannotWrite() {
 	}
 }
 
+func (s *ReaderSuite) TestEventFindsAnIDOrTheOneIDThatEndsWithIt() {
+	const wholeID = "e111"
+	cases := []struct {
+		name    string
+		id      string
+		want    string
+		matches []string
+		wantErr error
+	}{
+		{name: "a whole ID", id: wholeID, want: wholeID},
+		{name: "a suffix, read from the compressed segment", id: "01", want: "e101"},
+		{name: "a suffix that ends two IDs", id: "1", matches: []string{"e101", wholeID}},
+		{name: "a LIKE wildcard is a plain character", id: "%", wantErr: ErrNoEvent},
+		{name: "an ID no event has", id: "e999", wantErr: ErrNoEvent},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.write()()
+			r := s.open()
+			defer func() { s.Require().NoError(r.Close()) }()
+			ev, err := r.Event(s.T().Context(), c.id)
+			var amb *AmbiguousIDError
+			switch {
+			case c.matches != nil:
+				s.Require().ErrorAs(err, &amb)
+				s.Equal(c.matches, amb.Matches)
+			case c.wantErr != nil:
+				s.Require().ErrorIs(err, c.wantErr)
+			default:
+				s.Require().NoError(err)
+				s.Equal(c.want, ev.ID)
+			}
+		})
+	}
+}
+
+func (s *ReaderSuite) TestDiskSizeAddsUpTheSegmentsAndTheIndex() {
+	s.write()()
+	var want int64
+	for _, dir := range []string{s.dir, EventsDir(s.dir)} {
+		entries, err := os.ReadDir(dir)
+		s.Require().NoError(err)
+		for _, e := range entries {
+			if info, err := e.Info(); err == nil && info.Mode().IsRegular() {
+				want += info.Size()
+			}
+		}
+	}
+	got, err := DiskSize(s.dir)
+	s.Require().NoError(err)
+	s.Positive(got)
+	s.Equal(want, got)
+}
+
 func (s *ReaderSuite) write() func() {
 	// Three events in each of two hours, so the first hour's segment is compressed.
 	clock := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)

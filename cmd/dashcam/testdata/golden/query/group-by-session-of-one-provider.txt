@@ -1,0 +1,3 @@
+SESSION       CRITICAL  HIGH  MEDIUM  LOW  INFO
+s_01JDX5B7Q1         0     1       0    1     0
+s_01JDX6C3K8         0     0       1    1     0

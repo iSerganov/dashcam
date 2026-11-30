@@ -37,7 +37,7 @@ func newRootCmd(e env) *cobra.Command {
 	root.SetOut(e.stdout)
 	root.SetErr(e.stderr)
 	root.PersistentFlags().StringVar(&a.dataDir, "data-dir", store.DefaultDataDir, "folder holding the events and the index")
-	root.AddCommand(newVerifyCmd(a), newSessionsCmd(a), newQueryCmd(a))
+	root.AddCommand(newVerifyCmd(a), newSessionsCmd(a), newQueryCmd(a), newExplainCmd(a), newStatusCmd(a))
 	return root
 }
 
@@ -47,13 +47,14 @@ func processEnv() env {
 		home = ""
 	}
 	return env{
-		stdout: os.Stdout,
-		stderr: os.Stderr,
-		now:    time.Now,
-		loc:    time.Local, //nolint:gosmopolitan // tables show times in the viewer's own zone on purpose
-		home:   home,
-		color:  colorOn(isatty.IsTerminal(os.Stdout.Fd()), os.Getenv),
-		batch:  2000,
+		stdout:    os.Stdout,
+		stderr:    os.Stderr,
+		now:       time.Now,
+		loc:       time.Local, //nolint:gosmopolitan // tables show times in the viewer's own zone on purpose
+		home:      home,
+		color:     colorOn(isatty.IsTerminal(os.Stdout.Fd()), os.Getenv),
+		batch:     2000,
+		retention: store.DefaultRetention,
 	}
 }
 
