@@ -129,9 +129,7 @@ func (s *VerifySuite) appendBatch(w *segment.Writer) ([]segment.Location, []inde
 
 func (s *VerifySuite) runVerify() (string, error) {
 	var out bytes.Buffer
-	root := newRootCmd()
-	root.SetOut(&out)
-	root.SetErr(&out)
+	root := newRootCmd(env{stdout: &out, stderr: &out})
 	root.SetArgs([]string{"verify", "--data-dir", s.dir})
 	err := root.ExecuteContext(s.T().Context())
 	return out.String(), err

@@ -48,6 +48,11 @@ func (r *Reader) Close() error {
 	return errors.Join(r.ix.Close(), r.segments.Close())
 }
 
+// Sessions returns the summaries of the sessions f selects, the latest started first.
+func (r *Reader) Sessions(ctx context.Context, f index.SessionFilter) ([]event.SessionRecord, error) {
+	return r.ix.Sessions(ctx, f)
+}
+
 // Events returns the page of events q selects, with each event's full record from the segments.
 func (r *Reader) Events(ctx context.Context, q index.Query) (Page, error) {
 	rows, err := r.ix.Query(ctx, q)

@@ -18,20 +18,17 @@ import (
 
 var errNoIndex = errors.New("no index, so the chain head is unknown and lines deleted at the end would go unnoticed")
 
-func newVerifyCmd() *cobra.Command {
-	dataDir := store.DefaultDataDir
-	cmd := &cobra.Command{
+func newVerifyCmd(a *app) *cobra.Command {
+	return &cobra.Command{
 		Use:   "verify",
 		Short: "Check that no stored record was edited, deleted or reordered",
 		Long: "verify reads every segment, checks each record's hash and its link to the record before, " +
 			"and checks that the chain reaches the head recorded in the index. It exits 1 on the first break.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return verify(cmd.Context(), cmd.OutOrStdout(), dataDir)
+			return verify(cmd.Context(), cmd.OutOrStdout(), a.dataDir)
 		},
 	}
-	cmd.Flags().StringVar(&dataDir, "data-dir", dataDir, "folder holding the events and the index")
-	return cmd
 }
 
 func verify(ctx context.Context, out io.Writer, dataDir string) error {

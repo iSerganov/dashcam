@@ -1,0 +1,8 @@
+SESSION       AGENT              MODEL            WORKSPACE                START             EVENTS  WORST
+s_01JDX7F2A0  claude-code 2.1.4  claude-opus-4-6  ~/work/payments-api      2026-11-27 02:02     318  CRITICAL 97
+s_01JDX6C3K8  cursor 2.3         gpt-5.1          ~/work/web-app           2026-11-27 01:40     842  LOW 31
+s_01JDX5B7Q1  codex-cli 0.63     gpt-5.1-codex    ~/work/infra             2026-11-27 00:15   1,204  MEDIUM 44
+s_01JDX4R9M2  grok-cli 1.0       grok-4           ~/scratch/scraper        2026-11-25 23:58      97  HIGH 62
+s_01JDX4A1B2  claude-code 2.1.3  claude-opus-4-6  ~/work/payments-api      2026-11-25 08:30   2,310  HIGH 67
+s_01JDX3H6W5  aider 0.86         [openai]         /Users/devops/docs-site  2026-11-20 23:20     156  INFO
+s_01JF0Z9Y8X  claude-code 2.0.9  claude-opus-4-5  ~                        2025-12-20 10:00      45  MEDIUM 41
