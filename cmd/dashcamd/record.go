@@ -1,0 +1,165 @@
+//go:build darwin
+
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+
+	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
+	"github.com/iSerganov/dashcam/internal/store"
+	"github.com/iSerganov/dashcam/internal/store/chain"
+)
+
+// source sends decoded eslogger records until its context ends; eslogger.Supervisor is one.
+type source interface {
+	Run(ctx context.Context, out chan<- eslogger.Record)
+	Stats() eslogger.Stats
+}
+
+// timing sets how often the recorder writes, retains and retries. Tests shorten it.
+type timing struct {
+	batch       int
+	flushEvery  time.Duration
+	retainEvery time.Duration
+	retryWait   time.Duration
+	tries       int
+}
+
+var defaultTiming = timing{batch: 1000, flushEvery: 250 * time.Millisecond, retainEvery: time.Hour, retryWait: time.Second, tries: 3}
+
+// recorder moves the events of agent process trees from a source into the store. Everything but
+// the source runs on one goroutine, which owns the writer and the tree.
+type recorder struct {
+	cfg     config
+	src     source
+	running func() ([]proctree.Proc, error)
+	logger  *slog.Logger
+	now     func() time.Time
+
+	host     string
+	tree     *proctree.Tree
+	entropy  *ulid.MonotonicEntropy
+	restarts int64
+}
+
+func (r *recorder) run(ctx context.Context) (err error) {
+	w, err := store.OpenWriter(ctx, r.cfg.dataDir, r.now)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, w.Close()) }()
+	r.tree = proctree.New(r.cfg.agents)
+	r.entropy = ulid.Monotonic(rand.Reader, 0)
+	r.seed(ctx)
+	r.retain(ctx, w)
+
+	recs := make(chan eslogger.Record, r.cfg.timing.batch)
+	srcCtx, stopSrc := context.WithCancel(context.WithoutCancel(ctx))
+	go func() {
+		r.src.Run(srcCtx, recs)
+		close(recs)
+	}()
+	stopOnDone := context.AfterFunc(ctx, stopSrc)
+	defer func() {
+		stopOnDone()
+		stopSrc()
+		// Take what the source still sends, so it can stop.
+		for range recs {
+		}
+	}()
+	return r.loop(context.WithoutCancel(ctx), w, recs)
+}
+
+// loop writes until recs is closed, which happens only after the source stopped, so every
+// record it sent is written.
+func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogger.Record) error {
+	flush := time.NewTicker(r.cfg.timing.flushEvery)
+	defer flush.Stop()
+	retain := time.NewTicker(r.cfg.timing.retainEvery)
+	defer retain.Stop()
+	var batch []*event.Event
+	for {
+		var err error
+		select {
+		case rec, open := <-recs:
+			if !open {
+				return r.write(ctx, w, batch)
+			}
+			if r.tree.Keep(&rec) {
+				batch = append(batch, &rec.Event)
+			}
+			if len(batch) >= r.cfg.timing.batch {
+				err, batch = r.write(ctx, w, batch), nil
+			}
+		case <-flush.C:
+			err, batch = r.write(ctx, w, batch), nil
+			r.seedAfterRestart(ctx)
+		case <-retain.C:
+			r.retain(ctx, w)
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// write stamps each event with an ID and the host, and appends the batch, trying again after a
+// wait. It returns the last error once every try failed, so dashcamd exits and launchd restarts
+// it, rather than dropping the batch.
+func (r *recorder) write(ctx context.Context, w *store.Writer, batch []*event.Event) error {
+	if len(batch) == 0 {
+		return nil
+	}
+	recs := make([]chain.Record, len(batch))
+	for i, ev := range batch {
+		id, err := ulid.New(ulid.Timestamp(ev.Time), r.entropy)
+		if err != nil {
+			return err
+		}
+		ev.ID, ev.Host = id.String(), r.host
+		recs[i] = ev
+	}
+	var err error
+	for try := 1; try <= r.cfg.timing.tries; try++ {
+		if err = w.Append(ctx, recs...); err == nil {
+			return nil
+		}
+		r.logger.ErrorContext(ctx, "writing events failed", "events", len(batch), "try", try, "err", err)
+		if try < r.cfg.timing.tries {
+			time.Sleep(r.cfg.timing.retryWait)
+		}
+	}
+	return err
+}
+
+// seedAfterRestart seeds the tree again once eslogger has restarted, since what ran while it was
+// down was never seen.
+func (r *recorder) seedAfterRestart(ctx context.Context) {
+	if restarts := r.src.Stats().Restarts; restarts != r.restarts {
+		r.restarts = restarts
+		r.seed(ctx)
+	}
+}
+
+func (r *recorder) seed(ctx context.Context) {
+	running, err := r.running()
+	if err != nil {
+		r.logger.WarnContext(ctx, "listing running processes failed; agents already running are missed", "err", err)
+		return
+	}
+	r.tree.Seed(running)
+}
+
+func (r *recorder) retain(ctx context.Context, w *store.Writer) {
+	if _, _, err := w.Retain(ctx, r.now(), r.cfg.retention); err != nil {
+		r.logger.ErrorContext(ctx, "removing old events failed", "err", err)
+	}
+}

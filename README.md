@@ -30,6 +30,7 @@ TIME      ID        LEVEL     SCORE  KIND       WHAT                            
   - [Requirements](#requirements)
   - [Installation](#installation)
   - [Usage](#usage)
+    - [Run the recorder](#run-the-recorder)
     - [List sessions](#list-sessions)
     - [Query events](#query-events)
     - [Count events](#count-events)
@@ -60,8 +61,8 @@ Everything stays on your Mac.
 
 > [!WARNING]
 > Dashcam is in early development and has no release yet. The `dashcam` CLI and its store are
-> done. The daemon, `dashcamd`, does not record events yet, so on a real Mac there is nothing to
-> query yet.
+> done. The daemon, `dashcamd`, records process, file, privilege and OS events, but you start it
+> by hand, and it does not detect sessions or score events yet.
 
 | Part | State |
 |---|---|
@@ -132,6 +133,24 @@ Every command takes `--data-dir PATH` for a store somewhere other than
 
 If there is no store yet, `dashcam` says `no store yet: is dashcamd running?` and exits with
 status 1.
+
+### Run the recorder
+
+`dashcamd` runs Apple's `eslogger`, which needs root and Full Disk Access for the app that
+starts it. It stores only the events of agent process trees: an agent and every process it
+starts. It runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
+
+```sh
+sudo ./bin/dashcamd --data-dir /tmp/dashcam
+```
+
+| Flag | Default | What it sets |
+|---|---|---|
+| `--data-dir` | `/Library/Application Support/Dashcam` | Where the store is |
+| `--agents` | `claude,codex,gemini,cursor-agent,grok,aider` | Command names of the agents to record |
+| `--retention-days` | `14` | Days of events to keep |
+| `--retention-size` | `20GiB` | Most disk space the store may use, in `KiB`, `MiB`, `GiB` or `TiB` |
+| `--eslogger` | `/usr/bin/eslogger` | The `eslogger` to run |
 
 ### List sessions
 
