@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/iSerganov/dashcam/internal/event"
-	"github.com/iSerganov/dashcam/internal/store"
 )
 
 // minIDSuffix is the fewest last characters of an event ID that explain takes in place of it.
@@ -54,13 +53,13 @@ func (a *app) explain(ctx context.Context, id string, format output) (err error)
 	if err != nil {
 		return err
 	}
-	related, err := relatedEvents(ctx, r, ev)
+	related, err := r.EventsByID(ctx, ev.Related)
 	if err != nil {
 		return err
 	}
 
 	if format != outputTable {
-		kept := slices.DeleteFunc(slices.Clone(related), func(e *event.Event) bool { return e == nil })
+		kept := slices.DeleteFunc(related, func(e *event.Event) bool { return e == nil })
 		return writeObject(a.stdout, format, explanation{Event: ev, Related: kept})
 	}
 	if _, err := fmt.Fprintln(a.stdout, a.explainHeader(ev)); err != nil {
@@ -69,24 +68,8 @@ func (a *app) explain(ctx context.Context, id string, format output) (err error)
 	return writeFields(a.stdout, a.explainFields(ev, related))
 }
 
-// relatedEvents reads each of ev's related events, with nil for one retention removed.
-func relatedEvents(ctx context.Context, r *store.Reader, ev *event.Event) ([]*event.Event, error) {
-	related := make([]*event.Event, len(ev.Related))
-	for i, id := range ev.Related {
-		rel, err := r.Event(ctx, id)
-		if err != nil && !errors.Is(err, store.ErrNoEvent) {
-			return nil, err
-		}
-		related[i] = rel
-	}
-	return related, nil
-}
-
 func (a *app) explainHeader(ev *event.Event) string {
-	level := ev.Level.String()
-	if c := levelColor[ev.Level]; a.color && c != "" {
-		level = c + level + colorReset
-	}
+	level := colorize(ev.Level.String(), levelColor[ev.Level], a.color)
 	return fmt.Sprintf("%s %d  %s  %s", level, ev.Score, ev.Kind, a.what(ev))
 }
 

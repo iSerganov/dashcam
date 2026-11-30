@@ -75,6 +75,9 @@ func newQueryCmd(a *app) *cobra.Command {
 	f.StringVar(&o.groupBy, "group-by", "", "count the events per level by agent, model or session instead of listing them")
 	f.Var(&o.output, "output", "table, json or ndjson")
 	cmd.MarkFlagsMutuallyExclusive("limit", "all")
+	for _, listing := range []string{"limit", "all", "sort", "order"} {
+		cmd.MarkFlagsMutuallyExclusive("group-by", listing)
+	}
 	return cmd
 }
 
@@ -83,24 +86,20 @@ func (a *app) query(ctx context.Context, o queryOptions) (err error) {
 	if err != nil {
 		return err
 	}
-	var by index.GroupBy
-	if o.groupBy != "" {
-		if by, err = pick("group-by", o.groupBy, groupings); err != nil {
-			return err
-		}
+	by, grouped, err := groupingOf(o.groupBy)
+	if err != nil {
+		return err
 	}
 	r, err := a.openReader(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, r.Close()) }()
-	if err := a.warnSizeCap(ctx, r); err != nil {
-		return err
-	}
+	a.warnSizeCap(ctx, r)
 	if q.Session, err = sessionID(ctx, r, o.session); err != nil {
 		return err
 	}
-	if o.groupBy != "" {
+	if grouped {
 		return a.writeGroups(ctx, r, q, by, o.output)
 	}
 	return a.writeEvents(ctx, r, q, o)

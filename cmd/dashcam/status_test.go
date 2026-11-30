@@ -22,7 +22,7 @@ func TestStatusSuite(t *testing.T) {
 
 // sizeCapNotice is what the CLI says after a size cap removed the segment of fillerEvent, two
 // days before testNow; that segment ended at 05:00 on the 25th in testZone.
-const sizeCapNotice = "history starts 2026-11-25: the 20 GB size cap removed older events (retention is 14 days)\n"
+const sizeCapNotice = "history starts 2026-11-25: the 20 GiB size cap removed older events (retention is 14 days)\n"
 
 var (
 	tinyCap = store.Retention{MaxAge: store.DefaultRetention.MaxAge, MaxBytes: 1}

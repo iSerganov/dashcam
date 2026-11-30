@@ -106,19 +106,24 @@ func (a *app) sizeCapNotice(bySize *event.RetentionRecord) string {
 	if bySize == nil || !bySize.HistoryFrom.After(a.now().Add(-a.retention.MaxAge)) {
 		return ""
 	}
-	days := strconv.Itoa(int(a.retention.MaxAge / (24 * time.Hour)))
-	return fmt.Sprintf("history starts %s: the %s size cap removed older events (retention is %s days)",
-		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), byteSize(a.retention.MaxBytes), days)
+	days := strconv.FormatFloat(a.retention.MaxAge.Hours()/24, 'f', -1, 64)
+	unit := "days"
+	if days == "1" {
+		unit = "day"
+	}
+	return fmt.Sprintf("history starts %s: the %s size cap removed older events (retention is %s %s)",
+		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), byteSize(a.retention.MaxBytes), days, unit)
 }
 
-// warnSizeCap writes the size-cap notice to stderr, so JSON on stdout stays whole.
-func (a *app) warnSizeCap(ctx context.Context, r *store.Reader) error {
+// warnSizeCap writes the size-cap notice to stderr, so JSON on stdout stays whole. The notice is
+// advice, so a failure to read the retention or to write it is not a failure of the command.
+func (a *app) warnSizeCap(ctx context.Context, r *store.Reader) {
 	_, bySize, err := r.Retention(ctx)
 	if err != nil {
-		return err
+		_, _ = fmt.Fprintf(a.stderr, "size-cap notice unavailable: %v\n", err)
+		return
 	}
 	if notice := a.sizeCapNotice(bySize); notice != "" {
-		_, err = fmt.Fprintln(a.stderr, notice)
+		_, _ = fmt.Fprintln(a.stderr, notice)
 	}
-	return err
 }

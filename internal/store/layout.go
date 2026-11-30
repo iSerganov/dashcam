@@ -3,6 +3,7 @@
 package store
 
 import (
+	"errors"
 	"io/fs"
 	"path/filepath"
 )
@@ -21,16 +22,29 @@ func IndexPath(dataDir string) string {
 }
 
 // DiskSize returns how many bytes the files in dataDir take: the segments, the index and its
-// journal. It needs only read access.
+// journal. A file removed while it walks, as retention does, counts as nothing. It needs only
+// read access.
 func DiskSize(dataDir string) (int64, error) {
 	var size int64
 	err := filepath.WalkDir(dataDir, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
-		info, err := d.Info()
-		size += info.Size()
+		n, err := fileSize(d)
+		size += n
 		return err
 	})
 	return size, err
+}
+
+// fileSize is the size of the file d names, or 0 when the file is gone.
+func fileSize(d fs.DirEntry) (int64, error) {
+	info, err := d.Info()
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
 }

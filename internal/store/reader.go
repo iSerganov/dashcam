@@ -116,11 +116,44 @@ func (r *Reader) Event(ctx context.Context, id string) (*event.Event, error) {
 		}
 		return evs[0], nil
 	}
+	return nil, newAmbiguousIDError(id, rows)
+}
+
+func newAmbiguousIDError(id string, rows []index.Row) *AmbiguousIDError {
 	amb := &AmbiguousIDError{ID: id}
 	for _, row := range rows {
 		amb.Matches = append(amb.Matches, row.ID)
 	}
-	return nil, amb
+	return amb
+}
+
+// EventsByID reads the events with the given IDs in one pass over the segments. The result has an
+// entry per ID, nil for one that is no longer stored, since retention removes old events.
+func (r *Reader) EventsByID(ctx context.Context, ids []string) ([]*event.Event, error) {
+	var rows []index.Row
+	at := make([]int, 0, len(ids))
+	for i, id := range ids {
+		found, err := r.ix.FindID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if len(found) > 1 {
+			return nil, newAmbiguousIDError(id, found)
+		}
+		if len(found) == 1 {
+			rows = append(rows, found[0])
+			at = append(at, i)
+		}
+	}
+	evs, err := r.records(rows)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*event.Event, len(ids))
+	for i, ev := range evs {
+		out[at[i]] = ev
+	}
+	return out, nil
 }
 
 // ErrNoEvent is returned by Reader.Event when no event has the ID asked for.

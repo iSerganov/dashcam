@@ -100,6 +100,8 @@ func BenchmarkQuery(b *testing.B) {
 			q := Query{Since: time.Unix(0, s.lastTS-cq.since.Nanoseconds())}
 			query, args := countSQL(q, cq.by)
 			b.Logf("plan: %s", queryPlan(b, s.ix, query, args))
+			sessionsQuery, sessionsArgs := groupSQL(q, cq.by, "COUNT(DISTINCT session_id)", "")
+			b.Logf("sessions plan: %s", queryPlan(b, s.ix, sessionsQuery, sessionsArgs))
 			var groups []Group
 			for b.Loop() {
 				var err error

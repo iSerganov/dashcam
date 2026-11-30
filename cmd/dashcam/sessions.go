@@ -49,9 +49,7 @@ func (a *app) sessions(ctx context.Context, o sessionsOptions) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, r.Close()) }()
-	if err := a.warnSizeCap(ctx, r); err != nil {
-		return err
-	}
+	a.warnSizeCap(ctx, r)
 	list, err := r.Sessions(ctx, index.SessionFilter{Since: since, Agent: o.agent, Limit: o.limit})
 	if err != nil {
 		return err

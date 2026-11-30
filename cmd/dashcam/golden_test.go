@@ -30,6 +30,7 @@ const testHome = "/Users/dev"
 // Arguments and case names that several command tests share.
 const (
 	argJSON     = "--output json"
+	argAll      = "--all"
 	caseNoStore = "a store that does not exist yet"
 )
 

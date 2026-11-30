@@ -22,6 +22,14 @@ const (
 	colModel = "MODEL"
 )
 
+// colorize wraps text in the ANSI colour when on is true and a colour is given.
+func colorize(text, ansi string, on bool) string {
+	if !on || ansi == "" {
+		return text
+	}
+	return ansi + text + colorReset
+}
+
 // levelColor is the colour of each level in a terminal; LOW stays plain.
 var levelColor = map[event.Level]string{
 	event.LevelCritical: "\x1b[1;31m",
@@ -72,10 +80,7 @@ func (t *table) writeRow(b *strings.Builder, row []cell, widths []int, color boo
 	parts := make([]string, len(row))
 	for i, c := range row {
 		pad := strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c.text))
-		text := c.text
-		if color && c.color != "" {
-			text = c.color + text + colorReset
-		}
+		text := colorize(c.text, c.color, color)
 		if t.cols[i].right {
 			parts[i] = pad + text
 		} else {
@@ -206,13 +211,13 @@ func cutMiddle(s string, width int) string {
 	return string(r[:head]) + "…" + string(r[len(r)-(width-1-head):])
 }
 
-// byteSize writes a byte count in binary units with at most one decimal, such as 1.3 KB or 20 GB.
+// byteSize writes a byte count in binary units with at most one decimal, such as 1.3 KiB or 20 GiB.
 func byteSize(n int64) string {
 	if n < 1024 {
 		return strconv.FormatInt(n, 10) + " B"
 	}
 	v := float64(n) / 1024
-	units := []string{"KB", "MB", "GB", "TB"}
+	units := []string{"KiB", "MiB", "GiB", "TiB"}
 	unit := 0
 	for ; v >= 1023.95 && unit < len(units)-1; v /= 1024 {
 		unit++
