@@ -75,14 +75,14 @@ func (s *DecodeSuite) TestProcessEvents() {
 			wantPIDVersion: 78,
 		},
 		{
-			name:  "exec of a shebang script keeps the script path apart from the interpreter",
+			name:  "exec of a shebang script keeps the script path apart from the interpreter, and redacts its args",
 			event: "exec",
 			payload: `{"target":{"audit_token":{"pid":4100,"pidversion":78,"euid":501},"ppid":4000,` +
-				`"executable":{"path":"/usr/local/bin/node"}},"args":["node","/usr/local/bin/codex"],` +
+				`"executable":{"path":"/usr/local/bin/node"}},"args":["node","/usr/local/bin/codex","--api-key=k3yv4lue"],` +
 				`"cwd":{"path":"/Users/dev/work"},"script":{"path":"/usr/local/bin/codex"}}`,
 			wantProc: event.Proc{
 				PID: 4100, PPID: 4000, Exe: "/usr/local/bin/node", UID: 501,
-				Args: []string{"node", "/usr/local/bin/codex"}, Cwd: "/Users/dev/work",
+				Args: []string{"node", "/usr/local/bin/codex", "--api-key=<redacted>"}, Cwd: "/Users/dev/work",
 			},
 			wantPIDVersion: 78,
 			wantScript:     "/usr/local/bin/codex",

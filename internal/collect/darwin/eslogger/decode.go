@@ -199,7 +199,7 @@ func decodeExec(raw json.RawMessage, rec *Record) (bool, error) {
 	}
 	rec.Event.Kind = event.KindProcExec
 	rec.setProc(&p.Target)
-	rec.Event.Proc.Args = p.Args
+	rec.Event.Proc.Args = redactArgs(p.Args)
 	rec.Event.Proc.Cwd = p.Cwd.Path
 	if p.Script != nil {
 		rec.Script = p.Script.Path
