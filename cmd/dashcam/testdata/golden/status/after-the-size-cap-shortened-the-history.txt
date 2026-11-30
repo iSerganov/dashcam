@@ -5,3 +5,4 @@ Disk use        91.4 KiB
 Chain head      sha256:cec6170879d38d1b74b6ac2c29d45f8b2875cf218765d14469606278c3e4a129
 Last retention  2026-11-27 04:00:00 UTC-8: removed 1 segment (266 B) by the size cap, history from 2026-11-25 05:00:00 UTC-8
 Notice          history starts 2026-11-25: the 20 GiB size cap removed older events (retention is 14 days)
+Recording       stopped: dashcamd has not run on this store

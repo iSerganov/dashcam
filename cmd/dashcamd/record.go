@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/oklog/ulid/v2"
 
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
@@ -27,11 +29,15 @@ type timing struct {
 	batch       int
 	flushEvery  time.Duration
 	retainEvery time.Duration
+	healthEvery time.Duration
 	retryWait   time.Duration
 	tries       int
 }
 
-var defaultTiming = timing{batch: 1000, flushEvery: 250 * time.Millisecond, retainEvery: time.Hour, retryWait: time.Second, tries: 3}
+var defaultTiming = timing{
+	batch: 1000, flushEvery: 250 * time.Millisecond, retainEvery: time.Hour, healthEvery: 10 * time.Second,
+	retryWait: time.Second, tries: 3,
+}
 
 // recorder moves the events of agent process trees from a source into the store. Everything but
 // the source runs on one goroutine, which owns the writer and the tree.
@@ -46,6 +52,9 @@ type recorder struct {
 	tree     *proctree.Tree
 	entropy  *ulid.MonotonicEntropy
 	restarts int64
+
+	started, lastBatch, lastHealth time.Time
+	lastEvents                     int64
 }
 
 func (r *recorder) run(ctx context.Context) (err error) {
@@ -56,6 +65,8 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	defer func() { err = errors.Join(err, w.Close()) }()
 	r.tree = proctree.New(r.cfg.agents)
 	r.entropy = ulid.Monotonic(rand.Reader, 0)
+	r.started = r.now()
+	r.health(ctx, false)
 	r.seed(ctx)
 	r.retain(ctx, w)
 
@@ -73,7 +84,9 @@ func (r *recorder) run(ctx context.Context) (err error) {
 		for range recs {
 		}
 	}()
-	return r.loop(context.WithoutCancel(ctx), w, recs)
+	err = r.loop(context.WithoutCancel(ctx), w, recs)
+	r.health(ctx, err == nil)
+	return err
 }
 
 // loop writes until recs is closed, which happens only after the source stopped, so every
@@ -83,6 +96,8 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 	defer flush.Stop()
 	retain := time.NewTicker(r.cfg.timing.retainEvery)
 	defer retain.Stop()
+	healthTick := time.NewTicker(r.cfg.timing.healthEvery)
+	defer healthTick.Stop()
 	var batch []*event.Event
 	for {
 		var err error
@@ -102,6 +117,8 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 			r.seedAfterRestart(ctx)
 		case <-retain.C:
 			r.retain(ctx, w)
+		case <-healthTick.C:
+			r.health(ctx, false)
 		}
 		if err != nil {
 			return err
@@ -128,6 +145,7 @@ func (r *recorder) write(ctx context.Context, w *store.Writer, batch []*event.Ev
 	var err error
 	for try := 1; try <= r.cfg.timing.tries; try++ {
 		if err = w.Append(ctx, recs...); err == nil {
+			r.lastBatch = r.now()
 			return nil
 		}
 		r.logger.ErrorContext(ctx, "writing events failed", "events", len(batch), "try", try, "err", err)
@@ -159,5 +177,31 @@ func (r *recorder) seed(ctx context.Context) {
 func (r *recorder) retain(ctx context.Context, w *store.Writer) {
 	if _, _, err := w.Retain(ctx, r.now(), r.cfg.retention); err != nil {
 		r.logger.ErrorContext(ctx, "removing old events failed", "err", err)
+	}
+}
+
+// health rewrites the health file; stopped marks a clean stop. A failed write is logged only:
+// recording matters more than reporting on it.
+func (r *recorder) health(ctx context.Context, stopped bool) {
+	now, st := r.now(), r.src.Stats()
+	f := health.File{
+		PID: os.Getpid(), Started: r.started, Written: now, LastBatch: r.lastBatch,
+		Collector: health.Collector{
+			State: string(st.State), Lines: st.Lines, Events: st.Events, Skipped: st.Skipped,
+			DecodeErrors: st.DecodeErrors, Dropped: st.Dropped, Restarts: st.Restarts, LastLine: st.LastLine,
+			Missing: st.Missing,
+		},
+		Filter:    health.Filter(r.tree.Counts()),
+		Retention: health.RetentionOf(r.cfg.retention),
+	}
+	if secs := now.Sub(r.lastHealth).Seconds(); !r.lastHealth.IsZero() && secs > 0 {
+		f.Collector.EventsPerSec = float64(st.Events-r.lastEvents) / secs
+	}
+	r.lastHealth, r.lastEvents = now, st.Events
+	if stopped {
+		f.Stopped = now
+	}
+	if err := health.Write(r.cfg.dataDir, &f); err != nil {
+		r.logger.WarnContext(ctx, "writing the health file failed", "err", err)
 	}
 }

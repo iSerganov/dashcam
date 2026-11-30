@@ -1,0 +1,42 @@
+{
+  "data_dir": "DATA",
+  "events": 20,
+  "sessions": 7,
+  "oldest": "2026-11-25T16:31:10Z",
+  "newest": "2026-11-27T10:12:00Z",
+  "disk_bytes": 93689,
+  "chain_head": "sha256:1544de2e65844758157f5eb9235e65a1e94905d133643f282181cfc2dba020a9",
+  "latest_retention": null,
+  "recording": {
+    "state": "recording",
+    "dashcamd": {
+      "pid": 4242,
+      "started": "2026-11-27T11:00:00Z",
+      "written": "2026-11-27T11:59:55Z",
+      "collector": {
+        "state": "running",
+        "events_per_sec": 812.4,
+        "lines": 260000,
+        "events": 200000,
+        "skipped": 60000,
+        "decode_errors": 0,
+        "dropped": 12,
+        "restarts": 1,
+        "last_line": "2026-11-27T11:59:55Z",
+        "missing": [
+          "kextload"
+        ]
+      },
+      "filter": {
+        "kept": 70000,
+        "dropped": 130000,
+        "tracked": 9
+      },
+      "retention": {
+        "max_age_seconds": 1209600,
+        "max_bytes": 21474836480
+      },
+      "last_batch": "2026-11-27T11:59:55Z"
+    }
+  }
+}
