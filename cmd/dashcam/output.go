@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -158,6 +160,58 @@ func (e env) timeLayout(times []time.Time, clock string) string {
 		}
 	}
 	return layout
+}
+
+// maxArgsWidth is the most columns a command line takes in a table; a longer one loses its middle.
+const maxArgsWidth = 60
+
+// what is the one-line digest of an event: the path a file event touched, the size and remote
+// end of a flow, or the command line of the other kinds.
+func (e env) what(ev *event.Event) string {
+	switch {
+	case ev.File != nil && strings.HasPrefix(string(ev.Kind), "file."):
+		if ev.File.OldPath != "" {
+			return e.tilde(ev.File.OldPath) + " → " + e.tilde(ev.File.Path)
+		}
+		return e.tilde(ev.File.Path)
+	case ev.Net != nil && strings.HasPrefix(string(ev.Kind), "net."):
+		n := ev.Net
+		remote := cmp.Or(n.DNSName, n.TLSSNI, net.JoinHostPort(n.RemoteIP, strconv.Itoa(n.RemotePort)))
+		s := byteSize(n.BytesOut) + " → " + remote
+		if n.FirstSeen {
+			s += " · first seen"
+		}
+		return s
+	}
+	args := strings.Join(ev.Proc.Args, " ")
+	if args == "" {
+		args = e.tilde(ev.Proc.Exe)
+	}
+	return cutMiddle(args, maxArgsWidth)
+}
+
+// cutMiddle shortens s to width runes by putting … in place of its middle.
+func cutMiddle(s string, width int) string {
+	r := []rune(s)
+	if len(r) <= width {
+		return s
+	}
+	head := (width - 1) / 2
+	return string(r[:head]) + "…" + string(r[len(r)-(width-1-head):])
+}
+
+// byteSize writes a byte count in decimal units with one decimal, such as 1.3 KB.
+func byteSize(n int64) string {
+	if n < 1000 {
+		return strconv.FormatInt(n, 10) + " B"
+	}
+	v := float64(n)
+	unit := 0
+	units := []string{"KB", "MB", "GB", "TB"}
+	for v /= 1000; v >= 999.95 && unit < len(units)-1; v /= 1000 {
+		unit++
+	}
+	return strconv.FormatFloat(v, 'f', 1, 64) + " " + units[unit]
 }
 
 // thousands writes a count with a comma between each group of three digits.
