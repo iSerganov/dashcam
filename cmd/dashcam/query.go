@@ -48,24 +48,41 @@ type queryOptions struct {
 }
 
 func newQueryCmd(a *app) *cobra.Command {
-	o := queryOptions{
+	cmd, o := newListingCmd(a, "query", "List the events that match the filters, newest or worst first", false)
+	f := cmd.Flags()
+	f.StringVar(&o.until, "until", "", "events before: a duration, an RFC 3339 time, or a date")
+	f.StringVar(&o.sort, "sort", o.sort, "time or level")
+	f.StringVar(&o.order, "order", o.order, "desc for newest or worst first, asc for oldest or least severe first")
+	f.BoolVar(&o.all, "all", false, "list every matching event")
+	f.StringVar(&o.groupBy, "group-by", "", "count the events per level by agent, model or session instead of listing them")
+	f.BoolVar(&o.follow, "follow", false, "after the latest events, show each new one as it is recorded, until Ctrl-C")
+	cmd.MarkFlagsMutuallyExclusive("limit", "all")
+	for _, listing := range []string{"limit", "all", "sort", "order"} {
+		cmd.MarkFlagsMutuallyExclusive("group-by", listing)
+	}
+	return cmd
+}
+
+// newListingCmd returns a command that lists events, with the flags that filter them, and the
+// options those flags fill. With follow set, it keeps listing new events until it is stopped.
+func newListingCmd(a *app, use, short string, follow bool) (*cobra.Command, *queryOptions) {
+	o := &queryOptions{
 		since: "24h", minLevel: "LOW", sort: sortTime, order: orderDesc,
-		limit: index.DefaultLimit, output: outputTable,
+		limit: index.DefaultLimit, output: outputTable, follow: follow,
 	}
 	cmd := &cobra.Command{
-		Use:   "query",
-		Short: "List the events that match the filters, newest or worst first",
+		Use:   use,
+		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if o.session != "" && !cmd.Flags().Changed("since") {
 				o.since = ""
 			}
-			return a.query(cmd.Context(), o)
+			return a.query(cmd.Context(), *o)
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&o.since, "since", o.since, "events since: a duration such as 2h or 7d, an RFC 3339 time, or a date; --session drops the default")
-	f.StringVar(&o.until, "until", "", "events before: a duration, an RFC 3339 time, or a date")
 	f.StringVar(&o.session, "session", "", "only the events of this session, or of the latest one with latest")
 	f.StringVar(&o.agent, "agent", "", "only the events of this agent, such as claude-code")
 	f.StringVar(&o.provider, "provider", "", "only the events of this model provider, such as anthropic")
@@ -74,18 +91,9 @@ func newQueryCmd(a *app) *cobra.Command {
 	f.StringVar(&o.path, "path", "", "only the events on the paths matching this glob, such as '~/.aws/*'")
 	f.StringVar(&o.minLevel, "min-level", o.minLevel, "only the events at this level or above: INFO, LOW, MEDIUM, HIGH or CRITICAL")
 	f.BoolVar(&o.unexplained, "unexplained", false, "only the events no tool call explains")
-	f.StringVar(&o.sort, "sort", o.sort, "time or level")
-	f.StringVar(&o.order, "order", o.order, "desc for newest or worst first, asc for oldest or least severe first")
 	f.IntVar(&o.limit, "limit", o.limit, fmt.Sprintf("most events to list, up to %d", maxLimit))
-	f.BoolVar(&o.all, "all", false, "list every matching event")
-	f.StringVar(&o.groupBy, "group-by", "", "count the events per level by agent, model or session instead of listing them")
-	f.BoolVar(&o.follow, "follow", false, "after the latest events, show each new one as it is recorded, until Ctrl-C")
 	f.Var(&o.output, "output", "table, json or ndjson")
-	cmd.MarkFlagsMutuallyExclusive("limit", "all")
-	for _, listing := range []string{"limit", "all", "sort", "order"} {
-		cmd.MarkFlagsMutuallyExclusive("group-by", listing)
-	}
-	return cmd
+	return cmd, o
 }
 
 func (a *app) query(ctx context.Context, o queryOptions) (err error) {

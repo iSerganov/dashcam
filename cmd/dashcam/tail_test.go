@@ -95,14 +95,25 @@ func (s *TailSuite) TestFollowShowsTheLatestPageThenNewEventsAsTheyAreRecorded()
 	}
 }
 
-func (s *TailSuite) TestFollowRefusesOptionsThatOrderOrCountEvents() {
+func (s *TailSuite) TestFollowRefusesOptionsThatOrderCountOrEndEvents() {
 	for _, args := range []string{
-		"query --follow --sort level", "query --follow --order asc", "tail --all", "tail --group-by agent",
+		"query --follow " + argSortLevel, "query --follow " + argOrderAsc, "query --follow " + argAll,
+		"query --follow --group-by agent", "query --follow --until 1h",
 	} {
 		s.Run(args, func() {
 			s.writeStore()
 			_, _, err := s.run(false, strings.Fields(args)...)
 			s.Require().ErrorIs(err, errBadValue)
+		})
+	}
+}
+
+func (s *TailSuite) TestTailHasNoFlagThatOrdersCountsOrEndsEventsAndCannotStopFollowing() {
+	for _, flag := range []string{argSortLevel, argOrderAsc, argAll, "--group-by agent", "--until 1h", "--follow=false"} {
+		s.Run(flag, func() {
+			s.writeStore()
+			_, _, err := s.run(false, strings.Fields("tail "+flag)...)
+			s.Require().ErrorContains(err, "unknown flag")
 		})
 	}
 }

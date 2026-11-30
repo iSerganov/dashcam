@@ -79,9 +79,9 @@ func (s *QuerySuite) TestQuerySelects() {
 		{name: "a kind glob", args: "--kind file.*", want: []int{15, 14, 13, 12}},
 		{name: "a path glob under the home", args: "--path ~/.aws/*", want: []int{15}},
 		{name: "unexplained events", args: "--unexplained", want: []int{17, 15, 11, 7}},
-		{name: "worst first", args: "--sort level", want: byLevel},
+		{name: "worst first", args: argSortLevel, want: byLevel},
 		{name: "least severe first, over every page", args: "--sort level --order asc --all", want: reversed(byLevel)},
-		{name: "oldest first", args: "--order asc", want: reversed(newest)},
+		{name: "oldest first", args: argOrderAsc, want: reversed(newest)},
 		{name: "the newest two", args: "--limit 2", want: []int{20, 18}},
 	}
 	for _, c := range cases {

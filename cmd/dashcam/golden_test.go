@@ -32,9 +32,11 @@ const testHome = "/Users/dev"
 
 // Arguments and case names that several command tests share.
 const (
-	argJSON     = "--output json"
-	argAll      = "--all"
-	caseNoStore = "a store that does not exist yet"
+	argJSON      = "--output json"
+	argAll       = "--all"
+	argSortLevel = "--sort level"
+	argOrderAsc  = "--order asc"
+	caseNoStore  = "a store that does not exist yet"
 )
 
 // cliSuite runs dashcam commands against a store it builds from a fixture in testdata.

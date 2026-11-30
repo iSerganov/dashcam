@@ -14,20 +14,15 @@ import (
 )
 
 func newTailCmd(a *app) *cobra.Command {
-	cmd := newQueryCmd(a)
-	cmd.Use = "tail"
-	cmd.Short = "Show the latest events, then each new one as it is recorded; the same as query --follow"
-	follow := cmd.Flags().Lookup("follow")
-	follow.DefValue = "true"
-	_ = follow.Value.Set("true")
+	cmd, _ := newListingCmd(a, "tail", "Show the latest events, then each new one as it is recorded; the same as query --follow", true)
 	return cmd
 }
 
-// checkFollow refuses the options that order or count the events, since a live view shows them
-// in the one order they are recorded in.
+// checkFollow refuses the options that order, count or end the events, since a live view shows
+// them in the one order they are recorded in, with no end.
 func checkFollow(o queryOptions) error {
-	if o.sort != sortTime || o.order != orderDesc || o.all || o.groupBy != "" {
-		return fmt.Errorf("%w: --follow shows events as they are recorded, so it takes no --sort, --order, --all or --group-by", errBadValue)
+	if o.sort != sortTime || o.order != orderDesc || o.all || o.groupBy != "" || o.until != "" {
+		return fmt.Errorf("%w: --follow shows events as they are recorded, so it takes no --sort, --order, --all, --group-by or --until", errBadValue)
 	}
 	return nil
 }

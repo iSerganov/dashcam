@@ -99,6 +99,10 @@ func (r *Reader) Events(ctx context.Context, q index.Query) (Page, error) {
 	return page, nil
 }
 
+// followTries is how often Follow reads again when retention removes a segment under it: the
+// index no longer lists the rows of a removed segment, so the second read succeeds.
+const followTries = 2
+
 // Follow returns the events q's filters select among those indexed after cursor, in the order
 // they were indexed, and the cursor to pass next time. A cursor of 0 starts at the first event.
 // A Reader that is Immutable never sees new events, so a caller following them reopens it.
@@ -108,14 +112,19 @@ func (r *Reader) Follow(ctx context.Context, q index.Query, cursor int64) ([]*ev
 		return nil, cursor, err
 	}
 	if last < cursor {
-		// Retention removed every event row, and SQLite numbers new rows from the highest left.
+		// Retention removed every row and new ones were numbered from 1 again.
 		cursor = 0
 	}
-	rows, err := r.ix.Inserted(ctx, q, cursor, last)
-	if err != nil {
-		return nil, cursor, err
+	var events []*event.Event
+	for range followTries {
+		var rows []index.Row
+		if rows, err = r.ix.Inserted(ctx, q, cursor, last); err != nil {
+			return nil, cursor, err
+		}
+		if events, err = r.records(rows); !errors.Is(err, ErrRemoved) {
+			break
+		}
 	}
-	events, err := r.records(rows)
 	if err != nil {
 		return nil, cursor, err
 	}
