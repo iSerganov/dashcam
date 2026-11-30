@@ -5,7 +5,9 @@ package proctree
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/suite"
 )
@@ -19,7 +21,7 @@ func TestRunningSuite(t *testing.T) {
 	suite.Run(t, new(RunningSuite))
 }
 
-func (s *RunningSuite) TestListsThisProcessWithItsParentAndName() {
+func (s *RunningSuite) TestListsThisProcessWithItsParentNameArgsAndStart() {
 	exe, err := os.Executable()
 	s.Require().NoError(err)
 	name := filepath.Base(exe)
@@ -28,5 +30,8 @@ func (s *RunningSuite) TestListsThisProcessWithItsParentAndName() {
 	procs, err := Running()
 
 	s.Require().NoError(err)
-	s.Contains(procs, Proc{PID: os.Getpid(), PPID: os.Getppid(), Name: name})
+	i := slices.IndexFunc(procs, func(p Proc) bool { return p.PID == os.Getpid() })
+	s.Require().NotEqual(-1, i)
+	s.Equal(Proc{PID: os.Getpid(), PPID: os.Getppid(), Name: name, Args: os.Args[:2], Start: procs[i].Start}, procs[i])
+	s.WithinDuration(time.Now(), procs[i].Start, time.Minute)
 }

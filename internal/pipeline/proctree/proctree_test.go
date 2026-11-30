@@ -2,6 +2,7 @@ package proctree
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/suite"
 
@@ -18,16 +19,20 @@ func TestTreeSuite(t *testing.T) {
 	suite.Run(t, new(TreeSuite))
 }
 
-const claude = "claude"
+const (
+	claude = "claude"
+	vim    = "vim"
+	node   = "node"
 
-// step is one record fed to the tree and whether the tree must keep it.
+	shell, agent, child, grandchild, other = 100, 200, 201, 202, 300
+)
+
 type step struct {
 	rec  eslogger.Record
 	keep bool
 }
 
 func (s *TreeSuite) TestKeepsOnlyEventsFromAgentTrees() {
-	const shell, agent, child, grandchild, other = 100, 200, 201, 202, 300
 	cases := []struct {
 		name  string
 		steps []step
@@ -53,6 +58,11 @@ func (s *TreeSuite) TestKeepsOnlyEventsFromAgentTrees() {
 		{"an agent run by a versioned binary is found by its first argument", []step{
 			{exec(agent, shell, "/Users/dev/.local/share/claude/versions/2.1.0", "", claude, "--resume"), true},
 			{write(agent), true},
+		}},
+		{"a child posix_spawn started with no fork is kept", []step{
+			{exec(agent, shell, "/usr/local/bin/claude", ""), true},
+			{exec(child, agent, "/bin/zsh", ""), true},
+			{write(child), true},
 		}},
 		{"a grandchild is kept", []step{
 			{exec(agent, shell, "/usr/local/bin/gemini", ""), true},
@@ -81,43 +91,70 @@ func (s *TreeSuite) TestKeepsOnlyEventsFromAgentTrees() {
 		}},
 	}
 	for _, c := range cases {
-		s.Run(c.name, func() {
-			s.feed(New([]string{claude, "codex", "gemini"}), c.steps)
-		})
+		s.Run(c.name, func() { s.feed(New([]string{claude, "codex", "gemini"}), c.steps) })
 	}
 }
 
-func (s *TreeSuite) TestSeededAgentAndItsSeededDescendantsAreKept() {
-	const shell, agent, child, grandchild, other = 100, 200, 201, 202, 300
-	tree := New([]string{claude})
-	tree.Seed([]Proc{
-		{PID: shell, PPID: 1, Name: "zsh"},
-		{PID: agent, PPID: shell, Name: claude},
-		{PID: child, PPID: agent, Name: "bash"},
-		{PID: grandchild, PPID: child, Name: "git"},
-		{PID: other, PPID: shell, Name: "vim"},
-	})
-	s.feed(tree, []step{
-		{write(agent), true},
-		{write(child), true},
-		{write(grandchild), true},
-		{write(shell), false},
-		{write(other), false},
-	})
-}
-
-func (s *TreeSuite) TestSeedAgainForgetsWhatStoppedAndKeepsOrphans() {
-	const agent, child, orphan = 200, 201, 202
-	tree := New([]string{claude})
-	tree.Seed([]Proc{{PID: agent, PPID: 1, Name: claude}, {PID: child, PPID: agent, Name: "zsh"}})
-	s.True(tree.Keep(new(fork(orphan, agent))))
-
-	tree.Seed([]Proc{{PID: orphan, PPID: 1, Name: "node"}, {PID: orphan + 1, PPID: orphan, Name: "npm"}})
-
-	s.False(tree.Keep(new(write(agent))))
-	s.False(tree.Keep(new(write(child))))
-	s.True(tree.Keep(new(write(orphan))))
-	s.True(tree.Keep(new(write(orphan + 1))))
+func (s *TreeSuite) TestSeedTracksRunningAgentTrees() {
+	startedLater := time.Unix(1_800_000_000, 0)
+	cases := []struct {
+		name    string
+		before  []step
+		running []Proc
+		after   []step
+	}{
+		{"a running agent and its running descendants are kept", nil, []Proc{
+			{PID: shell, PPID: 1, Name: "zsh"},
+			{PID: agent, PPID: shell, Name: claude},
+			{PID: child, PPID: agent, Name: "bash"},
+			{PID: grandchild, PPID: child, Name: "git"},
+			{PID: other, PPID: shell, Name: vim},
+		}, []step{
+			{write(agent), true},
+			{write(child), true},
+			{write(grandchild), true},
+			{write(shell), false},
+			{write(other), false},
+		}},
+		{"an agent run by a versioned binary is found by its first argument", nil, []Proc{
+			{PID: agent, PPID: shell, Name: "2.1.0", Args: []string{claude, "--resume"}},
+		}, []step{{write(agent), true}}},
+		{"an agent run as a script is found by its absolute second argument", nil, []Proc{
+			{PID: agent, PPID: shell, Name: node, Args: []string{node, "/opt/homebrew/bin/codex"}},
+		}, []step{{write(agent), true}}},
+		{"a relative second argument named like an agent is not an agent", nil, []Proc{
+			{PID: other, PPID: shell, Name: vim, Args: []string{vim, claude}},
+		}, []step{{write(other), false}}},
+		{"seeding again forgets what stopped and keeps orphans", []step{
+			{exec(agent, shell, "/usr/local/bin/claude", ""), true},
+			{fork(child, agent), true},
+		}, []Proc{
+			{PID: child, PPID: 1, Name: node},
+			{PID: grandchild, PPID: child, Name: "npm"},
+		}, []step{
+			{write(agent), false},
+			{write(child), true},
+			{write(grandchild), true},
+		}},
+		{"seeding again forgets a PID reused after a lost exit", []step{
+			{exec(agent, shell, "/usr/local/bin/claude", ""), true},
+			{fork(child, agent), true},
+		}, []Proc{
+			{PID: child, PPID: other, Name: vim, Start: startedLater},
+			{PID: grandchild, PPID: child, Name: "git", Start: startedLater},
+		}, []step{
+			{write(child), false},
+			{write(grandchild), false},
+		}},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			tree := New([]string{claude, "codex"})
+			s.feed(tree, c.before)
+			tree.Seed(c.running)
+			s.feed(tree, c.after)
+		})
+	}
 }
 
 func (s *TreeSuite) TestCountsKeptDroppedAndTracked() {
@@ -134,7 +171,6 @@ func (s *TreeSuite) TestCountsKeptDroppedAndTracked() {
 	s.Equal(Counts{Kept: 3, Dropped: 2, Tracked: 1}, tree.Counts())
 }
 
-// feed gives the tree each step's record in turn and checks whether it is kept.
 func (s *TreeSuite) feed(tree *Tree, steps []step) {
 	for i, st := range steps {
 		s.Equal(st.keep, tree.Keep(&st.rec), "step %d: %s of pid %d", i, st.rec.Event.Kind, st.rec.Event.Proc.PID)
