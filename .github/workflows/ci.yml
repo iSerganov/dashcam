@@ -66,9 +66,14 @@ jobs:
           version: v2.15.0
 
   test:
-    name: Test
-    # The replays, the libproc socket reader and the nettop check need macOS.
-    runs-on: macos-latest
+    name: Test (${{ matrix.os }})
+    # Linux runs every test but the darwin-only ones: the replays, the eslogger supervisor, the
+    # process list, the libproc socket reader and the nettop check.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
