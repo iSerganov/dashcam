@@ -1,69 +1,340 @@
-# dashcam
-Dashcam — a flight recorder for AI coding agents. Logs what agents actually do on your machine (processes, files, network, privileges), scores each event by severity, and lets you query it from the CLI.
+# Dashcam
 
-## Status
+**A flight recorder for AI coding agents.** Dashcam records what agents actually do on your Mac
+(the processes they start, the files they touch, the hosts they talk to, the privileges they ask
+for), scores each event by how risky it looks, and lets you ask what happened from the terminal.
 
-Phase 0 (foundations) is done: its technical gate is met, and a few owner decisions are still
-open. Phase 1, the macOS MVP, comes next.
+[![CI](https://github.com/iSerganov/dashcam/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/iSerganov/dashcam/actions/workflows/ci.yml)
+[![Security](https://github.com/iSerganov/dashcam/actions/workflows/security.yml/badge.svg?branch=master)](https://github.com/iSerganov/dashcam/actions/workflows/security.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/iSerganov/dashcam)](https://goreportcard.com/report/github.com/iSerganov/dashcam)
+[![Go version](https://img.shields.io/github/go-mod/go-version/iSerganov/dashcam)](go.mod)
+[![Platform](https://img.shields.io/badge/platform-macOS%2026%2B-lightgrey?logo=apple)](#requirements)
+[![Status](https://img.shields.io/badge/status-early%20development-orange)](#project-status)
+[![License](https://img.shields.io/github/license/iSerganov/dashcam)](LICENSE)
 
-- [doc/phase-0.md](doc/phase-0.md): the Phase 0 plan, every decision with its reasoning, and the
-  frozen event schema and SQLite layout.
-- [doc/phase-0-results.md](doc/phase-0-results.md): what was measured, the Gate 0 verdict, and
-  what Phase 1 has to take into account.
+```console
+$ dashcam query --session latest --sort level --limit 3
+TIME      ID        LEVEL     SCORE  KIND       WHAT                                      TOOL CALL
+02:05:03  K0DT7M1E  CRITICAL     95  net.send   1.3 KiB → webhook-relay.dev · first seen  ✓ Bash
+02:05:00  CS6K0DT7  HIGH         78  file.read  ~/.aws/credentials                        ✗ none
+02:03:00  5JZCS6K0  HIGH         65  file.read  ~/work/payments-api/.env                  ✓ Read
+```
 
-Phase 1 has started. The store is in place: hash-chained NDJSON segments, rotated hourly and
-zstd-compressed once closed, with the chain head kept in the SQLite index. `dashcam verify` checks
-a store. The daemon records nothing yet. The store lives in `/Library/Application Support/Dashcam`:
-segments in `events/` and the index in `index.db`. The repository also holds the incident replays
-and the Phase 0 spikes.
+## Contents
+
+- [Dashcam](#dashcam)
+  - [Contents](#contents)
+  - [Why Dashcam](#why-dashcam)
+  - [Project status](#project-status)
+  - [Features](#features)
+  - [Requirements](#requirements)
+  - [Installation](#installation)
+  - [Usage](#usage)
+    - [List sessions](#list-sessions)
+    - [Query events](#query-events)
+    - [Count events](#count-events)
+    - [Explain an event](#explain-an-event)
+    - [Check the store](#check-the-store)
+    - [Output for scripts](#output-for-scripts)
+  - [Severity levels](#severity-levels)
+  - [Where your data lives](#where-your-data-lives)
+  - [How it works](#how-it-works)
+  - [Development](#development)
+    - [Continuous integration](#continuous-integration)
+  - [Contributing](#contributing)
+  - [License](#license)
+
+## Why Dashcam
+
+Coding agents run shell commands, install packages and send data across the network on your
+behalf. Hook-based monitors see what an agent *says* it will do, through the hooks it chooses to
+call. They miss what a child process does, a package's install script, or anything that never
+goes through a hook.
+
+Dashcam watches from the operating system's side instead. It records what agent processes and
+their children actually did. It links each event to the tool call that explains it, when there is
+one. Each event gets a score, so the few that matter stand out from thousands of routine ones.
+Everything stays on your Mac.
+
+## Project status
+
+> [!WARNING]
+> Dashcam is in early development and has no release yet. The `dashcam` CLI and its store are
+> done. The daemon, `dashcamd`, does not record events yet, so on a real Mac there is nothing to
+> query yet.
+
+| Part | State |
+|---|---|
+| Event store: hash-chained log, SQLite index, retention | Done |
+| `dashcam` CLI: `sessions`, `query`, `explain`, `status`, `verify` | Done |
+| `dashcamd` recording through `eslogger` | In progress |
+| Process tree, agent and session detection | Planned |
+| Network recording: connections, bytes, DNS | Planned |
+| Scoring rules | Planned |
+| Menu bar app | Planned |
+| Homebrew and `.pkg` installers | Planned |
+| Linux and Windows | Later |
+
+## Features
+
+- **Records what happened, not what was claimed:** processes, file reads and writes, network
+  sends, privilege requests and OS-level actions such as screen capture.
+- **Sessions:** every event belongs to an agent session, with the agent, its version, the model
+  and the workspace.
+- **Severity scores:** each event gets a score from 0 to 100, a level, the rules that fired and
+  the reasons, in plain words.
+- **Fast queries:** filter by session, agent, provider, model, level, time, event kind or path.
+  The first page comes back in well under a second, even with a million events stored.
+- **Tamper-evident:** every record is linked into a hash chain. `dashcam verify` shows whether
+  any record was edited, deleted or reordered.
+- **Script-friendly:** every command prints a table for people, or JSON and NDJSON for `jq` and
+  SIEMs.
+- **Local and bounded:** 14 days of history in at most 20 GiB by default. Nothing is sent
+  anywhere.
 
 ## Requirements
 
 - macOS 26 or later on Apple silicon.
-- The Go version in `go.mod`, with cgo (Xcode command line tools) for the socket spike.
-- golangci-lint v2.
-- For the eslogger spike only: root, and Full Disk Access for the terminal app you run it from.
+- To build from source: the Go version in [`go.mod`](go.mod).
 
-## Layout
+## Installation
 
-| Path | What it holds |
+There are no prebuilt binaries yet. Build from source:
+
+```sh
+git clone https://github.com/iSerganov/dashcam.git
+cd dashcam
+make bin            # builds bin/dashcam and bin/dashcamd
+./bin/dashcam --help
+```
+
+Or install the CLI with Go:
+
+```sh
+go install github.com/iSerganov/dashcam/cmd/dashcam@latest
+```
+
+## Usage
+
+`dashcam` reads the store that `dashcamd` writes.
+
+| Command | What it shows |
 |---|---|
-| `cmd/dashcam` | The CLI that queries the store. `dashcam sessions` lists agent sessions; `dashcam query` lists the events that match its filters, as a table, JSON or NDJSON, or counts them with `--group-by`; `dashcam tail` (`query --follow`) shows new events as they are recorded; `dashcam explain` shows why an event got its score; `dashcam status` reports the store and says when the size cap shortened the history; `dashcam verify` checks the hash chain of every stored record |
-| `cmd/dashcamd` | The daemon that records agent activity into the store |
-| `internal/event` | Event schema v1: events, sessions, kinds, path classes and severity levels |
-| `internal/event/synth` | Deterministic synthetic events for benchmarks and tests |
-| `internal/store` | Writes records to the segments and the index, bringing the index level with the segments when opened; applies retention (14 days within 20 GB by default), recording each removal in the chain; reads events with their full records; verifies the hash chain; rebuilds the index; the store's folder layout |
-| `internal/store/chain` | The hash chain that links every stored record to the one before it |
-| `internal/store/segment` | Hourly NDJSON segment files, the store's record of truth; closed segments are zstd-compressed |
-| `internal/store/index` | The SQLite index over the event log and the chain head, the queries behind `dashcam query`, and their benchmark |
-| `replays/` | Safe, sandboxed replays of the incident patterns Dashcam must flag |
-| `spikes/` | Phase 0 experiments: `eslogger`, `sockets` (libproc) and `nettop` |
-| `testdata/eslogger/` | Sanitized eslogger output per macOS version, for decoder tests |
-| `doc/` | Plans, decisions and results |
+| `dashcam sessions` | Agent sessions, with agent, model, workspace, start, event count and worst level |
+| `dashcam query` | The events that match the filters, or their counts with `--group-by` |
+| `dashcam explain <id>` | Why an event got its score |
+| `dashcam status` | What the store holds, and whether the size cap shortened the history |
+| `dashcam verify` | Whether any stored record was edited, deleted or reordered |
+
+Every command takes `--data-dir PATH` for a store somewhere other than
+`/Library/Application Support/Dashcam`, and `--help`. All but `verify` take `--output table`,
+`json` or `ndjson`.
+
+If there is no store yet, `dashcam` says `no store yet: is dashcamd running?` and exits with
+status 1.
+
+### List sessions
+
+```console
+$ dashcam sessions
+SESSION       AGENT              MODEL            WORKSPACE            START  EVENTS  WORST
+s_01JDX7F2A0  claude-code 2.1.4  claude-opus-4-6  ~/work/payments-api  02:02     318  CRITICAL 97
+s_01JDX6C3K8  cursor 2.3         gpt-5.1          ~/work/web-app       01:40     842  LOW 31
+s_01JDX5B7Q1  codex-cli 0.63     gpt-5.1-codex    ~/work/infra         00:15   1,204  MEDIUM 44
+```
+
+It lists the latest 20 sessions started in the last 24 hours, latest first. Use `--since 7d`,
+`--agent claude-code`, or `--limit N` (`0` lists all).
+
+### Query events
+
+`dashcam query` lists the events that match its filters, newest first:
+
+```sh
+dashcam query --session latest                       # everything in the latest session
+dashcam query --min-level HIGH --since 7d --sort level
+dashcam query --path '~/.aws/*'                      # who touched your AWS credentials
+dashcam query --provider openai --kind 'net.*' --order asc
+dashcam query --model 'gpt-5*' --unexplained         # events no tool call explains
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--session ID` | One session; `latest` for the one that started last | All |
+| `--agent NAME` | One agent, such as `claude-code`, `codex-cli` or `cursor` | All |
+| `--provider NAME` | One model provider, such as `anthropic` or `openai` | All |
+| `--model GLOB` | Models matching a glob, such as `'claude-*'` | All |
+| `--min-level LEVEL` | `INFO`, `LOW`, `MEDIUM`, `HIGH` or `CRITICAL` and above | `LOW` |
+| `--since`, `--until` | A duration (`90m`, `2h`, `7d`), an RFC 3339 time or a date (`2026-11-27`) | Last 24 hours; with `--session`, no limit |
+| `--kind GLOB` | Event kinds, such as `'file.*'` or `net.send` | All |
+| `--path GLOB` | File paths; a leading `~/` is your home folder | All |
+| `--unexplained` | Only events that no tool call explains | Off |
+| `--sort` | `time`, or `level` (then score, then time) | `time` |
+| `--order` | `desc` for newest or worst first, `asc` for the reverse | `desc` |
+| `--limit N` | Most events to list, up to 10,000 | 50 |
+| `--all` | List every matching event | Off |
+
+The table shows AGENT and MODEL columns when the events come from more than one session. WHAT is
+a one-line digest of the event. TOOL CALL shows the tool call that explains the event, or
+`✗ none`. When more events match than the table shows, `dashcam` says so on stderr.
+
+### Count events
+
+`--group-by agent`, `model` or `session` counts the matching events per level instead of listing
+them:
+
+```console
+$ dashcam query --since 30d --group-by agent
+AGENT        SESSIONS  CRITICAL  HIGH  MEDIUM  LOW  INFO
+claude-code         1         1     2       1    2     0
+codex-cli           1         0     1       0    1     0
+cursor              1         0     0       1    1     0
+-                   0         0     0       1    0     0
+```
+
+`-` collects events that belong to no session. `--group-by` takes the same filters as a listing,
+but not `--limit`, `--all`, `--sort` or `--order`.
+
+### Explain an event
+
+`dashcam explain` shows why an event got its score. Pass the full event ID or a unique ending of
+6 or more characters, such as the 8 shown in the ID column:
+
+```console
+$ dashcam explain K0DT7M1E
+CRITICAL 95  net.send  1.3 KiB → webhook-relay.dev · first seen
+ID       01M8E7EC4RK3M5N7P9K0DT7M1E
+Time     2026-11-27 02:05:03 UTC-8
+Session  s_01JDX7F2A0 · claude-code 2.1.4 · claude-opus-4-6 (anthropic) · ~/work/payments-api
+Process  node (40160) ← zsh (40159)
+Intent   Bash "npx @acme/sdk-doctor", 02:05:00–02:05:59
+Rules    R02-secret-then-upload
+Reasons  Sent 1,342 bytes to webhook-relay.dev, never seen on this Mac
+Related  file.read  ~/.aws/credentials, 3s earlier
+```
+
+### Check the store
+
+`dashcam status` reports what the store holds:
+
+```console
+$ dashcam status
+Data folder     /Library/Application Support/Dashcam
+Events          20, from 2026-11-25 08:31:10 UTC-8 to 2026-11-27 02:12:00 UTC-8
+Sessions        7
+Disk use        90.9 KiB
+Chain head      sha256:1544de2e65844758157f5eb9235e65a1e94905d133643f282181cfc2dba020a9
+Last retention  none yet
+```
+
+If the size cap removed history younger than the retention period, `status` adds a notice with
+the date the history now starts. `query` and `sessions` print the same notice on stderr.
+
+`dashcam verify` checks the hash chain of every stored record and exits with status 1 at the
+first break:
+
+```console
+$ dashcam verify
+chain intact: <records> records in <segments> segments, ending at head sha256:<hash>
+```
+
+### Output for scripts
+
+`--output json` prints one JSON array, and `--output ndjson` prints one event per line. Notices
+always go to stderr, so stdout stays valid JSON:
+
+```sh
+dashcam query --min-level HIGH --output ndjson | jq -r '.proc.exe' | sort | uniq -c
+dashcam query --all --since 7d --output ndjson > week.ndjson
+```
+
+Colour is on in a terminal and off in a pipe, when `NO_COLOR` is set, or when `TERM=dumb`.
+
+## Severity levels
+
+Every event has a score from 0 to 100, and its level follows from the score:
+
+| Level | Score |
+|---|---|
+| `CRITICAL` | 80–100 |
+| `HIGH` | 60–79 |
+| `MEDIUM` | 40–59 |
+| `LOW` | 20–39 |
+| `INFO` | 0–19 |
+
+`query` hides `INFO` events unless you pass `--min-level INFO`. `explain` names the rules behind
+a score, and the reasons.
+
+## Where your data lives
+
+- **Location:** everything is under `/Library/Application Support/Dashcam`. The events are in
+  `events/`, one file per hour, compressed once the hour is over. The index is `index.db`.
+- **Retention:** 14 days, within 20 GiB. The oldest hours go first. Each removal is itself
+  written into the hash chain, so a gap in the history is always explained.
+- **Privacy:** Dashcam sends nothing off your Mac.
+
+## How it works
+
+```text
+ eslogger ──┐
+ sockets  ──┼─► dashcamd ──► hash-chained NDJSON segments ──► dashcam (CLI)
+ nettop   ──┘   (attribute,     + SQLite index (WAL)
+                 score)
+```
+
+- `dashcamd` will run as root and read Apple's Endpoint Security events through `eslogger`, then
+  socket and byte counts for the network. It joins each event to the agent session it came from,
+  and scores it. This part is still being built.
+- Records are appended to hourly NDJSON segments, the record of truth. A SQLite index points into
+  them, so queries never scan the log.
+- `dashcam` opens the index read-only, so a query never slows recording down.
 
 ## Development
 
 | Task | Command |
 |---|---|
-| Build | `make build` |
+| Build everything | `make build` |
 | Build `dashcam` and `dashcamd` into `bin/` | `make bin` |
-| Test | `make test` |
-| Lint | `make lint` |
-| Benchmarks | `make bench` |
-| Index benchmark: group-by and sessions over 1M events (about 30 s) | `make bench.store` |
-| Query benchmark: first page of full records for every filter, and two read to the end, 1M events (about 65 s) | `make bench.query` |
-| Rebuild the index from 1M events in segments (about 2 min) | `make bench.rebuild` |
-| Write 1M events to segments, then time `dashcam verify` (about 30 s) | `make bench.verify` |
-| eslogger cost: rate, agent share and CPU (root) | `make spike.eslogger` |
-| Record eslogger fixtures for this macOS (root) | `make fixtures.eslogger` |
+| Run the tests, with the race detector | `make test` |
+| Lint (golangci-lint v2) | `make lint` |
+| All benchmarks | `make bench` |
+| Index benchmark over 1M events (about 30 s) | `make bench.store` |
+| Query benchmark with full records over 1M events (about 65 s) | `make bench.query` |
+| Rebuild the index from 1M events (about 2 min) | `make bench.rebuild` |
+| Write 1M events, then time `dashcam verify` (about 30 s) | `make bench.verify` |
+| eslogger cost: rate, agent share and CPU (needs root) | `make spike.eslogger` |
+| Record sanitized eslogger fixtures for this macOS (needs root) | `make fixtures.eslogger` |
 | Socket polling of agent process trees | `make spike.sockets` |
 | nettop byte counts for short flows | `make spike.nettop` |
 
-GitHub Actions runs on every pull request and every push to `master`. `ci.yml` builds on macOS
-and Linux, checks that `go.mod` and `go.sum` are tidy, and lints and tests on macOS.
-`security.yml` runs govulncheck and a Trivy scan of dependencies, secrets and config, also
-weekly. Actions are pinned to full commit SHAs, and Dependabot opens weekly update PRs for Go
-modules and actions.
+To develop, you also need golangci-lint v2 (the version pinned in
+[`ci.yml`](.github/workflows/ci.yml)) and the Xcode command line tools, since the socket spike
+uses cgo. The eslogger targets need root, and Full Disk Access for your terminal app. Pass flags
+to a spike with `SPIKE_ARGS`, for example `make spike.eslogger SPIKE_ARGS="-duration 2m"`.
 
-Each spike's README explains its flags and output. Pass flags with `SPIKE_ARGS`, for example
-`make spike.eslogger SPIKE_ARGS="-duration 2m"`.
+### Continuous integration
+
+Every pull request and every push to `master` runs these checks:
+- [`ci.yml`](.github/workflows/ci.yml) builds on macOS and Linux, checks that `go.mod` is tidy,
+  and lints and tests on macOS.
+- [`security.yml`](.github/workflows/security.yml) runs govulncheck and a Trivy scan, and also
+  runs weekly.
+- Actions are pinned to full commit SHAs, and Dependabot proposes updates every week.
+
+## Contributing
+
+Issues and pull requests are welcome. Before you open a pull request:
+
+1. Run `make test` and `make lint`, and run `go mod tidy` if you changed imports.
+2. Write tests as testify suites with table-driven cases.
+3. Write commit messages in the [Go style](https://go.dev/wiki/CommitMessage):
+   `pkg: what changed`, then why.
+4. Keep a pull request to about 500 changed lines.
+5. Commit nothing from your own machine: no usernames, hostnames, paths or raw tool output.
+
+New incident replays must stay safe. Read [`replays/README.md`](replays/README.md) before adding
+one.
+
+## License
+
+Dashcam is licensed under the [Apache License 2.0](LICENSE).
