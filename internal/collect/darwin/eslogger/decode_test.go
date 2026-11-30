@@ -163,6 +163,37 @@ func (s *DecodeSuite) TestEventsOntoANewName() {
 	})
 }
 
+func (s *DecodeSuite) TestTruncatedPathsAreStoredAndFlagged() {
+	s.runFileCases([]fileCase{
+		{
+			name:       "unlink of a truncated path keeps the part eslogger printed",
+			event:      "unlink",
+			payload:    `{"target":{"path":"/Users/dev/work/a/b","path_truncated":true}}`,
+			wantStored: true,
+			wantKind:   event.KindFileDelete,
+			wantFile:   &event.File{Path: "/Users/dev/work/a/b", PathTruncated: true},
+		},
+		{
+			name:  "create in a truncated folder flags the joined path",
+			event: "create",
+			payload: `{"destination_type":1,"destination":{"new_path":` +
+				`{"dir":{"path":"/Users/dev/work/a","path_truncated":true},"filename":"new.go"}}}`,
+			wantStored: true,
+			wantKind:   event.KindFileCreate,
+			wantFile:   &event.File{Path: "/Users/dev/work/a/new.go", PathTruncated: true},
+		},
+		{
+			name:  "rename from a truncated source flags the event",
+			event: "rename",
+			payload: `{"source":{"path":"/Users/dev/work/a","path_truncated":true},"destination_type":0,` +
+				`"destination":{"existing_file":{"path":"/Users/dev/work/b","path_truncated":false}}}`,
+			wantStored: true,
+			wantKind:   event.KindFileRename,
+			wantFile:   &event.File{Path: "/Users/dev/work/b", OldPath: "/Users/dev/work/a", PathTruncated: true},
+		},
+	})
+}
+
 func (s *DecodeSuite) TestMalformedLinesAreErrors() {
 	var syntaxErr *json.SyntaxError
 	var typeErr *json.UnmarshalTypeError
@@ -178,16 +209,19 @@ func (s *DecodeSuite) TestMalformedLinesAreErrors() {
 		{
 			name:    "a message with no event",
 			line:    fmt.Appendf(nil, `{"time":"2026-11-28T19:52:18Z","process":%s,"event":{}}`, testProcess),
-			wantErr: errNotOneEvent,
+			wantErr: ErrNotOneEvent,
 		},
 		{
 			name: "a message with two events",
 			line: fmt.Appendf(nil, `{"time":"2026-11-28T19:52:18Z","process":%s,"event":{"exit":{},"fork":{}}}`,
 				testProcess),
-			wantErr: errNotOneEvent,
+			wantErr: ErrNotOneEvent,
 		},
 		{name: "an event with no decoder", line: line("mount", `{}`), wantErr: ErrUnknownEvent},
-		{name: "a field of the wrong type", line: line("open", `{"fflag":"r","file":{"path":"/x"}}`), wantAs: &typeErr},
+		{name: "an event that is not an object", line: []byte(`{"time":"2026-11-28T19:52:18Z","event":"exit"}`), wantErr: ErrNotOneEvent},
+		{name: "a payload field of the wrong type", line: line("open", `{"fflag":"r","file":{"path":"/x"}}`), wantAs: &typeErr},
+		{name: "a process field of the wrong type", line: []byte(`{"time":"2026-11-28T19:52:18Z","process":{"audit_token":{"pid":"4100"}},"event":{"exit":{}}}`), wantAs: &fieldErr},
+		{name: "a time that does not parse", line: fmt.Appendf(nil, `{"time":"yesterday","process":%s,"event":{"exit":{}}}`, testProcess), wantAs: &fieldErr},
 		{name: "a file event with no path", line: line("unlink", `{"target":{}}`), wantAs: &fieldErr},
 		{name: "a create with no destination", line: line("create", `{"destination":{}}`), wantAs: &fieldErr},
 		{name: "an exec with no target", line: line("exec", `{"args":["git"]}`), wantAs: &fieldErr},

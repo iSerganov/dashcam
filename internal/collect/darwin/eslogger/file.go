@@ -23,7 +23,7 @@ func fileAt(kind event.Kind) decodeFunc {
 		if err != nil {
 			return false, err
 		}
-		return true, rec.setFile(kind, "target.path", p.Target.Path, "")
+		return true, rec.setFile(kind, "target.path", p.Target)
 	}
 }
 
@@ -41,7 +41,7 @@ func decodeOpen(raw json.RawMessage, rec *Record) (bool, error) {
 	if p.Flags&flagRead != 0 && p.Flags&flagWrite == 0 {
 		kind = event.KindFileRead
 	}
-	return true, rec.setFile(kind, "file.path", p.File.Path, "")
+	return true, rec.setFile(kind, "file.path", p.File)
 }
 
 // decodeClose stores only the close of a modified file. An unmodified close is most of
@@ -54,7 +54,7 @@ func decodeClose(raw json.RawMessage, rec *Record) (bool, error) {
 	if err != nil || !p.Modified {
 		return false, err
 	}
-	return true, rec.setFile(event.KindFileWrite, "target.path", p.Target.Path, "")
+	return true, rec.setFile(event.KindFileWrite, "target.path", p.Target)
 }
 
 func decodeCreate(raw json.RawMessage, rec *Record) (bool, error) {
@@ -64,7 +64,7 @@ func decodeCreate(raw json.RawMessage, rec *Record) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return true, rec.setFile(event.KindFileCreate, "destination", p.Destination.path(), "")
+	return true, rec.setFile(event.KindFileCreate, "destination", p.Destination.file())
 }
 
 func decodeRename(raw json.RawMessage, rec *Record) (bool, error) {
@@ -78,7 +78,12 @@ func decodeRename(raw json.RawMessage, rec *Record) (bool, error) {
 	if p.Source.Path == "" {
 		return false, errMissing("source.path")
 	}
-	return true, rec.setFile(event.KindFileRename, "destination", p.Destination.path(), p.Source.Path)
+	if err := rec.setFile(event.KindFileRename, "destination", p.Destination.file()); err != nil {
+		return false, err
+	}
+	rec.Event.File.OldPath = p.Source.Path
+	rec.Event.File.PathTruncated = rec.Event.File.PathTruncated || p.Source.Truncated
+	return true, nil
 }
 
 // destination is where create and rename put a file: an existing file they replace, or a new
@@ -91,23 +96,24 @@ type destination struct {
 	} `json:"new_path"`
 }
 
-func (d destination) path() string {
+func (d destination) file() file {
 	switch {
 	case d.ExistingFile != nil:
-		return d.ExistingFile.Path
+		return *d.ExistingFile
 	case d.NewPath != nil && d.NewPath.Dir.Path != "" && d.NewPath.Filename != "":
-		return path.Join(d.NewPath.Dir.Path, d.NewPath.Filename)
+		return file{Path: path.Join(d.NewPath.Dir.Path, d.NewPath.Filename), Truncated: d.NewPath.Dir.Truncated}
 	default:
-		return ""
+		return file{}
 	}
 }
 
 // setFile sets the event's kind and file, and fails when the payload held no path under field.
-func (rec *Record) setFile(kind event.Kind, field, filePath, oldPath string) error {
-	if filePath == "" {
+// A path eslogger cut short is stored as it is, flagged, so a long path can't hide an event.
+func (rec *Record) setFile(kind event.Kind, field string, f file) error {
+	if f.Path == "" {
 		return errMissing(field)
 	}
 	rec.Event.Kind = kind
-	rec.Event.File = &event.File{Path: filePath, OldPath: oldPath}
+	rec.Event.File = &event.File{Path: f.Path, PathTruncated: f.Truncated}
 	return nil
 }

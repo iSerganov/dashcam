@@ -17,10 +17,11 @@ const Source = "darwin.eslogger"
 // ErrUnknownEvent is returned for an eslogger event this package has no decoder for.
 var ErrUnknownEvent = errors.New("eslogger: unknown event")
 
-var errNotOneEvent = errors.New("eslogger: a message must hold exactly one event")
+// ErrNotOneEvent is returned for a message whose "event" object does not hold exactly one event.
+var ErrNotOneEvent = errors.New("eslogger: a message must hold exactly one event")
 
-// FieldError is returned for a known event whose payload does not have the shape its decoder
-// expects. It never holds the line itself, which can hold paths and command lines.
+// FieldError is returned for a known event whose message or payload has a field that is missing
+// or of the wrong type. It never holds the line itself, which can hold paths and command lines.
 type FieldError struct {
 	Event string
 	Err   error
@@ -48,10 +49,15 @@ type Record struct {
 
 // Decode turns one eslogger line into a Record. It returns false, with no error, for a message
 // Dashcam does not store, such as the close of a file that was not modified.
+//
+// An error is a *json.SyntaxError for a line that is not JSON, ErrNotOneEvent, ErrUnknownEvent,
+// or a *FieldError.
 func Decode(line []byte) (Record, bool, error) {
 	var m message
-	if err := json.Unmarshal(line, &m); err != nil {
-		return Record{}, false, err
+	// After a field of the wrong type, Unmarshal still fills the others, so the event is known.
+	envelopeErr := json.Unmarshal(line, &m)
+	if _, notJSON := errors.AsType[*json.SyntaxError](envelopeErr); notJSON {
+		return Record{}, false, envelopeErr
 	}
 	name, raw, err := m.onlyEvent()
 	if err != nil {
@@ -60,6 +66,9 @@ func Decode(line []byte) (Record, bool, error) {
 	decodeEvent, known := decoders[name]
 	if !known {
 		return Record{}, false, fmt.Errorf("%w %q", ErrUnknownEvent, name)
+	}
+	if envelopeErr != nil {
+		return Record{}, false, &FieldError{Event: name, Err: envelopeErr}
 	}
 	rec, keep, err := m.decode(raw, decodeEvent)
 	if err != nil {
@@ -100,7 +109,7 @@ func (m *message) onlyEvent() (string, json.RawMessage, error) {
 			return name, raw, nil
 		}
 	}
-	return "", nil, errNotOneEvent
+	return "", nil, ErrNotOneEvent
 }
 
 func (m *message) decode(raw json.RawMessage, decodeEvent decodeFunc) (Record, bool, error) {
@@ -148,7 +157,8 @@ func (p *process) proc() event.Proc {
 }
 
 type file struct {
-	Path string `json:"path"`
+	Path      string `json:"path"`
+	Truncated bool   `json:"path_truncated"`
 }
 
 func errMissing(field string) error {

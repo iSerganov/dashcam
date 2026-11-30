@@ -91,6 +91,9 @@ type File struct {
 	Class PathClass `json:"class"`
 	// OldPath is the path before a rename.
 	OldPath string `json:"old_path,omitempty"`
+	// PathTruncated is true when the OS reported only the start of Path or OldPath, because
+	// the full path was longer than it reports.
+	PathTruncated bool `json:"path_truncated,omitempty"`
 }
 
 // Net is one network flow. Content is never captured, only its endpoints and size.
