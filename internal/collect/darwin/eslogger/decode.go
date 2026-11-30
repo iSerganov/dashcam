@@ -83,7 +83,7 @@ type decodeFunc func(raw json.RawMessage, rec *Record) (bool, error)
 var decoders = map[string]decodeFunc{
 	"exec": decodeExec,
 	"fork": decodeFork,
-	"exit": decodeExit,
+	"exit": procOnly(event.KindProcExit),
 
 	"open":     decodeOpen,
 	"close":    decodeClose,
@@ -94,6 +94,19 @@ var decoders = map[string]decodeFunc{
 	"setmode":  fileAt(event.KindFileChmod),
 	"setowner": fileAt(event.KindFileChown),
 	"readdir":  fileAt(event.KindFileReaddir),
+
+	"sudo":                    userChange(event.KindPrivSudo),
+	"su":                      userChange(event.KindPrivSu),
+	"setuid":                  decodeSetuid,
+	"authorization_judgement": requestedBy(event.KindPrivAuth),
+	"tcc_modify":              requestedBy(event.KindPrivTCC),
+
+	"btm_launch_item_add":  decodeLaunchItemAdd,
+	"kextload":             procOnly(event.KindOSKext),
+	"get_task":             decodeTaskAccess,
+	"trace":                decodeTaskAccess,
+	"remote_thread_create": decodeTaskAccess,
+	"screensharing_attach": procOnly(event.KindOSScreen),
 }
 
 type message struct {
@@ -185,10 +198,9 @@ func decodeExec(raw json.RawMessage, rec *Record) (bool, error) {
 		return false, errMissing("target.audit_token.pid")
 	}
 	rec.Event.Kind = event.KindProcExec
-	rec.Event.Proc = p.Target.proc()
+	rec.setProc(&p.Target)
 	rec.Event.Proc.Args = p.Args
 	rec.Event.Proc.Cwd = p.Cwd.Path
-	rec.PIDVersion = p.Target.AuditToken.PIDVersion
 	if p.Script != nil {
 		rec.Script = p.Script.Path
 	}
@@ -207,12 +219,20 @@ func decodeFork(raw json.RawMessage, rec *Record) (bool, error) {
 		return false, errMissing("child.audit_token.pid")
 	}
 	rec.Event.Kind = event.KindProcFork
-	rec.Event.Proc = p.Child.proc()
-	rec.PIDVersion = p.Child.AuditToken.PIDVersion
+	rec.setProc(&p.Child)
 	return true, nil
 }
 
-func decodeExit(_ json.RawMessage, rec *Record) (bool, error) {
-	rec.Event.Kind = event.KindProcExit
-	return true, nil
+// procOnly decodes the events stored with their kind and acting process only.
+func procOnly(kind event.Kind) decodeFunc {
+	return func(_ json.RawMessage, rec *Record) (bool, error) {
+		rec.Event.Kind = kind
+		return true, nil
+	}
+}
+
+// setProc makes p the event's acting process.
+func (rec *Record) setProc(p *process) {
+	rec.Event.Proc = p.proc()
+	rec.PIDVersion = p.AuditToken.PIDVersion
 }

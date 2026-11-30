@@ -23,6 +23,12 @@ func TestDecodeSuite(t *testing.T) {
 const testProcess = `{"audit_token":{"pid":4100,"pidversion":77,"euid":501},"ppid":4000,` +
 	`"executable":{"path":"/Users/dev/.local/bin/claude"},"signing_id":"com.example.claude","team_id":"Q7X2ZK4M9P"}`
 
+// testProc is testProcess as the decoder stores it.
+var testProc = event.Proc{
+	PID: 4100, PPID: 4000, Exe: "/Users/dev/.local/bin/claude",
+	SigningID: "com.example.claude", TeamID: "Q7X2ZK4M9P", UID: 501,
+}
+
 // line builds an eslogger message from testProcess and one event, as eslogger prints them.
 func line(name, payload string) []byte {
 	return fmt.Appendf(nil, `{"time":"2026-11-28T19:52:18.872082834Z","global_seq_num":1219,`+
@@ -40,11 +46,8 @@ func (s *DecodeSuite) TestEnvelopeFillsTheEventAndRecord() {
 			Time:       time.Date(2026, 11, 28, 19, 52, 18, 872082834, time.UTC),
 			Source:     Source,
 			Kind:       event.KindProcExit,
-			Proc: event.Proc{
-				PID: 4100, PPID: 4000, Exe: "/Users/dev/.local/bin/claude",
-				SigningID: "com.example.claude", TeamID: "Q7X2ZK4M9P", UID: 501,
-			},
-			Level: event.LevelInfo,
+			Proc:       testProc,
+			Level:      event.LevelInfo,
 		},
 		Seq:        1219,
 		PIDVersion: 77,
@@ -163,6 +166,93 @@ func (s *DecodeSuite) TestEventsOntoANewName() {
 	})
 }
 
+func (s *DecodeSuite) TestPrivilegeEvents() {
+	const security = `{"audit_token":{"pid":4140,"pidversion":85,"euid":501},"ppid":4100,` +
+		`"executable":{"path":"/usr/bin/security"},"signing_id":"com.apple.security"}`
+	s.runActorCases([]actorCase{
+		{
+			name: "sudo keeps who became whom, the command and the outcome",
+			line: fixtureLines(s.T(), "sudo.ndjson")[0], wantKind: event.KindPrivSudo, wantPID: 71714,
+			wantPriv: &event.Priv{FromUID: new(0), ToUID: new(501), ToUser: "dev", Command: "/usr/bin/env", Granted: true},
+		},
+		{
+			name: "sudo refused before it resolved the user leaves the target UID unknown, not root",
+			line: line("sudo", `{"success":false,"from_uid":501,"to_uid":null,"to_username":null,`+
+				`"command":"/bin/launchctl","reject_info":{"failure_message":"not allowed"}}`),
+			wantKind: event.KindPrivSudo, wantPID: 4100,
+			wantPriv: &event.Priv{FromUID: new(501), Command: "/bin/launchctl"},
+		},
+		{
+			name: "su records the shell it started",
+			line: fixtureLines(s.T(), "su.ndjson")[0], wantKind: event.KindPrivSu, wantPID: 4130,
+			wantPriv: &event.Priv{FromUID: new(501), ToUID: new(0), ToUser: "root", Command: "/bin/zsh", Granted: true},
+		},
+		{
+			name: "setuid goes from the process's effective UID to the UID it set",
+			line: line("setuid", `{"uid":0}`), wantKind: event.KindPrivSetuid, wantPID: 4100,
+			wantPriv: &event.Priv{FromUID: new(501), ToUID: new(0), Granted: true},
+		},
+		{
+			name: "authorization_judgement is stored against the petitioner, not authd",
+			line: fixtureLines(s.T(), "authorization_judgement.ndjson")[0], wantKind: event.KindPrivAuth, wantPID: 4120,
+		},
+		{
+			name:     "authorization_judgement with no petitioner falls back to the instigator",
+			line:     line("authorization_judgement", `{"petitioner":null,"instigator":`+security+`}`),
+			wantKind: event.KindPrivAuth, wantPID: 4140,
+		},
+		{
+			name: "tcc_modify is stored against the instigator, not tccd",
+			line: fixtureLines(s.T(), "tcc_modify.ndjson")[0], wantKind: event.KindPrivTCC, wantPID: 4100,
+		},
+		{
+			name:     "tcc_modify with no instigator keeps the reporting process",
+			line:     line("tcc_modify", `{"service":"kTCCServiceCamera","instigator":null}`),
+			wantKind: event.KindPrivTCC, wantPID: 4100,
+		},
+	})
+}
+
+func (s *DecodeSuite) TestPersistenceAndProcessAccessEvents() {
+	s.runActorCases([]actorCase{
+		{
+			name: "a launch item records the program it runs, against the process that added it",
+			line: fixtureLines(s.T(), "btm_launch_item_add.ndjson")[0], wantKind: event.KindOSPersist, wantPID: 4120,
+			wantFile: &event.File{Path: "/Users/dev/.local/bin/helper"},
+		},
+		{
+			name: "a launch item that names no program records its plist",
+			line: line("btm_launch_item_add", `{"instigator":null,"executable_path":null,`+
+				`"item":{"item_url":"file:///Users/dev/Library/LaunchAgents/com.example.helper.plist"}}`),
+			wantKind: event.KindOSPersist, wantPID: 4100,
+			wantFile: &event.File{Path: "/Users/dev/Library/LaunchAgents/com.example.helper.plist"},
+		},
+		{
+			name: "get_task records the process whose task port was taken",
+			line: fixtureLines(s.T(), "get_task.ndjson")[0], wantKind: event.KindOSTaskAccess, wantPID: 4150,
+			wantTarget: &testProc,
+		},
+		{
+			name: "trace records the process being traced",
+			line: fixtureLines(s.T(), "trace.ndjson")[0], wantKind: event.KindOSTaskAccess, wantPID: 4151,
+			wantTarget: &testProc,
+		},
+		{
+			name: "remote_thread_create records the process the thread was started in",
+			line: fixtureLines(s.T(), "remote_thread_create.ndjson")[0], wantKind: event.KindOSTaskAccess, wantPID: 4152,
+			wantTarget: &testProc,
+		},
+		{
+			name: "kextload stores the kind and the loading process only",
+			line: fixtureLines(s.T(), "kextload.ndjson")[0], wantKind: event.KindOSKext, wantPID: 340,
+		},
+		{
+			name: "screensharing_attach stores the kind and the screen sharing daemon only",
+			line: fixtureLines(s.T(), "screensharing_attach.ndjson")[0], wantKind: event.KindOSScreen, wantPID: 350,
+		},
+	})
+}
+
 func (s *DecodeSuite) TestTruncatedPathsAreStoredAndFlagged() {
 	s.runFileCases([]fileCase{
 		{
@@ -194,16 +284,9 @@ func (s *DecodeSuite) TestTruncatedPathsAreStoredAndFlagged() {
 	})
 }
 
-func (s *DecodeSuite) TestMalformedLinesAreErrors() {
+func (s *DecodeSuite) TestLinesWithoutOneKnownEventAreErrors() {
 	var syntaxErr *json.SyntaxError
-	var typeErr *json.UnmarshalTypeError
-	var fieldErr *FieldError
-	cases := []struct {
-		name    string
-		line    []byte
-		wantErr error
-		wantAs  any
-	}{
+	s.runErrorCases([]errorCase{
 		{name: "a truncated line", line: line("exit", `{"stat":0}`)[:40], wantAs: &syntaxErr},
 		{name: "a line that is not JSON", line: []byte("eslogger: not permitted"), wantAs: &syntaxErr},
 		{
@@ -219,12 +302,26 @@ func (s *DecodeSuite) TestMalformedLinesAreErrors() {
 		},
 		{name: "an event with no decoder", line: line("mount", `{}`), wantErr: ErrUnknownEvent},
 		{name: "an event that is not an object", line: []byte(`{"time":"2026-11-28T19:52:18Z","event":"exit"}`), wantErr: ErrNotOneEvent},
+	})
+}
+
+func (s *DecodeSuite) TestFieldsThatDoNotFitAreFieldErrors() {
+	var typeErr *json.UnmarshalTypeError
+	var fieldErr *FieldError
+	s.runErrorCases([]errorCase{
 		{name: "a payload field of the wrong type", line: line("open", `{"fflag":"r","file":{"path":"/x"}}`), wantAs: &typeErr},
 		{name: "a process field of the wrong type", line: []byte(`{"time":"2026-11-28T19:52:18Z","process":{"audit_token":{"pid":"4100"}},"event":{"exit":{}}}`), wantAs: &fieldErr},
 		{name: "a time that does not parse", line: fmt.Appendf(nil, `{"time":"yesterday","process":%s,"event":{"exit":{}}}`, testProcess), wantAs: &fieldErr},
 		{name: "a file event with no path", line: line("unlink", `{"target":{}}`), wantAs: &fieldErr},
 		{name: "a create with no destination", line: line("create", `{"destination":{}}`), wantAs: &fieldErr},
 		{name: "an exec with no target", line: line("exec", `{"args":["git"]}`), wantAs: &fieldErr},
+		{name: "a setuid with no uid", line: line("setuid", `{}`), wantAs: &fieldErr},
+		{name: "a task access with no target", line: line("get_task", `{"type":1}`), wantAs: &fieldErr},
+		{
+			name:   "a launch item with neither a program nor a plist",
+			line:   line("btm_launch_item_add", `{"executable_path":null,"item":{"item_url":"https://example.com/x"}}`),
+			wantAs: &fieldErr,
+		},
 		{
 			name:   "a message with no process",
 			line:   []byte(`{"time":"2026-11-28T19:52:18Z","event":{"exit":{"stat":0}}}`),
@@ -235,7 +332,25 @@ func (s *DecodeSuite) TestMalformedLinesAreErrors() {
 			line:   fmt.Appendf(nil, `{"process":%s,"event":{"exit":{"stat":0}}}`, testProcess),
 			wantAs: &fieldErr,
 		},
-	}
+	})
+}
+
+func (s *DecodeSuite) TestErrorsLeaveOutTheLinesPathsAndArgs() {
+	_, _, err := Decode(line("exec", `{"target":{"audit_token":{"pid":"4100"}},"args":["mysql","-psecret"],`+
+		`"cwd":{"path":"/Users/dev/secret-project"}}`))
+	s.Require().Error(err)
+	s.NotContains(err.Error(), "secret")
+	s.Contains(err.Error(), "exec")
+}
+
+type errorCase struct {
+	name    string
+	line    []byte
+	wantErr error
+	wantAs  any
+}
+
+func (s *DecodeSuite) runErrorCases(cases []errorCase) {
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			_, stored, err := Decode(c.line)
@@ -249,14 +364,6 @@ func (s *DecodeSuite) TestMalformedLinesAreErrors() {
 			}
 		})
 	}
-}
-
-func (s *DecodeSuite) TestErrorsLeaveOutTheLinesPathsAndArgs() {
-	_, _, err := Decode(line("exec", `{"target":{"audit_token":{"pid":"4100"}},"args":["mysql","-psecret"],`+
-		`"cwd":{"path":"/Users/dev/secret-project"}}`))
-	s.Require().Error(err)
-	s.NotContains(err.Error(), "secret")
-	s.Contains(err.Error(), "exec")
 }
 
 type fileCase struct {
@@ -277,6 +384,32 @@ func (s *DecodeSuite) runFileCases(cases []fileCase) {
 				s.Equal(c.wantKind, rec.Event.Kind)
 				s.Equal(c.wantFile, rec.Event.File)
 			}
+		})
+	}
+}
+
+// actorCase checks who an event is stored against and the detail it carries.
+type actorCase struct {
+	name       string
+	line       []byte
+	wantKind   event.Kind
+	wantPID    int
+	wantPriv   *event.Priv
+	wantTarget *event.Proc
+	wantFile   *event.File
+}
+
+func (s *DecodeSuite) runActorCases(cases []actorCase) {
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			rec, stored, err := Decode(c.line)
+			s.Require().NoError(err)
+			s.Require().True(stored)
+			s.Equal(c.wantKind, rec.Event.Kind)
+			s.Equal(c.wantPID, rec.Event.Proc.PID)
+			s.Equal(c.wantPriv, rec.Event.Priv)
+			s.Equal(c.wantTarget, rec.Event.Target)
+			s.Equal(c.wantFile, rec.Event.File)
 		})
 	}
 }

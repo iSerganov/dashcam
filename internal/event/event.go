@@ -26,6 +26,9 @@ type Event struct {
 	Proc    Proc     `json:"proc"`
 	File    *File    `json:"file,omitempty"`
 	Net     *Net     `json:"net,omitempty"`
+	Priv    *Priv    `json:"priv,omitempty"`
+	// Target is the process whose task port or memory the actor reached into.
+	Target *Proc `json:"target,omitempty"`
 	// Intent is nil when no tool call explains the event.
 	Intent   *Intent  `json:"intent"`
 	Score    int      `json:"score"`
@@ -94,6 +97,17 @@ type File struct {
 	// PathTruncated is true when the OS reported only the start of Path or OldPath, because
 	// the full path was longer than it reports.
 	PathTruncated bool `json:"path_truncated,omitempty"`
+}
+
+// Priv is a change of user by sudo, su or setuid. A UID is nil when the event did not carry
+// it, as when sudo refuses before it resolves the user.
+type Priv struct {
+	FromUID *int   `json:"from_uid,omitempty"`
+	ToUID   *int   `json:"to_uid,omitempty"`
+	ToUser  string `json:"to_user,omitempty"`
+	// Command is what sudo ran, or the shell su started.
+	Command string `json:"command,omitempty"`
+	Granted bool   `json:"granted"`
 }
 
 // Net is one network flow. Content is never captured, only its endpoints and size.

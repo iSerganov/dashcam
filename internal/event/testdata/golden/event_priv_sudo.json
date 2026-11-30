@@ -1,0 +1,27 @@
+{
+  "record_type": "event",
+  "id": "01JDX7P4K8M2N6Q0R3S5T7V9W2",
+  "time": "2026-11-27T10:07:40.25-08:00",
+  "host": "dev-mac",
+  "source": "darwin.eslogger",
+  "kind": "priv.sudo",
+  "session": null,
+  "proc": {
+    "pid": 50188,
+    "ppid": 50140,
+    "exe": "/usr/bin/sudo",
+    "signing_id": "com.apple.sudo"
+  },
+  "priv": {
+    "from_uid": 501,
+    "to_uid": 0,
+    "to_user": "root",
+    "command": "/bin/launchctl",
+    "granted": true
+  },
+  "intent": null,
+  "score": 0,
+  "level": "INFO",
+  "prev_hash": "sha256:7f2e",
+  "hash": "sha256:8a3f"
+}

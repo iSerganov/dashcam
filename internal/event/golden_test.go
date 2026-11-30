@@ -30,6 +30,8 @@ func (s *GoldenSuite) TestEventRecordsRoundTrip() {
 		{"unexplained persistence write keeps a null intent", "event_file_write_unexplained.json"},
 		{"process not attributed to any session keeps a null session", "event_proc_exec_unattributed.json"},
 		{"exec of a third-party binary keeps its signing and Team IDs", "event_proc_exec_signed.json"},
+		{"sudo to root keeps who became whom and the command", "event_priv_sudo.json"},
+		{"task access keeps the target process apart from the actor", "event_os_task_access.json"},
 		{"write to a path the OS cut short keeps the truncation flag", "event_file_write_truncated.json"},
 	}
 	for _, c := range cases {
