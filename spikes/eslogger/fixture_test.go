@@ -71,6 +71,28 @@ func (s *FixtureSuite) TestKeepsAtMostPerTypeEvents() {
 	s.Len(f.byType[eventOpen], 2)
 }
 
+func (s *FixtureSuite) TestKeepsEachDestinationTypeOfCreateAndRename() {
+	cases := []struct {
+		name      string
+		eventType string
+	}{
+		{"create onto a new name is kept after creates onto existing files", "create"},
+		{"rename onto a new name is kept after renames onto existing files", "rename"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			f := testFixtures(2)
+			f.add(forkLine(1, spikePID, 101))
+			for seq := 2; seq < 6; seq++ {
+				f.add(line(seq, 101, "/bin/mv", c.eventType, `{"destination_type":0}`))
+			}
+			f.add(line(6, 101, "/bin/mv", c.eventType, `{"destination_type":1}`))
+			s.Require().Len(f.byType[c.eventType], 3)
+			s.Contains(string(f.byType[c.eventType][2]), `"destination_type":1`)
+		})
+	}
+}
+
 func (s *FixtureSuite) TestKeptEventsAreSanitized() {
 	f := testFixtures(1)
 	f.add(forkLine(1, spikePID, 101))

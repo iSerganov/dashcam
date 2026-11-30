@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,7 +21,7 @@ const (
 	esloggerPath  = "/usr/bin/eslogger"
 )
 
-// fixtures keeps the first few events of each type that come from processes the spike started,
+// fixtures keeps the first few events of each shape that come from processes the spike started,
 // sanitized. Nothing else the machine does is kept.
 type fixtures struct {
 	tree    *tree
@@ -28,6 +29,7 @@ type fixtures struct {
 	perType int
 	clean   *sanitizer
 	byType  map[string][][]byte
+	byShape map[string]int
 	err     error
 	// Counters that explain an empty capture: whether eslogger printed anything, whether it
 	// decoded, whether the spike's own events were seen, and how many came from the trigger.
@@ -40,7 +42,7 @@ func newFixtures(self, perType int, clean *sanitizer) *fixtures {
 	t := newTree(nil)
 	t.members[self] = true
 	return &fixtures{tree: t, self: self, perType: perType, clean: clean, byType: map[string][][]byte{},
-		started: make(chan struct{})}
+		byShape: map[string]int{}, started: make(chan struct{})}
 }
 
 func (f *fixtures) add(line []byte) {
@@ -57,7 +59,8 @@ func (f *fixtures) add(line []byte) {
 		return
 	}
 	f.fromTrigger++
-	if f.err != nil || len(f.byType[eventType]) >= f.perType {
+	key := shape(eventType, &m)
+	if f.err != nil || f.byShape[key] >= f.perType {
 		return
 	}
 	out, err := f.clean.line(line)
@@ -65,7 +68,24 @@ func (f *fixtures) add(line []byte) {
 		f.err = err
 		return
 	}
+	f.byShape[key]++
 	f.byType[eventType] = append(f.byType[eventType], out)
+}
+
+// shape names the variant of an event that fixtures must cover apart: create and rename land on
+// an existing file or on a new name, which eslogger prints with different fields. The trigger's
+// own create and rename come after the replays', so a limit per type alone never reached them.
+func shape(eventType string, m *message) string {
+	if eventType != "create" && eventType != "rename" {
+		return eventType
+	}
+	var p struct {
+		DestinationType int `json:"destination_type"`
+	}
+	if err := json.Unmarshal(m.Event[eventType], &p); err != nil {
+		return eventType
+	}
+	return fmt.Sprintf("%s/%d", eventType, p.DestinationType)
 }
 
 // follow updates the trigger's process tree with one event and reports whether the event came
