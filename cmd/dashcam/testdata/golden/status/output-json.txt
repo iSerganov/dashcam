@@ -18,5 +18,10 @@
     "prev_hash": "sha256:afc21e67109c8d20f6d18b39a557b0127c89dc154cb4038bbcef30f121390f85",
     "hash": "sha256:cec6170879d38d1b74b6ac2c29d45f8b2875cf218765d14469606278c3e4a129"
   },
-  "notice": "history starts 2026-11-25: the 20 GiB size cap removed older events (retention is 14 days)"
+  "notice": "history starts 2026-11-25: the 20 GiB size cap removed older events (retention is 14 days)",
+  "recording": {
+    "state": "stopped",
+    "reason": "dashcamd has not run on this store",
+    "dashcamd": null
+  }
 }

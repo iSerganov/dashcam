@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,9 +22,35 @@ const (
 	esloggerPath  = "/usr/bin/eslogger"
 )
 
+// vmEvents are the wanted events no safe trigger causes. -vm records them from any process,
+// which is safe only in a throwaway virtual machine that holds nothing of the owner's.
+var vmEvents = []string{
+	"su", "authorization_judgement", "tcc_modify", "btm_launch_item_add", "kextload",
+	"get_task", "trace", "remote_thread_create", "screensharing_attach",
+}
+
+// inVM returns an error unless the kern.hv_vmm_present sysctl, as printed, says this macOS runs
+// in a virtual machine.
+func inVM(hvVMMPresent string) error {
+	if strings.TrimSpace(hvVMMPresent) != "1" {
+		return errors.New("-vm keeps events from every process, so it runs only in a virtual machine, and kern.hv_vmm_present is not 1 here")
+	}
+	return nil
+}
+
+// vmDuration is how long -vm records, and zero, which runs the trigger instead, without -vm.
+func vmDuration(vm bool, d time.Duration) time.Duration {
+	if !vm {
+		return 0
+	}
+	return d
+}
+
 // fixtures keeps the first few events of each shape that come from processes the spike started,
-// sanitized. Nothing else the machine does is kept.
+// sanitized. Nothing else the machine does is kept, unless vm is set: then every event of
+// vmEvents is kept, from any process.
 type fixtures struct {
+	vm      bool
 	tree    *tree
 	self    int
 	perType int
@@ -55,7 +82,7 @@ func (f *fixtures) add(line []byte) {
 		f.undecodable++
 		return
 	}
-	if !f.follow(eventType, &m) {
+	if f.vm && !slices.Contains(vmEvents, eventType) || !f.vm && !f.follow(eventType, &m) {
 		return
 	}
 	f.fromTrigger++
@@ -174,7 +201,9 @@ func machineSanitizer(owner invoker) (*sanitizer, error) {
 	return newSanitizer(owner.name, []string{host, short}, workdir, owner.uid, owner.gid), nil
 }
 
-func recordFixtures(ctx context.Context, dir string, perType int, events []string, listEvents []byte) error {
+// recordFixtures runs the trigger and records its events, or with a vm duration records the
+// events of vmEvents from any process for that long, while the owner causes them by hand.
+func recordFixtures(ctx context.Context, dir string, perType int, events []string, listEvents []byte, vm time.Duration) error {
 	owner, err := sudoInvoker()
 	if err != nil {
 		return err
@@ -187,9 +216,17 @@ func recordFixtures(ctx context.Context, dir string, perType int, events []strin
 		return err
 	}
 	f := newFixtures(os.Getpid(), perType, clean)
+	f.vm = vm > 0
 
 	var triggerErr error
-	err = record(ctx, events, f.add, func() { triggerErr = f.runTrigger(ctx, newTrigger(ctx, owner)) })
+	wait := func() { triggerErr = f.runTrigger(ctx, newTrigger(ctx, owner)) }
+	if f.vm {
+		wait = func() {
+			fmt.Printf("recording %s for %s: cause them now (spikes/eslogger/README.md), or press Ctrl-C to stop early\n", strings.Join(events, ", "), vm)
+			waitFor(ctx, vm)
+		}
+	}
+	err = record(ctx, events, f.add, wait)
 	if err = errors.Join(err, triggerErr, f.err); err != nil {
 		return err
 	}

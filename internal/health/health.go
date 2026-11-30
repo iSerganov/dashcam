@@ -1,0 +1,110 @@
+// Package health holds the file dashcamd rewrites every few seconds to say how recording goes.
+// dashcam reads it for its status, and for the retention dashcamd uses.
+package health
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/iSerganov/dashcam/internal/store"
+)
+
+// FileName is the health file's name in the data folder.
+const FileName = "dashcamd.json"
+
+// ErrNoFile is returned by Read when dashcamd has never written the file.
+var ErrNoFile = errors.New("health: dashcamd has not written its health file")
+
+// File is what dashcamd last reported.
+type File struct {
+	PID     int       `json:"pid"`
+	Started time.Time `json:"started"`
+	Written time.Time `json:"written"`
+	// Stopped is when dashcamd stopped cleanly; zero while it runs, or after it was killed.
+	Stopped   time.Time `json:"stopped,omitzero"`
+	Collector Collector `json:"collector"`
+	Filter    Filter    `json:"filter"`
+	Retention Retention `json:"retention"`
+	// LastBatch is when events were last written to the store.
+	LastBatch time.Time `json:"last_batch,omitzero"`
+}
+
+// Collector is the state and the counts of the process that reads the OS events, eslogger on
+// macOS.
+type Collector struct {
+	State string `json:"state"`
+	// EventsPerSec is the rate of decoded events since the file was last written.
+	EventsPerSec float64 `json:"events_per_sec"`
+	Lines        int64   `json:"lines"`
+	Events       int64   `json:"events"`
+	Skipped      int64   `json:"skipped"`
+	DecodeErrors int64   `json:"decode_errors"`
+	// Dropped counts the events the OS dropped before the collector read them.
+	Dropped  int64     `json:"dropped"`
+	Restarts int64     `json:"restarts"`
+	LastLine time.Time `json:"last_line,omitzero"`
+	// Missing lists the wanted events this macOS does not offer.
+	Missing []string `json:"missing,omitempty"`
+}
+
+// Filter counts the events the agent process-tree filter kept and dropped.
+type Filter struct {
+	Kept    int64 `json:"kept"`
+	Dropped int64 `json:"dropped"`
+	Tracked int   `json:"tracked"`
+}
+
+// Retention is the retention dashcamd applies.
+type Retention struct {
+	MaxAgeSeconds int64 `json:"max_age_seconds"`
+	MaxBytes      int64 `json:"max_bytes"`
+}
+
+// RetentionOf returns r as the health file stores it.
+func RetentionOf(r store.Retention) Retention {
+	return Retention{MaxAgeSeconds: int64(r.MaxAge / time.Second), MaxBytes: r.MaxBytes}
+}
+
+// Store returns r as the store takes it.
+func (r Retention) Store() store.Retention {
+	return store.Retention{MaxAge: time.Duration(r.MaxAgeSeconds) * time.Second, MaxBytes: r.MaxBytes}
+}
+
+// Write replaces the health file in dataDir. It writes a temp file and renames it, so a reader
+// never sees half a file.
+func Write(dataDir string, f *File) error {
+	data, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dataDir, FileName+".*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(append(data, '\n'))
+	err = errors.Join(err, tmp.Chmod(0o640), tmp.Close())
+	if err == nil {
+		err = os.Rename(tmp.Name(), filepath.Join(dataDir, FileName))
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(tmp.Name()))
+	}
+	return nil
+}
+
+// Read returns the health file in dataDir, or ErrNoFile.
+func Read(dataDir string) (File, error) {
+	data, err := os.ReadFile(filepath.Clean(filepath.Join(dataDir, FileName)))
+	if errors.Is(err, os.ErrNotExist) {
+		return File{}, ErrNoFile
+	}
+	if err != nil {
+		return File{}, err
+	}
+	var f File
+	err = json.Unmarshal(data, &f)
+	return f, err
+}

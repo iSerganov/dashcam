@@ -17,7 +17,7 @@ func newStatusCmd(a *app) *cobra.Command {
 	format := outputTable
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Report the store: events, sessions, time span, disk use, chain head and the latest retention",
+		Short: "Report whether dashcamd is recording, and the store: events, sessions, time span, disk use, chain head and the latest retention",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.status(cmd.Context(), format)
@@ -38,6 +38,7 @@ type statusView struct {
 	ChainHead string                 `json:"chain_head,omitempty"`
 	Retention *event.RetentionRecord `json:"latest_retention"`
 	Notice    string                 `json:"notice,omitempty"`
+	Recording recordingView          `json:"recording"`
 }
 
 func (a *app) status(ctx context.Context, format output) (err error) {
@@ -61,6 +62,7 @@ func (a *app) status(ctx context.Context, format output) (err error) {
 	v := statusView{
 		DataDir: a.dataDir, Events: st.Events, Sessions: st.Sessions, Oldest: st.Oldest, Newest: st.Newest,
 		DiskBytes: disk, ChainHead: st.Head, Retention: latest, Notice: a.sizeCapNotice(bySize),
+		Recording: a.recording(),
 	}
 	if format != outputTable {
 		return writeObject(a.stdout, format, v)
@@ -97,22 +99,23 @@ func (a *app) statusFields(v statusView) []field {
 	if v.Notice != "" {
 		fields = append(fields, field{"Notice", []string{v.Notice}})
 	}
-	return fields
+	return append(fields, a.recordingFields(v.Recording)...)
 }
 
 // sizeCapNotice says when the size cap removed history that the retention period would have
 // kept, and is empty otherwise.
 func (a *app) sizeCapNotice(bySize *event.RetentionRecord) string {
-	if bySize == nil || !bySize.HistoryFrom.After(a.now().Add(-a.retention.MaxAge)) {
+	retention := a.storeRetention()
+	if bySize == nil || !bySize.HistoryFrom.After(a.now().Add(-retention.MaxAge)) {
 		return ""
 	}
-	days := strconv.FormatFloat(a.retention.MaxAge.Hours()/24, 'f', -1, 64)
+	days := strconv.FormatFloat(retention.MaxAge.Hours()/24, 'f', -1, 64)
 	unit := "days"
 	if days == "1" {
 		unit = "day"
 	}
 	return fmt.Sprintf("history starts %s: the %s size cap removed older events (retention is %s %s)",
-		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), byteSize(a.retention.MaxBytes), days, unit)
+		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), byteSize(retention.MaxBytes), days, unit)
 }
 
 // warnSizeCap writes the size-cap notice to stderr, so JSON on stdout stays whole. The notice is

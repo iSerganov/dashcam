@@ -12,6 +12,10 @@ bin:
 test:
 	$(GO) test -race -count=1 ./...
 
+.PHONY: test.integration
+test.integration:
+	$(GO) test -race -count=1 -tags integration ./itest/
+
 lint:
 	$(GOLANGCI_LINT) run ./...
 
@@ -58,3 +62,12 @@ MACOS_VERSION =$(shell sw_vers -productVersion | cut -d. -f1-2)
 fixtures.eslogger:
 	$(GO) build -o bin/spike-eslogger ./spikes/eslogger
 	sudo ./bin/spike-eslogger -fixtures testdata/eslogger/$(MACOS_VERSION)
+
+VM_DURATION ?= 15m
+
+# Run only inside a throwaway macOS VM: it records the 9 events no trigger causes, from every
+# process (spikes/eslogger/README.md, "Fixtures from a VM").
+.PHONY: fixtures.eslogger.vm
+fixtures.eslogger.vm:
+	$(GO) build -o bin/spike-eslogger ./spikes/eslogger
+	sudo ./bin/spike-eslogger -fixtures testdata/eslogger/$(MACOS_VERSION) -vm -duration $(VM_DURATION)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/index"
@@ -32,7 +33,7 @@ const shell, agent, child, other, seeded = 100, 200, 201, 300, 400
 
 var t0 = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
-func (s *RecordSuite) TestStoresOnlyTheEventsOfAgentTrees() {
+func (s *RecordSuite) TestStoresOnlyTheEventsOfAgentTreesAndReportsThem() {
 	src := &fakeSource{recs: []eslogger.Record{
 		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: "/Users/dev/.local/bin/claude"}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
@@ -54,6 +55,13 @@ func (s *RecordSuite) TestStoresOnlyTheEventsOfAgentTrees() {
 		s.NotEqual(other, ev.Proc.PID)
 	}
 	s.Equal([]event.Kind{event.KindProcExec, event.KindProcFork, event.KindFileWrite, event.KindFileRead}, got)
+
+	h, err := health.Read(r.cfg.dataDir)
+	s.Require().NoError(err)
+	s.Equal(health.Filter{Kept: 4, Dropped: 2, Tracked: 3}, h.Filter)
+	s.Equal(t0, h.LastBatch)
+	s.Equal(t0, h.Stopped)
+	s.Equal(store.DefaultRetention, h.Retention.Store())
 }
 
 func (s *RecordSuite) TestAStopWritesEveryRecordAlreadyRead() {
@@ -109,7 +117,7 @@ func (s *RecordSuite) recorder(src *fakeSource) *recorder {
 			dataDir:   s.T().TempDir(),
 			agents:    []string{claude},
 			retention: store.DefaultRetention,
-			timing:    timing{batch: 1000, flushEvery: 5 * time.Millisecond, retainEvery: time.Hour, retryWait: time.Millisecond, tries: 3},
+			timing:    timing{batch: 1000, flushEvery: 5 * time.Millisecond, retainEvery: time.Hour, healthEvery: time.Hour, retryWait: time.Millisecond, tries: 3},
 		},
 		src:     src,
 		running: func() ([]proctree.Proc, error) { return []proctree.Proc{{PID: seeded, PPID: 1, Name: claude}}, nil },

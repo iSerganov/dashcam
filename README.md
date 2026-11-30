@@ -61,15 +61,16 @@ Everything stays on your Mac.
 
 > [!WARNING]
 > Dashcam is in early development and has no release yet. The `dashcam` CLI and its store are
-> done. The daemon, `dashcamd`, records process, file, privilege and OS events, but you start it
-> by hand, and it does not detect sessions or score events yet.
+> done. The daemon, `dashcamd`, records the process, file, privilege and OS events of agent
+> process trees, but you start it by hand, and it does not detect sessions or score events yet.
 
 | Part | State |
 |---|---|
 | Event store: hash-chained log, SQLite index, retention | Done |
 | `dashcam` CLI: `sessions`, `query`, `explain`, `status`, `verify` | Done |
-| `dashcamd` recording through `eslogger` | In progress |
-| Process tree, agent and session detection | Planned |
+| `dashcamd` recording through `eslogger` | Done; 9 rare events still to check against real recordings |
+| Agent process trees, by command name | Done |
+| Agent detection by signature, sessions, lineage | Planned |
 | Network recording: connections, bytes, DNS | Planned |
 | Scoring rules | Planned |
 | Menu bar app | Planned |
@@ -124,7 +125,7 @@ go install github.com/iSerganov/dashcam/cmd/dashcam@latest
 | `dashcam sessions` | Agent sessions, with agent, model, workspace, start, event count and worst level |
 | `dashcam query` | The events that match the filters, or their counts with `--group-by` |
 | `dashcam explain <id>` | Why an event got its score |
-| `dashcam status` | What the store holds, and whether the size cap shortened the history |
+| `dashcam status` | Whether `dashcamd` is recording, what the store holds, and whether the size cap shortened the history |
 | `dashcam verify` | Whether any stored record was edited, deleted or reordered |
 
 Every command takes `--data-dir PATH` for a store somewhere other than
@@ -138,8 +139,18 @@ status 1.
 
 `dashcamd` runs Apple's `eslogger`, which needs root and Full Disk Access for the app that
 starts it. It stores only the events of agent process trees: an agent and every process it
-starts. It runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops. It builds on Linux too, but
-exits there: Linux has no collector yet.
+starts. It runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
+It builds on Linux too, but exits there: Linux has no collector yet.
+
+`dashcam status` then says whether it is recording. Until scoring arrives, every event is at
+level INFO, which `query` hides by default, so list them with `--min-level INFO`:
+
+```sh
+sudo ./bin/dashcam status --data-dir /tmp/dashcam
+sudo ./bin/dashcam query --data-dir /tmp/dashcam --min-level INFO
+```
+
+The store is owned by root and readable by root only, so read it with `sudo` too.
 
 ```sh
 sudo ./bin/dashcamd --data-dir /tmp/dashcam
@@ -235,17 +246,26 @@ Related  file.read  ~/.aws/credentials, 3s earlier
 
 ### Check the store
 
-`dashcam status` reports what the store holds:
+`dashcam status` reports what the store holds, and whether `dashcamd` is recording into it:
 
 ```console
 $ dashcam status
-Data folder     /Library/Application Support/Dashcam
-Events          20, from 2026-11-25 08:31:10 UTC-8 to 2026-11-27 02:12:00 UTC-8
-Sessions        7
-Disk use        90.9 KiB
-Chain head      sha256:1544de2e65844758157f5eb9235e65a1e94905d133643f282181cfc2dba020a9
-Last retention  none yet
+Data folder        /Library/Application Support/Dashcam
+Events             20, from 2026-11-25 08:31:10 UTC-8 to 2026-11-27 02:12:00 UTC-8
+Sessions           7
+Disk use           91.5 KiB
+Chain head         sha256:1544de2e65844758157f5eb9235e65a1e94905d133643f282181cfc2dba020a9
+Last retention     none yet
+Recording          recording
+dashcamd           pid 4242, started 2026-11-27 03:00:00 UTC-8
+eslogger           812.4 events/s, 200,000 events, 0 decode errors, 12 dropped by macOS, restarts: 1
+Agent filter       kept 70,000, dropped 130,000, tracking 9 processes
+Not on this macOS  kextload
 ```
+
+`Recording` is `recording`, `degraded` while `eslogger` restarts or lacks Full Disk Access, or
+`stopped` when `dashcamd` stopped or has not reported for 30 s. `dashcamd` rewrites
+`dashcamd.json` in the data folder every 10 s for this, and `dashcam` reads the retention from it.
 
 If the size cap removed history younger than the retention period, `status` adds a notice with
 the date the history now starts. `query` and `sessions` print the same notice on stderr.
@@ -316,6 +336,7 @@ a score, and the reasons.
 | Build everything | `make build` |
 | Build `dashcam` and `dashcamd` into `bin/` | `make bin` |
 | Run the tests, with the race detector | `make test` |
+| Run `dashcamd` and `dashcam` end to end over a fake `eslogger` | `make test.integration` |
 | Lint (golangci-lint v2) | `make lint` |
 | All benchmarks | `make bench` |
 | Index benchmark over 1M events (about 30 s) | `make bench.store` |
@@ -324,6 +345,7 @@ a score, and the reasons.
 | Write 1M events, then time `dashcam verify` (about 30 s) | `make bench.verify` |
 | eslogger cost: rate, agent share and CPU (needs root) | `make spike.eslogger` |
 | Record sanitized eslogger fixtures for this macOS (needs root) | `make fixtures.eslogger` |
+| Record the 9 rare events in a throwaway macOS VM | `make fixtures.eslogger.vm` |
 | Socket polling of agent process trees | `make spike.sockets` |
 | nettop byte counts for short flows | `make spike.nettop` |
 
@@ -335,8 +357,8 @@ to a spike with `SPIKE_ARGS`, for example `make spike.eslogger SPIKE_ARGS="-dura
 ### Continuous integration
 
 Every pull request and every push to `master` runs these checks:
-- [`ci.yml`](.github/workflows/ci.yml) builds on macOS and Linux, checks that `go.mod` is tidy,
-  and lints and tests on macOS.
+- [`ci.yml`](.github/workflows/ci.yml) builds and tests on macOS and Linux, checks that `go.mod`
+  is tidy, lints on macOS, and runs the end-to-end test on macOS.
 - [`security.yml`](.github/workflows/security.yml) runs govulncheck and a Trivy scan, and also
   runs weekly.
 - Actions are pinned to full commit SHAs, and Dependabot proposes updates every week.
@@ -345,7 +367,8 @@ Every pull request and every push to `master` runs these checks:
 
 Issues and pull requests are welcome. Before you open a pull request:
 
-1. Run `make test` and `make lint`, and run `go mod tidy` if you changed imports.
+1. Run `make test`, `make test.integration` and `make lint`, and run `go mod tidy` if you changed
+   imports.
 2. Write tests as testify suites with table-driven cases.
 3. Write commit messages in the [Go style](https://go.dev/wiki/CommitMessage):
    `pkg: what changed`, then why.
