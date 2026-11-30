@@ -152,11 +152,11 @@ func (s *IndexSuite) TestInsertEventsRollsBackTheWholeBatchAndItsHeadOnError() {
 
 func (s *IndexSuite) TestUpsertSessionReplacesTheRunningSummary() {
 	rec := &event.SessionRecord{ID: "s_1", Agent: event.Agent{Name: "codex-cli"}, Started: ts}
-	s.Require().NoError(s.ix.UpsertSession(s.T().Context(), rec))
+	s.Require().NoError(s.ix.UpsertSession(s.T().Context(), rec, testSegment))
 
 	rec.Ended = ts.Add(time.Hour)
 	rec.WorstScore = 44
-	s.Require().NoError(s.ix.UpsertSession(s.T().Context(), rec))
+	s.Require().NoError(s.ix.UpsertSession(s.T().Context(), rec, testSegment))
 
 	var endedAt sql.NullInt64
 	var worst int
@@ -175,7 +175,7 @@ func (s *IndexSuite) TestReopenKeepsTheSchemaVersion() {
 }
 
 func (s *IndexSuite) TestOpenRejectsAnotherSchemaVersion() {
-	_, err := s.ix.db.ExecContext(s.T().Context(), `UPDATE meta SET value = '2' WHERE key = 'schema_version'`)
+	_, err := s.ix.db.ExecContext(s.T().Context(), `UPDATE meta SET value = '0' WHERE key = 'schema_version'`)
 	s.Require().NoError(err)
 	s.Require().NoError(s.ix.Close())
 

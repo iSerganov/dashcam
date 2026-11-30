@@ -20,8 +20,9 @@ const rebuildBatch = 1000
 
 // Every record's JSON starts with its record_type, so a line's type is known before decoding it.
 var (
-	eventPrefix   = []byte(`{"record_type":"` + event.RecordTypeEvent + `"`)
-	sessionPrefix = []byte(`{"record_type":"` + event.RecordTypeSession + `"`)
+	eventPrefix     = []byte(`{"record_type":"` + event.RecordTypeEvent + `"`)
+	sessionPrefix   = []byte(`{"record_type":"` + event.RecordTypeSession + `"`)
+	retentionPrefix = []byte(`{"record_type":"` + event.RecordTypeRetention + `"`)
 )
 
 // errKeptWAL is returned when closing the new index left its WAL, which holds pages the index
@@ -29,8 +30,8 @@ var (
 var errKeptWAL = errors.New("closing the new index left its WAL")
 
 // Rebuild builds the index of the store in dataDir again from its segments, which hold every
-// record: each event, the last summary of each session, and the chain head. It skips a line that
-// does not hold an event or a session it can decode, so one damaged line does not leave the store
+// record: each event, the last summary of each session, the retention records, and the chain head.
+// It skips a line that does not hold a record it can decode, so one damaged line does not leave the store
 // without an index, and returns how many lines it skipped. The head is the hash of the last line
 // that has one, skipped or not.
 //
@@ -73,8 +74,8 @@ func fill(ctx context.Context, ix *index.Index, eventsDir string) (int, error) {
 }
 
 // An indexer adds records to an index the way the writer did: events in batches, each session's
-// latest summary, and the chain head. It skips a line that holds no event or session it can
-// decode, and counts it.
+// latest summary, the retention records, and the chain head. It skips a line that holds no record
+// it can decode, and counts it.
 type indexer struct {
 	ix      *index.Index
 	batch   []index.Entry
@@ -84,15 +85,16 @@ type indexer struct {
 
 func (x *indexer) add(ctx context.Context, loc segment.Location, line []byte) error {
 	x.head = hashOr(line, x.head)
-	ev, rec := decode(line)
-	switch {
-	case ev != nil:
-		x.batch = append(x.batch, index.Entry{Event: ev, Segment: loc.Segment, Offset: loc.Offset})
+	switch rec := decode(line).(type) {
+	case *event.Event:
+		x.batch = append(x.batch, index.Entry{Event: rec, Segment: loc.Segment, Offset: loc.Offset})
 		if len(x.batch) == rebuildBatch {
 			return x.flush(ctx)
 		}
-	case rec != nil:
-		return x.ix.UpsertSession(ctx, rec)
+	case *event.SessionRecord:
+		return x.ix.UpsertSession(ctx, rec, loc.Segment)
+	case *event.RetentionRecord:
+		return x.ix.SetRetention(ctx, rec, loc.Segment)
 	default:
 		x.skipped++
 	}
@@ -110,22 +112,24 @@ func (x *indexer) flush(ctx context.Context) error {
 	return err
 }
 
-// decode returns the event or the session summary a line holds, or neither when the line holds
-// no record it can read.
-func decode(line []byte) (*event.Event, *event.SessionRecord) {
+// decode returns the event, session summary or retention record a line holds, or nil when the
+// line holds no record it can read.
+func decode(line []byte) chain.Record {
+	var rec chain.Record
 	switch {
 	case bytes.HasPrefix(line, eventPrefix):
-		ev := &event.Event{}
-		if json.Unmarshal(line, ev) == nil {
-			return ev, nil
-		}
+		rec = &event.Event{}
 	case bytes.HasPrefix(line, sessionPrefix):
-		rec := &event.SessionRecord{}
-		if json.Unmarshal(line, rec) == nil {
-			return nil, rec
-		}
+		rec = &event.SessionRecord{}
+	case bytes.HasPrefix(line, retentionPrefix):
+		rec = &event.RetentionRecord{}
+	default:
+		return nil
 	}
-	return nil, nil
+	if json.Unmarshal(line, rec) != nil {
+		return nil
+	}
+	return rec
 }
 
 // hashOr returns the hash of a sealed line, or head when the line has none.

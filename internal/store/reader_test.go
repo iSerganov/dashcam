@@ -79,6 +79,17 @@ func (s *ReaderSuite) TestEventsRefusesAnIndexRowThatPointsAtAnotherRecord() {
 	s.Require().ErrorIs(err, ErrIndexMismatch)
 }
 
+func (s *ReaderSuite) TestEventsReportsASegmentThatRetentionRemoved() {
+	s.write()()
+	first := s.locate(s.appended[0].ID)
+	s.Require().NoError(os.Remove(filepath.Join(EventsDir(s.dir), first.Segment+".zst")))
+
+	r := s.open()
+	defer func() { s.Require().NoError(r.Close()) }()
+	_, err := r.Events(s.T().Context(), index.Query{})
+	s.Require().ErrorIs(err, ErrRemoved)
+}
+
 func (s *ReaderSuite) TestReaderWorksOnAStoreItCannotWrite() {
 	cases := []struct {
 		name    string

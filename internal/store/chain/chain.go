@@ -93,23 +93,16 @@ func (s *Sealer) Last() string {
 // Verifier checks the lines of a chain in the order they were written.
 type Verifier struct {
 	prev      string
-	anchor    string
 	head      string
 	afterHead int
 	sha       hash.Hash
 }
 
-// NewVerifier returns a Verifier whose first line must link to anchor. An empty anchor accepts
-// whatever the first line links to, as when retention has dropped the segments before it. head
-// is the newest record's hash as kept outside the segments, which End checks the chain reaches.
+// NewVerifier returns a Verifier whose first line must link to anchor: Genesis, or where a
+// retention left the chain. head is the newest record's hash as kept outside the segments, which
+// End checks the chain reaches.
 func NewVerifier(anchor, head string) *Verifier {
-	return &Verifier{prev: anchor, anchor: anchor, head: head, afterHead: -1, sha: sha256.New()}
-}
-
-// Anchor returns the hash the first line links to: Genesis for a store that still holds its
-// first segment.
-func (v *Verifier) Anchor() string {
-	return v.anchor
+	return &Verifier{prev: anchor, head: head, afterHead: -1, sha: sha256.New()}
 }
 
 // Check verifies one line, with or without its newline, and moves the chain on to it.
@@ -118,7 +111,7 @@ func (v *Verifier) Check(line []byte) error {
 	if err != nil {
 		return err
 	}
-	if v.prev != "" && string(sl.prev) != v.prev {
+	if string(sl.prev) != v.prev {
 		return fmt.Errorf("%w: links to %q, want %q", ErrBrokenLink, sl.prev, v.prev)
 	}
 
@@ -131,9 +124,6 @@ func (v *Verifier) Check(line []byte) error {
 	hex.Encode(want[:], v.sha.Sum(sum[:0]))
 	if !bytes.Equal(want[:], sl.digest()) {
 		return ErrBadHash
-	}
-	if v.anchor == "" {
-		v.anchor = string(sl.prev)
 	}
 	v.prev = sl.hash()
 	switch {
@@ -153,6 +143,16 @@ func (v *Verifier) End() (int, error) {
 		return 0, fmt.Errorf("%w: ends at %q, never reached %q", ErrHeadMismatch, v.prev, v.head)
 	}
 	return v.afterHead, nil
+}
+
+// PrevOf returns the prev_hash of a sealed line, with or without its newline. It does not check
+// that the line's hash matches the line.
+func PrevOf(line []byte) (string, error) {
+	sl, err := split(line)
+	if err != nil {
+		return "", err
+	}
+	return string(sl.prev), nil
 }
 
 // HashOf returns the hash at the end of a sealed line, with or without its newline. It does not

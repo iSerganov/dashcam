@@ -2,28 +2,23 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
-	"github.com/iSerganov/dashcam/internal/store/index"
-	"github.com/iSerganov/dashcam/internal/store/segment"
 )
-
-var errNoIndex = errors.New("no index, so the chain head is unknown and lines deleted at the end would go unnoticed")
 
 func newVerifyCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "verify",
 		Short: "Check that no stored record was edited, deleted or reordered",
 		Long: "verify reads every segment, checks each record's hash and its link to the record before, " +
-			"and checks that the chain reaches the head recorded in the index. It exits 1 on the first break.",
+			"checks that the chain starts at genesis or where the last retention left it, " +
+			"and checks that it reaches the head recorded in the index. It exits 1 on the first break.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return verify(cmd.Context(), cmd.OutOrStdout(), a.dataDir)
@@ -32,50 +27,24 @@ func newVerifyCmd(a *app) *cobra.Command {
 }
 
 func verify(ctx context.Context, out io.Writer, dataDir string) error {
-	head, err := readHead(ctx, store.IndexPath(dataDir))
+	res, err := store.Verify(ctx, dataDir)
 	if err != nil {
 		return err
 	}
-	v := chain.NewVerifier("", head)
-	records, segments, line, current := 0, 0, 0, ""
-	err = segment.Scan(store.EventsDir(dataDir), func(loc segment.Location, l []byte) error {
-		seg := loc.Segment
-		if seg != current {
-			segments, line, current = segments+1, 0, seg
-		}
-		line++
-		if err := v.Check(l); err != nil {
-			return fmt.Errorf("chain broken at %s line %d: %w", seg, line, err)
-		}
-		records++
-		return nil
-	})
-	if err != nil {
+	if res.Records == 0 {
+		_, err = fmt.Fprintln(out, "chain intact: the store holds no records yet")
 		return err
 	}
-	after, err := v.End()
-	if err != nil {
-		return fmt.Errorf("chain broken after %d records: %w", records, err)
+	lines := []string{fmt.Sprintf("chain intact: %d records in %d segments, ending at head %s", res.Records, res.Segments, res.Head)}
+	if res.Anchor != chain.Genesis {
+		lines = append(lines, fmt.Sprintf("chain starts at %s, where the last retention left it", res.Anchor))
 	}
-
-	_, err = fmt.Fprintf(out, "chain intact: %d records in %d segments, ending at head %s\n", records, segments, head)
-	if err == nil && v.Anchor() != chain.Genesis {
-		_, err = fmt.Fprintf(out, "chain starts at %s: the segments before it were dropped\n", v.Anchor())
+	if res.Pending > 0 {
+		lines = append(lines, fmt.Sprintf("%d records before it are waiting for retention to remove them", res.Pending))
 	}
-	if err == nil && after > 0 {
-		_, err = fmt.Fprintf(out, "%d records after the head are not indexed yet\n", after)
+	if res.Unindexed > 0 {
+		lines = append(lines, fmt.Sprintf("%d records after the head are not indexed yet", res.Unindexed))
 	}
+	_, err = fmt.Fprintln(out, strings.Join(lines, "\n"))
 	return err
-}
-
-func readHead(ctx context.Context, path string) (string, error) {
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return "", errNoIndex
-	}
-	ix, err := index.OpenReadOnly(ctx, path)
-	if err != nil {
-		return "", err
-	}
-	head, err := ix.Head(ctx)
-	return head, errors.Join(err, ix.Close())
 }

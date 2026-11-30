@@ -152,7 +152,7 @@ func (s *IndexSuite) TestLatestSession() {
 			for i, d := range c.started {
 				id := []string{"s_first", "s_second"}[i]
 				rec := &event.SessionRecord{ID: id, Agent: event.Agent{Name: agentClaude}, Started: ts.Add(d)}
-				s.Require().NoError(s.ix.UpsertSession(s.T().Context(), rec))
+				s.Require().NoError(s.ix.UpsertSession(s.T().Context(), rec, testSegment))
 			}
 			latest, err := s.ix.LatestSession(s.T().Context())
 			s.Require().ErrorIs(err, c.wantErr)

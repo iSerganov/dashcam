@@ -2,10 +2,12 @@ package event
 
 import "time"
 
-// Record types tag every NDJSON line, so one segment can hold events and session summaries.
+// Record types tag every NDJSON line, so one segment can hold events, session summaries and
+// retention records.
 const (
-	RecordTypeEvent   = "event"
-	RecordTypeSession = "session"
+	RecordTypeEvent     = "event"
+	RecordTypeSession   = "session"
+	RecordTypeRetention = "retention"
 )
 
 // SessionRecord summarizes one agent session. It is written with record_type "session",

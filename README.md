@@ -32,7 +32,7 @@ and the Phase 0 spikes.
 | `cmd/dashcamd` | The daemon that records agent activity into the store |
 | `internal/event` | Event schema v1: events, sessions, kinds, path classes and severity levels |
 | `internal/event/synth` | Deterministic synthetic events for benchmarks and tests |
-| `internal/store` | Writes records to the segments and the index, bringing the index level with the segments when opened; reads events with their full records; rebuilds the index; the store's folder layout |
+| `internal/store` | Writes records to the segments and the index, bringing the index level with the segments when opened; applies retention (14 days within 20 GB by default), recording each removal in the chain; reads events with their full records; verifies the hash chain; rebuilds the index; the store's folder layout |
 | `internal/store/chain` | The hash chain that links every stored record to the one before it |
 | `internal/store/segment` | Hourly NDJSON segment files, the store's record of truth; closed segments are zstd-compressed |
 | `internal/store/index` | The SQLite index over the event log and the chain head, the queries behind `dashcam query`, and their benchmark |

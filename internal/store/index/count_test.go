@@ -83,7 +83,7 @@ func (s *IndexSuite) TestSessionsListsTheLatestStartedFirst() {
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			for _, rec := range sessionFixture() {
-				s.Require().NoError(s.ix.UpsertSession(s.T().Context(), &rec))
+				s.Require().NoError(s.ix.UpsertSession(s.T().Context(), &rec, testSegment))
 			}
 			got, err := s.ix.Sessions(s.T().Context(), c.f)
 			s.Require().NoError(err)
@@ -98,7 +98,7 @@ func (s *IndexSuite) TestSessionsListsTheLatestStartedFirst() {
 
 func (s *IndexSuite) TestSessionsReturnsWhatTheTableHolds() {
 	want := sessionFixture()[1]
-	s.Require().NoError(s.ix.UpsertSession(s.T().Context(), &want))
+	s.Require().NoError(s.ix.UpsertSession(s.T().Context(), &want, testSegment))
 
 	got, err := s.ix.Sessions(s.T().Context(), SessionFilter{})
 	s.Require().NoError(err)

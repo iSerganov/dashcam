@@ -117,7 +117,6 @@ func (s *ChainSuite) TestEndChecksThatTheChainReachesTheHead() {
 			after, err := v.End()
 			s.Require().ErrorIs(err, c.wantErr)
 			s.Equal(c.wantAfter, after)
-			s.Equal(Genesis, v.Anchor())
 		})
 	}
 }
@@ -131,6 +130,9 @@ type verifierCase struct {
 	wantAt int
 }
 
+// retentionAnchor stands for the hash of the first sealed line, which TestVerifier puts in its place.
+const retentionAnchor = "hash of the first line"
+
 func linkCases() []verifierCase {
 	return []verifierCase{
 		{
@@ -139,8 +141,8 @@ func linkCases() []verifierCase {
 			tamper: func(lines [][]byte) [][]byte { return lines },
 		},
 		{
-			name:   "empty anchor accepts a chain whose start was dropped by retention",
-			anchor: "",
+			name:   "chain whose start a retention removed verifies from the retention's anchor",
+			anchor: retentionAnchor,
 			tamper: func(lines [][]byte) [][]byte { return lines[1:] },
 		},
 		{
@@ -208,7 +210,12 @@ func contentCases() []verifierCase {
 func (s *ChainSuite) TestVerifier() {
 	for _, c := range append(linkCases(), contentCases()...) {
 		s.Run(c.name, func() {
-			at, err := checkAll(NewVerifier(c.anchor, ""), c.tamper(s.seal(records())))
+			lines := s.seal(records())
+			anchor := c.anchor
+			if anchor == retentionAnchor {
+				anchor = s.hashOf(lines[0])
+			}
+			at, err := checkAll(NewVerifier(anchor, ""), c.tamper(lines))
 			if c.wantErr == nil {
 				s.NoError(err)
 				return

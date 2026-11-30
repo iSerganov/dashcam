@@ -5,15 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store/index"
 	"github.com/iSerganov/dashcam/internal/store/segment"
 )
 
-// ErrIndexMismatch is returned when an index row points at a record that is not its event, which
-// means the index no longer matches the segments and must be rebuilt.
-var ErrIndexMismatch = errors.New("index does not match the segments")
+// Errors that Reader.Events wraps.
+var (
+	// ErrIndexMismatch is returned when an index row points at a record that is not its event,
+	// which means the index no longer matches the segments and must be rebuilt.
+	ErrIndexMismatch = errors.New("index does not match the segments")
+	// ErrRemoved is returned when retention removed a segment after the index pointed at it.
+	// Reading the page again returns the events still kept.
+	ErrRemoved = errors.New("a segment was removed by retention while the page was read")
+)
 
 // Reader answers queries with full records: the index finds the events, and the segments hold
 // them. It only reads, so dashcam can use it while dashcamd writes, and an admin can use it on a
@@ -48,6 +55,13 @@ func (r *Reader) Close() error {
 	return errors.Join(r.ix.Close(), r.segments.Close())
 }
 
+// Retention returns the latest retention record, and the latest one the size cap caused; each is
+// nil when there has been none. When bySize is not nil and its HistoryFrom is later than the
+// retention period allows, the UI must tell the user the size cap shortened the history.
+func (r *Reader) Retention(ctx context.Context) (latest, bySize *event.RetentionRecord, err error) {
+	return r.ix.Retention(ctx)
+}
+
 // Sessions returns the summaries of the sessions f selects, the latest started first.
 func (r *Reader) Sessions(ctx context.Context, f index.SessionFilter) ([]event.SessionRecord, error) {
 	return r.ix.Sessions(ctx, f)
@@ -64,6 +78,9 @@ func (r *Reader) Events(ctx context.Context, q index.Query) (Page, error) {
 		locs[i] = segment.Location{Segment: row.Segment, Offset: row.Offset}
 	}
 	lines, err := r.segments.Read(locs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Page{}, fmt.Errorf("%w: %w", ErrRemoved, err)
+	}
 	if err != nil {
 		return Page{}, err
 	}

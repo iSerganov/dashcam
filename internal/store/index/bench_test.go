@@ -48,7 +48,7 @@ func loadStore(b *testing.B) *benchStore {
 	}
 	sessions := g.Sessions()
 	for _, rec := range sessions {
-		if err := ix.UpsertSession(b.Context(), rec); err != nil {
+		if err := ix.UpsertSession(b.Context(), rec, testSegment); err != nil {
 			b.Fatal(err)
 		}
 	}

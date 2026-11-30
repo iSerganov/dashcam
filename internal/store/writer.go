@@ -42,36 +42,45 @@ func OpenWriter(ctx context.Context, dataDir string, now func() time.Time) (*Wri
 
 // Append writes recs to the segments, then indexes the events and the session summaries among
 // them. If indexing fails, the records are already safe in the segments, and the next
-// OpenWriter indexes them.
+// OpenWriter indexes them. It takes only events and session summaries: retention records are
+// written by Retain, which removes what they say it removed.
 func (w *Writer) Append(ctx context.Context, recs ...chain.Record) error {
 	for i, rec := range recs {
 		switch rec.(type) {
 		case *event.Event, *event.SessionRecord:
 		default:
-			return fmt.Errorf("record %d: unknown record type %T", i, rec)
+			return fmt.Errorf("record %d: Append takes events and session summaries, not %T", i, rec)
 		}
 	}
+	return w.append(ctx, recs...)
+}
+
+// Close closes the index and the segments, and releases the store.
+func (w *Writer) Close() error {
+	return errors.Join(w.ix.Close(), w.segments.Close())
+}
+
+func (w *Writer) append(ctx context.Context, recs ...chain.Record) error {
 	locs, err := w.segments.Append(recs...)
 	if err != nil {
 		return err
 	}
 	var entries []index.Entry
 	for i, rec := range recs {
+		var err error
 		switch r := rec.(type) {
 		case *event.Event:
 			entries = append(entries, index.Entry{Event: r, Segment: locs[i].Segment, Offset: locs[i].Offset})
 		case *event.SessionRecord:
-			if err := w.ix.UpsertSession(ctx, r); err != nil {
-				return err
-			}
+			err = w.ix.UpsertSession(ctx, r, locs[i].Segment)
+		case *event.RetentionRecord:
+			err = w.ix.SetRetention(ctx, r, locs[i].Segment)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return w.ix.InsertEvents(ctx, entries, w.segments.Head())
-}
-
-// Close closes the index and the segments, and releases the store.
-func (w *Writer) Close() error {
-	return errors.Join(w.ix.Close(), w.segments.Close())
 }
 
 func openIndex(ctx context.Context, dataDir string) (*index.Index, error) {
