@@ -36,14 +36,31 @@ func (s *VerifySuite) SetupSubTest() {
 	s.ids = 0
 }
 
+type verifyCase struct {
+	name      string
+	unindexed int
+	tamper    func(newest string)
+	wantErr   error
+	wantOut   string
+}
+
 func (s *VerifySuite) TestVerify() {
-	cases := []struct {
-		name      string
-		unindexed int
-		tamper    func(newest string)
-		wantErr   error
-		wantOut   string
-	}{
+	for _, c := range s.verifyCases() {
+		s.Run(c.name, func() {
+			c.tamper(s.buildStore(c.unindexed))
+
+			out, err := s.runVerify()
+			s.Require().ErrorIs(err, c.wantErr)
+			if err != nil {
+				out = err.Error()
+			}
+			s.Contains(out, c.wantOut)
+		})
+	}
+}
+
+func (s *VerifySuite) verifyCases() []verifyCase {
+	return []verifyCase{
 		{
 			name:    "intact store reports its records, segments and head",
 			tamper:  func(string) {},
@@ -74,18 +91,26 @@ func (s *VerifySuite) TestVerify() {
 			tamper:  func(string) { s.Require().NoError(os.Remove(store.IndexPath(s.dir))) },
 			wantErr: errNoIndex,
 		},
-	}
-	for _, c := range cases {
-		s.Run(c.name, func() {
-			c.tamper(s.buildStore(c.unindexed))
-
-			out, err := s.runVerify()
-			s.Require().ErrorIs(err, c.wantErr)
-			if err != nil {
-				out = err.Error()
-			}
-			s.Contains(out, c.wantOut)
-		})
+		{
+			name:    "oldest segment removed by hand, with no retention record, is refused",
+			tamper:  func(string) { s.Require().NoError(os.Remove(filepath.Join(store.EventsDir(s.dir), s.oldestSegment()))) },
+			wantErr: chain.ErrBrokenLink,
+		},
+		{
+			name:    "store after retention verifies from where the retention left it",
+			tamper:  func(string) { s.retain() },
+			wantOut: "where the last retention left it",
+		},
+		{
+			name: "segment a retention recorded but did not get to remove is counted, not refused",
+			tamper: func(string) {
+				oldest := s.oldestSegment()
+				data := s.read(oldest)
+				s.retain()
+				s.write(oldest, data)
+			},
+			wantOut: "3 records before it are waiting for retention to remove them",
+		},
 	}
 }
 
@@ -125,6 +150,21 @@ func (s *VerifySuite) appendBatch(w *segment.Writer) ([]segment.Location, []inde
 		entries[i] = index.Entry{Event: ev, Segment: locs[i].Segment, Offset: locs[i].Offset}
 	}
 	return locs, entries
+}
+
+func (s *VerifySuite) oldestSegment() string {
+	entries, err := os.ReadDir(store.EventsDir(s.dir))
+	s.Require().NoError(err)
+	return entries[0].Name()
+}
+
+func (s *VerifySuite) retain() {
+	w, err := store.OpenWriter(s.T().Context(), s.dir, time.Now)
+	s.Require().NoError(err)
+	_, ok, err := w.Retain(s.T().Context(), time.Now().Add(30*24*time.Hour), store.DefaultRetention)
+	s.Require().NoError(err)
+	s.Require().True(ok)
+	s.Require().NoError(w.Close())
 }
 
 func (s *VerifySuite) runVerify() (string, error) {

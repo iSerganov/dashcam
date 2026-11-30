@@ -48,6 +48,13 @@ func (r *Reader) Close() error {
 	return errors.Join(r.ix.Close(), r.segments.Close())
 }
 
+// Retention returns the latest retention record, and the latest one the size cap caused; each is
+// nil when there has been none. When bySize is not nil and its HistoryFrom is later than the
+// retention period allows, the UI must tell the user the size cap shortened the history.
+func (r *Reader) Retention(ctx context.Context) (latest, bySize *event.RetentionRecord, err error) {
+	return r.ix.Retention(ctx)
+}
+
 // Events returns the page of events q selects, with each event's full record from the segments.
 func (r *Reader) Events(ctx context.Context, q index.Query) (Page, error) {
 	rows, err := r.ix.Query(ctx, q)

@@ -36,11 +36,23 @@ func (s *RebuildSuite) SetupSubTest() {
 	s.SetupTest()
 }
 
+// rowView is an index row without its rowid, which only has to keep the rows' order: after
+// retention deletes rows, a rebuilt index numbers them from 1 again.
+type rowView struct {
+	ID      string
+	Time    time.Time
+	Level   event.Level
+	Score   int
+	Segment string
+	Offset  int64
+}
+
 type indexSnapshot struct {
-	rows     []index.Row
-	counts   map[index.GroupBy][]index.Group
-	sessions []event.SessionRecord
-	head     string
+	rows      []rowView
+	counts    map[index.GroupBy][]index.Group
+	sessions  []event.SessionRecord
+	head      string
+	retention [2]*event.RetentionRecord
 }
 
 func (s *RebuildSuite) TestRebuildGivesTheIndexTheWriterBuilt() {
@@ -192,7 +204,9 @@ func (s *RebuildSuite) snapshot() indexSnapshot {
 	for {
 		rows, err := ix.Query(ctx, q)
 		s.Require().NoError(err)
-		snap.rows = append(snap.rows, rows...)
+		for _, r := range rows {
+			snap.rows = append(snap.rows, rowView{r.ID, r.Time, r.Level, r.Score, r.Segment, r.Offset})
+		}
 		if len(rows) < q.Limit {
 			break
 		}
@@ -205,6 +219,8 @@ func (s *RebuildSuite) snapshot() indexSnapshot {
 	snap.sessions, err = ix.Sessions(ctx, index.SessionFilter{})
 	s.Require().NoError(err)
 	snap.head, err = ix.Head(ctx)
+	s.Require().NoError(err)
+	snap.retention[0], snap.retention[1], err = ix.Retention(ctx)
 	s.Require().NoError(err)
 	return snap
 }

@@ -18,8 +18,9 @@ import (
 // Writer records into the store: each batch goes to the segments first, then into the index.
 // dashcamd writes with it. It is not safe for concurrent use.
 type Writer struct {
-	segments *segment.Writer
-	ix       *index.Index
+	segments  *segment.Writer
+	ix        *index.Index
+	indexPath string
 }
 
 // OpenWriter opens the store in dataDir for writing, creating it if needed; now picks the segment
@@ -37,7 +38,7 @@ func OpenWriter(ctx context.Context, dataDir string, now func() time.Time) (*Wri
 	if err != nil {
 		return nil, errors.Join(err, segments.Close())
 	}
-	return &Writer{segments: segments, ix: ix}, nil
+	return &Writer{segments: segments, ix: ix, indexPath: IndexPath(dataDir)}, nil
 }
 
 // Append writes recs to the segments, then indexes the events and the session summaries among
@@ -46,7 +47,7 @@ func OpenWriter(ctx context.Context, dataDir string, now func() time.Time) (*Wri
 func (w *Writer) Append(ctx context.Context, recs ...chain.Record) error {
 	for i, rec := range recs {
 		switch rec.(type) {
-		case *event.Event, *event.SessionRecord:
+		case *event.Event, *event.SessionRecord, *event.RetentionRecord:
 		default:
 			return fmt.Errorf("record %d: unknown record type %T", i, rec)
 		}
@@ -55,23 +56,31 @@ func (w *Writer) Append(ctx context.Context, recs ...chain.Record) error {
 	if err != nil {
 		return err
 	}
-	var entries []index.Entry
-	for i, rec := range recs {
-		switch r := rec.(type) {
-		case *event.Event:
-			entries = append(entries, index.Entry{Event: r, Segment: locs[i].Segment, Offset: locs[i].Offset})
-		case *event.SessionRecord:
-			if err := w.ix.UpsertSession(ctx, r); err != nil {
-				return err
-			}
-		}
-	}
-	return w.ix.InsertEvents(ctx, entries, w.segments.Head())
+	return w.index(ctx, recs, locs)
 }
 
 // Close closes the index and the segments, and releases the store.
 func (w *Writer) Close() error {
 	return errors.Join(w.ix.Close(), w.segments.Close())
+}
+
+func (w *Writer) index(ctx context.Context, recs []chain.Record, locs []segment.Location) error {
+	var entries []index.Entry
+	for i, rec := range recs {
+		var err error
+		switch r := rec.(type) {
+		case *event.Event:
+			entries = append(entries, index.Entry{Event: r, Segment: locs[i].Segment, Offset: locs[i].Offset})
+		case *event.SessionRecord:
+			err = w.ix.UpsertSession(ctx, r)
+		case *event.RetentionRecord:
+			err = w.ix.SetRetention(ctx, r)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return w.ix.InsertEvents(ctx, entries, w.segments.Head())
 }
 
 func openIndex(ctx context.Context, dataDir string) (*index.Index, error) {

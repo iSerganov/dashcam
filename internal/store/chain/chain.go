@@ -155,6 +155,16 @@ func (v *Verifier) End() (int, error) {
 	return v.afterHead, nil
 }
 
+// PrevOf returns the prev_hash of a sealed line, with or without its newline. It does not check
+// that the line's hash matches the line.
+func PrevOf(line []byte) (string, error) {
+	sl, err := split(line)
+	if err != nil {
+		return "", err
+	}
+	return string(sl.prev), nil
+}
+
 // HashOf returns the hash at the end of a sealed line, with or without its newline. It does not
 // check that the hash matches the line.
 func HashOf(line []byte) (string, error) {

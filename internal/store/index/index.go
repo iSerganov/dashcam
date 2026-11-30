@@ -128,12 +128,17 @@ func (ix *Index) InsertEvents(ctx context.Context, entries []Entry, head string)
 				return fmt.Errorf("insert event %s: %w", e.Event.ID, err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
-			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, headKey, head); err != nil {
+		if err := setMeta(ctx, tx, headKey, head); err != nil {
 			return fmt.Errorf("record chain head: %w", err)
 		}
 		return nil
 	})
+}
+
+func setMeta(ctx context.Context, tx *sql.Tx, key, value string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
 }
 
 // Head returns the chain head recorded by the last InsertEvents, or "" before the first one.
