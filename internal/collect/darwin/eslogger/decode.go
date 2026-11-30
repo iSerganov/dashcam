@@ -1,0 +1,218 @@
+// Package eslogger turns the JSON lines Apple's eslogger prints into Dashcam events. The kind
+// each eslogger event becomes is listed in doc/phase-0.md, decision D7.
+package eslogger
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/iSerganov/dashcam/internal/event"
+)
+
+// Source is the event source of every record this package decodes.
+const Source = "darwin.eslogger"
+
+// ErrUnknownEvent is returned for an eslogger event this package has no decoder for.
+var ErrUnknownEvent = errors.New("eslogger: unknown event")
+
+// ErrNotOneEvent is returned for a message whose "event" object does not hold exactly one event.
+var ErrNotOneEvent = errors.New("eslogger: a message must hold exactly one event")
+
+// FieldError is returned for a known event whose message or payload has a field that is missing
+// or of the wrong type. It never holds the line itself, which can hold paths and command lines.
+type FieldError struct {
+	Event string
+	Err   error
+}
+
+func (e *FieldError) Error() string {
+	return fmt.Sprintf("eslogger: %s event: %v", e.Event, e.Err)
+}
+
+func (e *FieldError) Unwrap() error {
+	return e.Err
+}
+
+// Record is one decoded eslogger message. Event has no ID, host or chain fields yet: dashcamd
+// sets them when it writes the event.
+type Record struct {
+	Event event.Event
+	// Seq is eslogger's global_seq_num; a gap in it means Endpoint Security dropped events.
+	Seq uint64
+	// PIDVersion tells apart two processes that had the same PID at different times.
+	PIDVersion int
+	// Script is the script a shebang line ran, set on exec only.
+	Script string
+}
+
+// Decode turns one eslogger line into a Record. It returns false, with no error, for a message
+// Dashcam does not store, such as the close of a file that was not modified.
+//
+// An error is a *json.SyntaxError for a line that is not JSON, ErrNotOneEvent, ErrUnknownEvent,
+// or a *FieldError.
+func Decode(line []byte) (Record, bool, error) {
+	var m message
+	// After a field of the wrong type, Unmarshal still fills the others, so the event is known.
+	envelopeErr := json.Unmarshal(line, &m)
+	if _, notJSON := errors.AsType[*json.SyntaxError](envelopeErr); notJSON {
+		return Record{}, false, envelopeErr
+	}
+	name, raw, err := m.onlyEvent()
+	if err != nil {
+		return Record{}, false, err
+	}
+	decodeEvent, known := decoders[name]
+	if !known {
+		return Record{}, false, fmt.Errorf("%w %q", ErrUnknownEvent, name)
+	}
+	if envelopeErr != nil {
+		return Record{}, false, &FieldError{Event: name, Err: envelopeErr}
+	}
+	rec, keep, err := m.decode(raw, decodeEvent)
+	if err != nil {
+		return Record{}, false, &FieldError{Event: name, Err: err}
+	}
+	return rec, keep, nil
+}
+
+// decodeFunc fills rec from one event's payload, and returns false when the event is not stored.
+type decodeFunc func(raw json.RawMessage, rec *Record) (bool, error)
+
+var decoders = map[string]decodeFunc{
+	"exec": decodeExec,
+	"fork": decodeFork,
+	"exit": decodeExit,
+
+	"open":     decodeOpen,
+	"close":    decodeClose,
+	"write":    fileAt(event.KindFileWrite),
+	"create":   decodeCreate,
+	"unlink":   fileAt(event.KindFileDelete),
+	"rename":   decodeRename,
+	"setmode":  fileAt(event.KindFileChmod),
+	"setowner": fileAt(event.KindFileChown),
+	"readdir":  fileAt(event.KindFileReaddir),
+}
+
+type message struct {
+	Time    time.Time                  `json:"time"`
+	Seq     uint64                     `json:"global_seq_num"`
+	Process process                    `json:"process"`
+	Event   map[string]json.RawMessage `json:"event"`
+}
+
+func (m *message) onlyEvent() (string, json.RawMessage, error) {
+	if len(m.Event) == 1 {
+		for name, raw := range m.Event {
+			return name, raw, nil
+		}
+	}
+	return "", nil, ErrNotOneEvent
+}
+
+func (m *message) decode(raw json.RawMessage, decodeEvent decodeFunc) (Record, bool, error) {
+	if m.Time.IsZero() {
+		return Record{}, false, errMissing("time")
+	}
+	if m.Process.AuditToken.PID == 0 {
+		return Record{}, false, errMissing("process.audit_token.pid")
+	}
+	rec := Record{
+		Event: event.Event{
+			RecordType: event.RecordTypeEvent,
+			Time:       m.Time,
+			Source:     Source,
+			Proc:       m.Process.proc(),
+		},
+		Seq:        m.Seq,
+		PIDVersion: m.Process.AuditToken.PIDVersion,
+	}
+	keep, err := decodeEvent(raw, &rec)
+	return rec, keep, err
+}
+
+type process struct {
+	AuditToken struct {
+		PID        int `json:"pid"`
+		PIDVersion int `json:"pidversion"`
+		EUID       int `json:"euid"`
+	} `json:"audit_token"`
+	PPID       int    `json:"ppid"`
+	Executable file   `json:"executable"`
+	SigningID  string `json:"signing_id"`
+	TeamID     string `json:"team_id"`
+}
+
+func (p *process) proc() event.Proc {
+	return event.Proc{
+		PID:       p.AuditToken.PID,
+		PPID:      p.PPID,
+		Exe:       p.Executable.Path,
+		SigningID: p.SigningID,
+		TeamID:    p.TeamID,
+		UID:       p.AuditToken.EUID,
+	}
+}
+
+type file struct {
+	Path      string `json:"path"`
+	Truncated bool   `json:"path_truncated"`
+}
+
+func errMissing(field string) error {
+	return fmt.Errorf("%s is missing", field)
+}
+
+func payload[T any](raw json.RawMessage) (T, error) {
+	var p T
+	err := json.Unmarshal(raw, &p)
+	return p, err
+}
+
+func decodeExec(raw json.RawMessage, rec *Record) (bool, error) {
+	p, err := payload[struct {
+		Target process  `json:"target"`
+		Args   []string `json:"args"`
+		Cwd    file     `json:"cwd"`
+		Script *file    `json:"script"`
+	}](raw)
+	if err != nil {
+		return false, err
+	}
+	if p.Target.AuditToken.PID == 0 {
+		return false, errMissing("target.audit_token.pid")
+	}
+	rec.Event.Kind = event.KindProcExec
+	rec.Event.Proc = p.Target.proc()
+	rec.Event.Proc.Args = p.Args
+	rec.Event.Proc.Cwd = p.Cwd.Path
+	rec.PIDVersion = p.Target.AuditToken.PIDVersion
+	if p.Script != nil {
+		rec.Script = p.Script.Path
+	}
+	return true, nil
+}
+
+// decodeFork records the child, whose PPID is the parent, so lineage reads from child to parent.
+func decodeFork(raw json.RawMessage, rec *Record) (bool, error) {
+	p, err := payload[struct {
+		Child process `json:"child"`
+	}](raw)
+	if err != nil {
+		return false, err
+	}
+	if p.Child.AuditToken.PID == 0 {
+		return false, errMissing("child.audit_token.pid")
+	}
+	rec.Event.Kind = event.KindProcFork
+	rec.Event.Proc = p.Child.proc()
+	rec.PIDVersion = p.Child.AuditToken.PIDVersion
+	return true, nil
+}
+
+func decodeExit(_ json.RawMessage, rec *Record) (bool, error) {
+	rec.Event.Kind = event.KindProcExit
+	return true, nil
+}

@@ -1,0 +1,16 @@
+{
+  "record_type": "event",
+  "id": "01JDX7QD1XK2M4N6P8Q0R2S4T7",
+  "time": "2026-11-27T10:10:04.31-08:00",
+  "host": "dev-mac",
+  "source": "darwin.eslogger",
+  "kind": "file.write",
+  "session": {"id": "s_01JDX7F2A0V2W4X6Y8Z0A2B4C6"},
+  "proc": {"pid": 48977, "exe": "node"},
+  "file": {"path": "/Users/dev/work/a/b/c/d/e/f", "class": "workspace", "path_truncated": true},
+  "intent": null,
+  "score": 0,
+  "level": "INFO",
+  "prev_hash": "sha256:e41f08",
+  "hash": "sha256:5b9d21"
+}

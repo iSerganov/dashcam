@@ -75,7 +75,9 @@ type Proc struct {
 	PPID      int    `json:"ppid,omitempty"`
 	Exe       string `json:"exe"`
 	SigningID string `json:"signing_id,omitempty"`
-	Cwd       string `json:"cwd,omitempty"`
+	// TeamID is the Apple Developer Team ID the binary is signed with; empty for Apple's own.
+	TeamID string `json:"team_id,omitempty"`
+	Cwd    string `json:"cwd,omitempty"`
 	// Args holds the command line with secrets redacted.
 	Args []string `json:"args,omitempty"`
 	UID  int      `json:"uid,omitempty"`
@@ -89,6 +91,9 @@ type File struct {
 	Class PathClass `json:"class"`
 	// OldPath is the path before a rename.
 	OldPath string `json:"old_path,omitempty"`
+	// PathTruncated is true when the OS reported only the start of Path or OldPath, because
+	// the full path was longer than it reports.
+	PathTruncated bool `json:"path_truncated,omitempty"`
 }
 
 // Net is one network flow. Content is never captured, only its endpoints and size.

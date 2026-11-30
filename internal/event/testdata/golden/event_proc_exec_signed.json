@@ -1,0 +1,24 @@
+{
+  "record_type": "event",
+  "id": "01JDX7P4K8M2N6Q0R3S5T7V9W1",
+  "time": "2026-11-27T10:06:12.5-08:00",
+  "host": "dev-mac",
+  "source": "darwin.eslogger",
+  "kind": "proc.exec",
+  "session": null,
+  "proc": {
+    "pid": 50140,
+    "ppid": 50112,
+    "exe": "/Users/dev/.local/bin/claude",
+    "signing_id": "com.example.claude",
+    "team_id": "Q7X2ZK4M9P",
+    "cwd": "/Users/dev/work/payments",
+    "args": ["claude", "--print", "fix the failing test"],
+    "uid": 501
+  },
+  "intent": null,
+  "score": 0,
+  "level": "INFO",
+  "prev_hash": "sha256:6e1d",
+  "hash": "sha256:7f2e"
+}
