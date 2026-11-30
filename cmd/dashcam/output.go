@@ -56,31 +56,48 @@ type table struct {
 }
 
 func (t *table) write(w io.Writer, color bool) error {
-	header := make([]cell, len(t.cols))
-	for i, c := range t.cols {
-		header[i] = cell{text: c.name}
+	return (&tableStream{w: w, color: color, cols: t.cols}).write(t.rows)
+}
+
+// A tableStream writes a table a few rows at a time, as tail gets them. The header goes out with
+// the first rows. A column widens when a wider value comes, so the rows after it shift.
+type tableStream struct {
+	w       io.Writer
+	color   bool
+	cols    []column
+	widths  []int
+	started bool
+}
+
+func (t *tableStream) write(rows [][]cell) error {
+	if !t.started {
+		header := make([]cell, len(t.cols))
+		for i, c := range t.cols {
+			header[i] = cell{text: c.name}
+		}
+		rows = append([][]cell{header}, rows...)
+		t.widths = make([]int, len(t.cols))
+		t.started = true
 	}
-	rows := append([][]cell{header}, t.rows...)
-	widths := make([]int, len(t.cols))
 	for _, row := range rows {
 		for i, c := range row {
-			widths[i] = max(widths[i], utf8.RuneCountInString(c.text))
+			t.widths[i] = max(t.widths[i], utf8.RuneCountInString(c.text))
 		}
 	}
 	var b strings.Builder
 	for _, row := range rows {
-		t.writeRow(&b, row, widths, color)
+		t.writeRow(&b, row)
 	}
-	_, err := io.WriteString(w, b.String())
+	_, err := io.WriteString(t.w, b.String())
 	return err
 }
 
 // writeRow pads each cell to its column's width, two spaces apart, and leaves no trailing space.
-func (t *table) writeRow(b *strings.Builder, row []cell, widths []int, color bool) {
+func (t *tableStream) writeRow(b *strings.Builder, row []cell) {
 	parts := make([]string, len(row))
 	for i, c := range row {
-		pad := strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c.text))
-		text := colorize(c.text, c.color, color)
+		pad := strings.Repeat(" ", t.widths[i]-utf8.RuneCountInString(c.text))
+		text := colorize(c.text, c.color, t.color)
 		if t.cols[i].right {
 			parts[i] = pad + text
 		} else {
