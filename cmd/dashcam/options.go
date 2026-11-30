@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/iSerganov/dashcam/internal/store"
+)
+
+var (
+	errNoStore   = errors.New("no store yet: is dashcamd running?")
+	errBadTime   = errors.New("bad time")
+	errBadOutput = errors.New("bad output format")
+)
+
+// env is what a command takes from the process it runs in. Tests fix every field, so the output
+// does not depend on the machine.
+type env struct {
+	stdout, stderr io.Writer
+	now            func() time.Time
+	loc            *time.Location
+	home           string
+	color          bool
+}
+
+// colorOn reports whether output to a terminal or a pipe gets colour: only on a terminal, unless
+// NO_COLOR is set to anything (no-color.org) or TERM is dumb.
+func colorOn(terminal bool, getenv func(string) string) bool {
+	return terminal && getenv("NO_COLOR") == "" && getenv("TERM") != "dumb"
+}
+
+func (a *app) openReader(ctx context.Context) (*store.Reader, error) {
+	if _, err := os.Stat(store.IndexPath(a.dataDir)); errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w (looked in %s)", errNoStore, a.dataDir)
+	}
+	return store.OpenReader(ctx, a.dataDir)
+}
+
+// parseTime reads a --since or --until value: a duration back from now, such as 90m, 2h or 7d,
+// an RFC 3339 timestamp, or a date YYYY-MM-DD in loc.
+func parseTime(v string, now time.Time, loc *time.Location) (time.Time, error) {
+	if days, ok := strings.CutSuffix(v, "d"); ok {
+		if n, err := strconv.Atoi(days); err == nil && n >= 0 {
+			return now.AddDate(0, 0, -n), nil
+		}
+	}
+	if d, err := time.ParseDuration(v); err == nil && d >= 0 {
+		return now.Add(-d), nil
+	}
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t, nil
+	}
+	if t, err := time.ParseInLocation(time.DateOnly, v, loc); err == nil {
+		return t, nil
+	}
+	return time.Time{}, fmt.Errorf("%w %q: use a duration such as 2h or 7d, an RFC 3339 time, or a date YYYY-MM-DD", errBadTime, v)
+}
+
+// output is a command's output format, for --output.
+type output string
+
+const (
+	outputTable  output = "table"
+	outputJSON   output = "json"
+	outputNDJSON output = "ndjson"
+)
+
+func (o *output) String() string { return string(*o) }
+
+func (o *output) Set(v string) error {
+	switch output(v) {
+	case outputTable, outputJSON, outputNDJSON:
+		*o = output(v)
+		return nil
+	}
+	return fmt.Errorf("%w %q: use table, json or ndjson", errBadOutput, v)
+}
+
+func (o *output) Type() string { return "format" }

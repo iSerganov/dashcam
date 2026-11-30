@@ -1,0 +1,4 @@
+SESSION       AGENT              MODEL            WORKSPACE            START  EVENTS  WORST
+s_01JDX7F2A0  claude-code 2.1.4  claude-opus-4-6  ~/work/payments-api  02:02     318  [1;31mCRITICAL 97[0m
+s_01JDX6C3K8  cursor 2.3         gpt-5.1          ~/work/web-app       01:40     842  LOW 31
+s_01JDX5B7Q1  codex-cli 0.63     gpt-5.1-codex    ~/work/infra         00:15   1,204  [33mMEDIUM 44[0m
