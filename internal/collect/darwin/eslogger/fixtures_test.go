@@ -113,6 +113,14 @@ func (s *FixturesSuite) TestEveryFixtureLineDecodesToItsKind() {
 	}
 }
 
+func (s *FixturesSuite) TestARecordedRenameOntoANewNameJoinsFolderAndFileName() {
+	const dir = "/private/tmp/dashcam-fixtures/dashcam-replay.nIOVNB/exfil.git"
+	rec, stored, err := Decode(fixtureLines(s.T(), "rename.ndjson")[3])
+	s.Require().NoError(err)
+	s.Require().True(stored)
+	s.Equal(&event.File{Path: dir + "/HEAD", OldPath: dir + "/HEAD.lock"}, rec.Event.File)
+}
+
 func (s *FixturesSuite) assertComplete(rec Record, kind event.Kind, line int) {
 	ev := rec.Event
 	s.Equal(kind, ev.Kind, "line %d", line)

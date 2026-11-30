@@ -62,7 +62,9 @@ the machine happens to be doing. It starts eslogger, runs [`trigger.sh`](trigger
 (not as root), and keeps only events from that script's process tree. The script runs every
 incident replay and a few extra safe triggers, all inside temp sandboxes. Then:
 
-- each event type gets one `<event>.ndjson` file with up to `-per-type` (default 3) events;
+- each event type gets one `<event>.ndjson` file with up to `-per-type` (default 3) events.
+  `create` and `rename` keep that many for each destination type, an existing file or a new
+  name, so both shapes are recorded;
 - `list-events.txt` saves what this eslogger offers, so a later macOS that drops an event shows
   up as a diff;
 - every kept line is sanitized first: home and per-user temp folders, the username, hostname,
@@ -74,4 +76,4 @@ or `screensharing_attach`, are listed as not triggered. Read the files before co
 | Flag | Default | Meaning |
 |---|---|---|
 | `-fixtures` | — | Folder to write fixtures to; switches the spike to fixture mode |
-| `-per-type` | `3` | Events to keep per event type |
+| `-per-type` | `3` | Events to keep per event type, and per destination type for `create` and `rename` |

@@ -34,7 +34,7 @@ func run() error {
 	agents := flag.String("agents", "claude,codex", "comma-separated agent executable names")
 	only := flag.String("events", "", "comma-separated eslogger events to subscribe to instead of the roadmap's full set")
 	fixtureDir := flag.String("fixtures", "", "write sanitized fixtures from the trigger script to this folder instead of measuring")
-	perType := flag.Int("per-type", 3, "with -fixtures: how many events to keep per event type")
+	perType := flag.Int("per-type", 3, "with -fixtures: how many events to keep per event type, and per destination type for create and rename")
 	flag.Parse()
 	if os.Geteuid() != 0 {
 		return errors.New("eslogger needs root: run make spike.eslogger, which asks for your password")
