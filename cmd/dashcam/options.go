@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +20,7 @@ var (
 	errNoStore   = errors.New("no store yet: is dashcamd running?")
 	errBadTime   = errors.New("bad time")
 	errBadOutput = errors.New("bad output format")
+	errBadValue  = errors.New("bad value")
 )
 
 // env is what a command takes from the process it runs in. Tests fix every field, so the output
@@ -28,6 +31,8 @@ type env struct {
 	loc            *time.Location
 	home           string
 	color          bool
+	// batch is how many events --all reads from the store at a time.
+	batch int
 }
 
 // colorOn reports whether output to a terminal or a pipe gets colour: only on a terminal, unless
@@ -61,6 +66,15 @@ func parseTime(v string, now time.Time, loc *time.Location) (time.Time, error) {
 		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("%w %q: use a duration such as 2h or 7d, an RFC 3339 time, or a date YYYY-MM-DD", errBadTime, v)
+}
+
+// pick returns the choice that v names, for a flag such as --sort.
+func pick[T any](flag, v string, choices map[string]T) (T, error) {
+	if c, ok := choices[v]; ok {
+		return c, nil
+	}
+	var zero T
+	return zero, fmt.Errorf("%w --%s %q: use %s", errBadValue, flag, v, strings.Join(slices.Sorted(maps.Keys(choices)), " or "))
 }
 
 // output is a command's output format, for --output.
