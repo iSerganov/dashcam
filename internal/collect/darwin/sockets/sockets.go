@@ -27,7 +27,7 @@ const StateNone = "-"
 type Socket struct {
 	Proto Proto
 	Local netip.AddrPort
-	// Remote is the zero port of an address when the socket is not connected, such as a listener.
+	// Remote has port 0 when the socket is not connected, as a listener's is.
 	Remote netip.AddrPort
 	// State is the TCP state, such as "ESTABLISHED" or "LISTEN", or StateNone for UDP.
 	State string

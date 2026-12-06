@@ -22,14 +22,23 @@ typedef struct {
 	unsigned char laddr[16], raddr[16];
 } dc_socket;
 
-// dc_sockets copies up to max internet sockets of pid into out. It returns how many it
+// dc_fd_slack is how many descriptors the fd list has room for beyond the count the kernel
+// reports, since the process may open more between the sizing call and the listing call.
+#define dc_fd_slack 32
+
+// dc_sockets copies up to max TCP and UDP sockets of pid into out. It returns how many it
 // copied, or -1 when the process cannot be read.
 static int dc_sockets(int pid, dc_socket *out, int max) {
 	int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
 	if (size <= 0) return -1;
+	size += dc_fd_slack * (int)PROC_PIDLISTFD_SIZE;
 	struct proc_fdinfo *fds = malloc(size);
 	if (fds == NULL) return -1;
 	size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, size);
+	if (size <= 0) {
+		free(fds);
+		return -1;
+	}
 	int n = 0;
 	for (int i = 0; i < size / (int)PROC_PIDLISTFD_SIZE && n < max; i++) {
 		if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
@@ -37,6 +46,8 @@ static int dc_sockets(int pid, dc_socket *out, int max) {
 		if (proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &si, sizeof si) != sizeof si) continue;
 		int family = si.psi.soi_family;
 		if (family != AF_INET && family != AF_INET6) continue;
+		int proto = si.psi.soi_protocol;
+		if (proto != IPPROTO_TCP && proto != IPPROTO_UDP) continue;
 
 		struct in_sockinfo *in;
 		dc_socket *s = &out[n];
@@ -50,16 +61,19 @@ static int dc_sockets(int pid, dc_socket *out, int max) {
 		} else {
 			continue;
 		}
-		s->family = family;
-		s->proto = si.psi.soi_protocol;
+		// A dual-stack socket has family AF_INET6 even when its peer is IPv4; vflag says which
+		// of the two address layouts the socket holds.
+		int v6 = (in->insi_vflag & INI_IPV6) != 0;
+		s->family = v6 ? AF_INET6 : AF_INET;
+		s->proto = proto;
 		s->lport = ntohs((uint16_t)in->insi_lport);
 		s->rport = ntohs((uint16_t)in->insi_fport);
-		if (family == AF_INET) {
-			memcpy(s->laddr, &in->insi_laddr.ina_46.i46a_addr4, 4);
-			memcpy(s->raddr, &in->insi_faddr.ina_46.i46a_addr4, 4);
-		} else {
+		if (v6) {
 			memcpy(s->laddr, &in->insi_laddr.ina_6, 16);
 			memcpy(s->raddr, &in->insi_faddr.ina_6, 16);
+		} else {
+			memcpy(s->laddr, &in->insi_laddr.ina_46.i46a_addr4, 4);
+			memcpy(s->raddr, &in->insi_faddr.ina_46.i46a_addr4, 4);
 		}
 		n++;
 	}
@@ -84,8 +98,11 @@ import (
 	"unsafe"
 )
 
-// maxSocketsPerProcess bounds what one process can add to a snapshot.
 const maxSocketsPerProcess = 1024
+
+// stateUnknown is the State of a TCP socket whose state libproc reports as a value this package
+// does not know.
+const stateUnknown = "UNKNOWN"
 
 var tcpStates = [...]string{
 	"CLOSED", "LISTEN", "SYN_SENT", "SYN_RECEIVED", "ESTABLISHED", "CLOSE_WAIT",
@@ -96,20 +113,24 @@ var tcpStates = [...]string{
 func Available() bool { return true }
 
 // Snapshot returns the sockets of each of pids, in order. A process that cannot be read, because
-// it exited or belongs to another user, is left out.
+// it exited or belongs to another user, is left out, and so is one whose PID was reused while it
+// was being read. A process holds at most 1024 sockets in the result; the rest are dropped.
 func Snapshot(pids []int) []Process {
 	buf := make([]C.dc_socket, maxSocketsPerProcess)
 	out := make([]Process, 0, len(pids))
 	for _, pid := range pids {
-		var sec, usec C.int64_t
-		if C.dc_start(C.int(pid), &sec, &usec) != 0 {
+		start, ok := startOf(pid)
+		if !ok {
 			continue
 		}
 		n := int(C.dc_sockets(C.int(pid), &buf[0], C.int(len(buf))))
 		if n < 0 {
 			continue
 		}
-		p := Process{PID: pid, Start: time.Unix(int64(sec), int64(usec)*int64(time.Microsecond)).UTC(), Sockets: make([]Socket, 0, n)}
+		if again, ok := startOf(pid); !ok || !again.Equal(start) {
+			continue
+		}
+		p := Process{PID: pid, Start: start, Sockets: make([]Socket, 0, n)}
 		for i := range buf[:n] {
 			p.Sockets = append(p.Sockets, convert(&buf[i]))
 		}
@@ -118,10 +139,19 @@ func Snapshot(pids []int) []Process {
 	return out
 }
 
+func startOf(pid int) (time.Time, bool) {
+	var sec, usec C.int64_t
+	if C.dc_start(C.int(pid), &sec, &usec) != 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(int64(sec), int64(usec)*int64(time.Microsecond)).UTC(), true
+}
+
 func convert(raw *C.dc_socket) Socket {
 	s := Socket{Proto: UDP, State: StateNone}
 	if raw.proto == C.IPPROTO_TCP {
 		s.Proto = TCP
+		s.State = stateUnknown
 		if st := int(raw.state); st >= 0 && st < len(tcpStates) {
 			s.State = tcpStates[st]
 		}
@@ -137,7 +167,6 @@ func convert(raw *C.dc_socket) Socket {
 	return s
 }
 
-// bytesOf views a C address array as Go bytes without copying it.
 func bytesOf(addr *[16]C.uchar) []byte {
 	return unsafe.Slice((*byte)(unsafe.Pointer(addr)), len(addr))
 }

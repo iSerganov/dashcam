@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -23,23 +24,41 @@ func TestSocketsSuite(t *testing.T) {
 
 var initTime = time.Now()
 
-func (s *SocketsSuite) TestSeesAnEstablishedTCPConnectionAndItsListener() {
-	done := make(chan struct{})
-	client, listener := s.pair(done)
-	defer func() { _ = listener.Close() }()
-	defer close(done)
-	defer func() { _ = client.Close() }()
+func (s *SocketsSuite) TestSeesBothEndsOfATCPConnectionAndItsListener() {
+	loopback := netip.MustParseAddr("127.0.0.1")
+	tests := []struct {
+		name         string
+		listenOn     string
+		wantListenIP netip.Addr
+		wantPeerIP   netip.Addr
+	}{
+		{"IPv4 listener", "127.0.0.1:0", loopback, netip.IPv4Unspecified()},
+		{"dual-stack listener reached over IPv4", ":0", netip.IPv6Unspecified(), netip.IPv6Unspecified()},
+	}
+	for _, tt := range tests {
+		s.Run(tt.name, func() {
+			done := make(chan struct{})
+			client, listener := s.pair(tt.listenOn, done)
+			defer func() { _ = listener.Close() }()
+			defer close(done)
+			defer func() { _ = client.Close() }()
 
-	got := s.self().Sockets
+			got := s.self().Sockets
 
-	local := netip.MustParseAddrPort(client.LocalAddr().String())
-	remote := netip.MustParseAddrPort(listener.Addr().String())
-	established := Socket{Proto: TCP, Local: local, Remote: remote, State: "ESTABLISHED"}
-	s.Contains(got, established)
-	s.True(established.Connected())
-	listening := Socket{Proto: TCP, Local: remote, Remote: netip.AddrPortFrom(netip.IPv4Unspecified(), 0), State: "LISTEN"}
-	s.Contains(got, listening)
-	s.False(listening.Connected())
+			clientAddr := netip.MustParseAddrPort(client.LocalAddr().String())
+			port := netip.MustParseAddrPort(listener.Addr().String()).Port()
+			server := netip.AddrPortFrom(loopback, port)
+			s.Contains(got, Socket{Proto: TCP, Local: clientAddr, Remote: server, State: "ESTABLISHED"})
+			s.Contains(got, Socket{Proto: TCP, Local: server, Remote: clientAddr, State: "ESTABLISHED"})
+			listening := Socket{
+				Proto: TCP, Local: netip.AddrPortFrom(tt.wantListenIP, port),
+				Remote: netip.AddrPortFrom(tt.wantPeerIP, 0), State: "LISTEN",
+			}
+			s.Contains(got, listening)
+			s.False(listening.Connected())
+			s.True(Socket{Remote: server}.Connected())
+		})
+	}
 }
 
 func (s *SocketsSuite) TestSeesAConnectedUDPSocketWithNoState() {
@@ -55,9 +74,20 @@ func (s *SocketsSuite) TestSeesAConnectedUDPSocketWithNoState() {
 	})
 }
 
+func (s *SocketsSuite) TestLeavesOutSocketsThatAreNeitherTCPNorUDP() {
+	before := len(s.self().Sockets)
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, syscall.IPPROTO_ICMP)
+	if err != nil {
+		s.T().Skipf("cannot open an ICMP socket: %v", err)
+	}
+	defer func() { _ = syscall.Close(fd) }()
+
+	s.Len(s.self().Sockets, before)
+}
+
 func (s *SocketsSuite) TestAClosedSocketIsGone() {
 	done := make(chan struct{})
-	client, listener := s.pair(done)
+	client, listener := s.pair("127.0.0.1:0", done)
 	defer func() { _ = listener.Close() }()
 	local := netip.MustParseAddrPort(client.LocalAddr().String())
 	s.Require().NoError(client.Close())
@@ -89,17 +119,14 @@ func (s *SocketsSuite) TestIsAvailableWithCgo() {
 	s.True(Available())
 }
 
-// self returns this process's sockets from a snapshot of it.
 func (s *SocketsSuite) self() Process {
 	procs := Snapshot([]int{os.Getpid()})
 	s.Require().Len(procs, 1)
 	return procs[0]
 }
 
-// pair opens a TCP connection to a local listener and returns the client's end, which holds the
-// connection's socket in this process.
-func (s *SocketsSuite) pair(done <-chan struct{}) (client net.Conn, listener net.Listener) {
-	listener, err := new(net.ListenConfig).Listen(s.T().Context(), "tcp", "127.0.0.1:0")
+func (s *SocketsSuite) pair(listenOn string, done <-chan struct{}) (client net.Conn, listener net.Listener) {
+	listener, err := new(net.ListenConfig).Listen(s.T().Context(), "tcp", listenOn)
 	s.Require().NoError(err)
 	go func() {
 		if c, err := listener.Accept(); err == nil {
@@ -107,7 +134,9 @@ func (s *SocketsSuite) pair(done <-chan struct{}) (client net.Conn, listener net
 			_ = c.Close()
 		}
 	}()
-	client, err = new(net.Dialer).DialContext(s.T().Context(), "tcp", listener.Addr().String())
+	port := netip.MustParseAddrPort(listener.Addr().String()).Port()
+	target := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port)
+	client, err = new(net.Dialer).DialContext(s.T().Context(), "tcp", target.String())
 	s.Require().NoError(err)
 	return client, listener
 }
