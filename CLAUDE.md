@@ -55,8 +55,11 @@ eslogger, nettop, ps or a spike run.
   code change can satisfy the linter.
 - Schema v1 only grows: new fields use `omitempty` or `omitzero`. A rename, a removal or a change
   of meaning is schema v2.
-- Packages that call macOS APIs or tools carry `//go:build darwin`. cgo is limited to
-  `spikes/sockets`.
+- Packages that call macOS APIs or tools carry `//go:build darwin`. cgo is limited to two files:
+  `spikes/sockets/libproc_darwin.go` and `internal/collect/darwin/sockets/libproc_cgo.go`. The
+  product must work on both Mac architectures, arm64 and amd64: no struct size or offset is
+  copied into Go, and a build without cgo or for Linux still compiles. `make build.arch` checks
+  it, and CI runs it.
 - Commit messages follow <https://go.dev/wiki/CommitMessage>: `pkg: what changed`, then why.
 - Keep a pull request to about 500 added or changed lines; split larger work.
 
