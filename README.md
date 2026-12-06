@@ -198,7 +198,7 @@ dashcam query --model 'gpt-5*' --unexplained         # events no tool call expla
 | `--min-level LEVEL` | `INFO`, `LOW`, `MEDIUM`, `HIGH` or `CRITICAL` and above | `LOW` |
 | `--since`, `--until` | A duration (`90m`, `2h`, `7d`), an RFC 3339 time or a date (`2026-11-27`) | Last 24 hours; with `--session`, no limit |
 | `--kind GLOB` | Event kinds, such as `'file.*'` or `net.send` | All |
-| `--path GLOB` | File paths; a leading `~/` is your home folder | All |
+| `--path GLOB` | File paths; a leading `~/` is your home folder, and `/tmp`, `/var` and `/etc` mean `/private/tmp`, `/private/var` and `/private/etc`, where macOS stores them (the notice on stderr says when a glob was rewritten) | All |
 | `--unexplained` | Only events that no tool call explains | Off |
 | `--sort` | `time`, or `level` (then score, then time) | `time` |
 | `--order` | `desc` for newest or worst first, `asc` for the reverse | `desc` |
