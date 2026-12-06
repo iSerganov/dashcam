@@ -128,8 +128,10 @@ func (s *SocketsSuite) self() Process {
 func (s *SocketsSuite) pair(listenOn string, done <-chan struct{}) (client net.Conn, listener net.Listener) {
 	listener, err := new(net.ListenConfig).Listen(s.T().Context(), "tcp", listenOn)
 	s.Require().NoError(err)
+	accepted := make(chan struct{})
 	go func() {
 		if c, err := listener.Accept(); err == nil {
+			close(accepted)
 			<-done
 			_ = c.Close()
 		}
@@ -138,5 +140,11 @@ func (s *SocketsSuite) pair(listenOn string, done <-chan struct{}) (client net.C
 	target := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port)
 	client, err = new(net.Dialer).DialContext(s.T().Context(), "tcp", target.String())
 	s.Require().NoError(err)
+	// The server's end exists only once the listener has accepted the connection.
+	select {
+	case <-accepted:
+	case <-time.After(5 * time.Second):
+		s.FailNow("the listener did not accept the connection")
+	}
 	return client, listener
 }
