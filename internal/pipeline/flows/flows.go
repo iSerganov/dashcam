@@ -1,11 +1,17 @@
 // Package flows follows the sockets of agent processes from one poll to the next and turns them
 // into network events: a net.connect when a flow is first seen, and a net.send with its byte
-// totals and duration when it closes, and every minute while it stays open. It does no I/O and
-// has no clock of its own: the caller gives it each poll and the time.
+// totals and duration when it closes, and every minute while it stays open. The totals of a
+// net.send are cumulative since the net.connect, not since the previous net.send, and a duration
+// ends at the last poll that saw the flow, so it can fall short by up to one poll interval. The
+// package does no I/O and has no clock of its own: the caller gives it each poll and the time.
 package flows
 
 import (
+	"cmp"
+	"maps"
 	"net/netip"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
@@ -67,8 +73,13 @@ type Result struct {
 	// Events are the flow events to store, in order.
 	Events []*event.Event
 	// Dropped are the net.connect events left out because their process was over its cap. They
-	// are returned so the caller can count them; their flows are still followed.
+	// are returned so the caller can count them. Their flows are still followed, but report
+	// nothing, so a process cannot get past the cap through net.send events. A dropped event
+	// leaves FirstSeen unset and does not mark its host as contacted.
 	Dropped []*event.Event
+	// Untracked is how many sockets this poll saw that are not followed because the tracker is
+	// full. They report nothing, and are counted again by each poll that sees them.
+	Untracked int
 }
 
 type flowKey struct {
@@ -81,10 +92,11 @@ type flow struct {
 	started, last, summary time.Time
 	names                  Names
 	in, out                int64
+	// silent is true when the flow's net.connect was dropped: it then reports no net.send.
+	silent bool
 }
 
 type listenKey struct {
-	pid   int
 	proto string
 	port  uint16
 }
@@ -94,11 +106,17 @@ type capKey struct {
 	minute time.Time
 }
 
+// holders lists, in process order, the PIDs that hold each flow and each listener.
+type holders struct {
+	flows     map[flowKey][]int
+	listeners map[listenKey][]int
+}
+
 // Tracker follows flows across polls. It is not safe for concurrent use.
 type Tracker struct {
 	resolver  Resolver
 	flows     map[flowKey]*flow
-	listeners map[listenKey]bool
+	listeners map[listenKey]int
 	starts    map[int]time.Time
 	counts    map[capKey]int
 	hosts     map[string]struct{}
@@ -124,7 +142,7 @@ func WithKnownHosts(hosts []string) Option {
 // New returns a Tracker with no flows.
 func New(opts ...Option) *Tracker {
 	t := &Tracker{
-		flows: map[flowKey]*flow{}, listeners: map[listenKey]bool{}, starts: map[int]time.Time{},
+		flows: map[flowKey]*flow{}, listeners: map[listenKey]int{}, starts: map[int]time.Time{},
 		counts: map[capKey]int{}, hosts: map[string]struct{}{},
 	}
 	for _, opt := range opts {
@@ -137,7 +155,7 @@ func New(opts ...Option) *Tracker {
 // counter restarted keeps its larger total. Counts of flows that are not followed are ignored.
 func (t *Tracker) SetBytes(counts []Bytes) {
 	for _, c := range counts {
-		if f := t.flows[flowKey{c.Proto, c.Local, c.Remote}]; f != nil {
+		if f := t.flows[flowKey{c.Proto, unmap(c.Local), unmap(c.Remote)}]; f != nil {
 			f.in, f.out = max(f.in, c.In), max(f.out, c.Out)
 		}
 	}
@@ -149,56 +167,79 @@ func (t *Tracker) Flows() int {
 }
 
 // Poll takes the sockets of the processes at now and returns the events they cause. A process
-// absent from procs is taken to have exited, so every flow it held closes.
+// absent from procs is taken to have exited, so every flow it held closes. Within a poll, events
+// of flows that close come first, then those of new flows, then the summaries, each group ordered
+// by protocol, local address and remote address.
 func (t *Tracker) Poll(now time.Time, procs []Process) Result {
 	var res Result
-	owners, listening := t.index(procs)
-	t.closeGone(now, procs, owners, &res)
+	valid := t.validPIDs(procs)
+	held := holdersOf(procs)
+	t.closeGone(now, held.flows, valid, &res)
+	t.moveListeners(held.listeners, valid)
 	t.pruneCounts(now)
 	for _, p := range procs {
 		for _, s := range p.Sockets {
 			t.observe(now, p.PID, s, &res)
 		}
 	}
-	t.forgetListeners(listening)
 	t.summarize(now, &res)
 	return res
 }
 
-// index returns the process that holds each connected socket, the first in procs when several
-// share one, and the listeners that exist.
-func (t *Tracker) index(procs []Process) (map[flowKey]int, map[listenKey]bool) {
-	owners := map[flowKey]int{}
-	listening := map[listenKey]bool{}
+func holdersOf(procs []Process) holders {
+	h := holders{flows: map[flowKey][]int{}, listeners: map[listenKey][]int{}}
 	for _, p := range procs {
 		for _, s := range p.Sockets {
 			switch {
 			case isListener(s):
-				listening[listenKey{p.PID, s.Proto, s.Local.Port()}] = true
-			case s.Remote.Port() != 0 && !closing(s):
-				if _, taken := owners[flowKey{s.Proto, s.Local, s.Remote}]; !taken {
-					owners[flowKey{s.Proto, s.Local, s.Remote}] = p.PID
-				}
+				k := listenKey{s.Proto, s.Local.Port()}
+				h.listeners[k] = append(h.listeners[k], p.PID)
+			case isFlow(s):
+				k := keyOf(s)
+				h.flows[k] = append(h.flows[k], p.PID)
 			}
 		}
 	}
-	return owners, listening
+	return h
+}
+
+// owner returns the PID that should hold something: the current one while it still holds it and
+// is still the same process, else the first holder that is. A socket shared with another process,
+// as a forked child shares its parent's, stays open and moves to that process.
+func owner(current int, holding []int, valid map[int]bool) (int, bool) {
+	if valid[current] && slices.Contains(holding, current) {
+		return current, true
+	}
+	for _, pid := range holding {
+		if valid[pid] {
+			return pid, true
+		}
+	}
+	return 0, false
 }
 
 // closeGone closes the flows whose socket is no longer held, or whose process exited or was
-// replaced by a new one with the same PID. A socket shared with another process, as a forked child
-// shares its parent's, stays open and moves to that process.
-func (t *Tracker) closeGone(now time.Time, procs []Process, owners map[flowKey]int, res *Result) {
-	valid := t.validPIDs(procs)
-	for k, f := range t.flows {
-		pid, held := owners[k]
-		switch {
-		case held && valid[f.pid]:
-			f.last = now
-		case held && valid[pid]:
-			f.pid, f.last = pid, now
-		default:
+// replaced by a new one with the same PID.
+func (t *Tracker) closeGone(now time.Time, held map[flowKey][]int, valid map[int]bool, res *Result) {
+	for _, k := range t.sortedFlows() {
+		f := t.flows[k]
+		pid, ok := owner(f.pid, held[k], valid)
+		if !ok {
 			t.closeFlow(now, k, f, res)
+			continue
+		}
+		f.pid, f.last = pid, now
+	}
+}
+
+// moveListeners hands each listener to its holder, and forgets those nobody holds any more, so
+// that a listener that comes back, or is bound again by a new process, is reported anew.
+func (t *Tracker) moveListeners(held map[listenKey][]int, valid map[int]bool) {
+	for k, pid := range t.listeners {
+		if next, ok := owner(pid, held[k], valid); ok {
+			t.listeners[k] = next
+		} else {
+			delete(t.listeners, k)
 		}
 	}
 }
@@ -224,8 +265,19 @@ func (t *Tracker) validPIDs(procs []Process) map[int]bool {
 	return valid
 }
 
+func (t *Tracker) sortedFlows() []flowKey {
+	keys := slices.Collect(maps.Keys(t.flows))
+	slices.SortFunc(keys, func(a, b flowKey) int {
+		return cmp.Or(strings.Compare(a.proto, b.proto), a.local.Compare(b.local), a.remote.Compare(b.remote))
+	})
+	return keys
+}
+
 func (t *Tracker) closeFlow(now time.Time, k flowKey, f *flow, res *Result) {
 	delete(t.flows, k)
+	if f.silent {
+		return
+	}
 	if f.last.Sub(f.started) >= MinReported || f.in+f.out > 0 {
 		res.Events = append(res.Events, t.sendEvent(now, k, f))
 	}
@@ -235,57 +287,55 @@ func (t *Tracker) observe(now time.Time, pid int, s Socket, res *Result) {
 	switch {
 	case isListener(s):
 		t.observeListener(now, pid, s, res)
-	case s.Remote.Port() != 0 && !closing(s):
+	case isFlow(s):
 		t.observeFlow(now, pid, s, res)
 	}
 }
 
 func (t *Tracker) observeListener(now time.Time, pid int, s Socket, res *Result) {
-	k := listenKey{pid, s.Proto, s.Local.Port()}
-	if t.listeners[k] {
+	k := listenKey{s.Proto, s.Local.Port()}
+	if _, known := t.listeners[k]; known {
 		return
 	}
-	t.listeners[k] = true
+	t.listeners[k] = pid
 	res.Events = append(res.Events, &event.Event{
 		RecordType: event.RecordTypeEvent, Time: now, Source: Source, Kind: event.KindNetListen,
 		Proc: event.Proc{PID: pid}, Net: &event.Net{Proto: s.Proto, LocalPort: int(s.Local.Port())},
 	})
 }
 
-func (t *Tracker) forgetListeners(listening map[listenKey]bool) {
-	for k := range t.listeners {
-		if !listening[k] {
-			delete(t.listeners, k)
-		}
-	}
-}
-
 func (t *Tracker) observeFlow(now time.Time, pid int, s Socket, res *Result) {
-	k := flowKey{s.Proto, s.Local, s.Remote}
-	if t.flows[k] != nil || len(t.flows) >= maxFlows {
+	k := keyOf(s)
+	if t.flows[k] != nil {
 		return
 	}
-	f := &flow{pid: pid, started: now, last: now, summary: now, names: t.names(s.Remote.Addr())}
+	if len(t.flows) >= maxFlows {
+		res.Untracked++
+		return
+	}
+	f := &flow{pid: pid, started: now, last: now, summary: now, names: t.names(k.remote.Addr())}
 	t.flows[k] = f
 	ev := &event.Event{
 		RecordType: event.RecordTypeEvent, Time: now, Source: Source, Kind: event.KindNetConnect,
 		Proc: event.Proc{PID: pid}, Net: t.netOf(k, f),
 	}
-	ev.Net.Started, ev.Net.FirstSeen = now, t.firstSeen(f.names, s.Remote.Addr())
+	ev.Net.Started = now
 	ck := capKey{pid, now.Truncate(time.Minute)}
 	if t.counts[ck] >= ConnectsPerMinute {
+		f.silent = true
 		res.Dropped = append(res.Dropped, ev)
 		return
 	}
 	t.counts[ck]++
+	ev.Net.FirstSeen = t.firstSeen(f.names, k.remote.Addr())
 	res.Events = append(res.Events, ev)
 }
 
 // summarize writes the totals so far of every flow that has been open for SummaryEvery since its
 // last summary.
 func (t *Tracker) summarize(now time.Time, res *Result) {
-	for k, f := range t.flows {
-		if now.Sub(f.summary) >= SummaryEvery {
+	for _, k := range t.sortedFlows() {
+		if f := t.flows[k]; !f.silent && now.Sub(f.summary) >= SummaryEvery {
 			f.summary = now
 			res.Events = append(res.Events, t.sendEvent(now, k, f))
 		}
@@ -293,8 +343,9 @@ func (t *Tracker) summarize(now time.Time, res *Result) {
 }
 
 func (t *Tracker) sendEvent(now time.Time, k flowKey, f *flow) *event.Event {
-	if f.names == (Names{}) {
-		f.names = t.names(k.remote.Addr())
+	if f.names.DNS == "" || f.names.SNI == "" {
+		learned := t.names(k.remote.Addr())
+		f.names = Names{DNS: cmp.Or(f.names.DNS, learned.DNS), SNI: cmp.Or(f.names.SNI, learned.SNI)}
 	}
 	n := t.netOf(k, f)
 	n.BytesIn, n.BytesOut, n.BytesPartial = f.in, f.out, true
@@ -322,13 +373,7 @@ func (t *Tracker) names(addr netip.Addr) Names {
 // firstSeen reports whether the host behind a flow was never contacted before, and remembers it.
 // The host is named by its DNS name, else its server name, else its address.
 func (t *Tracker) firstSeen(n Names, addr netip.Addr) bool {
-	host := n.DNS
-	if host == "" {
-		host = n.SNI
-	}
-	if host == "" {
-		host = addr.String()
-	}
+	host := cmp.Or(n.DNS, n.SNI, addr.String())
 	if _, known := t.hosts[host]; known {
 		return false
 	}
@@ -354,8 +399,22 @@ func (t *Tracker) pruneCounts(now time.Time) {
 	}
 }
 
+// keyOf names a flow by its endpoints, with IPv4-mapped IPv6 addresses written as plain IPv4 so
+// that one host is not two.
+func keyOf(s Socket) flowKey {
+	return flowKey{s.Proto, unmap(s.Local), unmap(s.Remote)}
+}
+
+func unmap(a netip.AddrPort) netip.AddrPort {
+	return netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+}
+
 func isListener(s Socket) bool {
 	return s.Proto == "tcp" && s.State == "LISTEN"
+}
+
+func isFlow(s Socket) bool {
+	return s.Remote.Port() != 0 && !closing(s)
 }
 
 // closing reports whether a TCP socket is already shut down, though its socket still exists.

@@ -129,7 +129,8 @@ type Net struct {
 	// LocalPort is the port a net.listen event listens on.
 	LocalPort int `json:"local_port,omitempty"`
 	// BytesPartial is true when the byte counts are a lower bound: they come from sampling, which
-	// misses what a flow sent after its last sample, and counts nothing for UDP.
+	// misses what a flow sent after its last sample, and counts nothing for UDP. Counts of a net.send
+	// are totals since the flow's net.connect, not since the previous net.send.
 	BytesPartial bool `json:"bytes_partial,omitempty"`
 }
 

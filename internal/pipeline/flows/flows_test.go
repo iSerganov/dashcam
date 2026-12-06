@@ -26,6 +26,7 @@ const (
 	connectEv   = "net.connect:7"
 	sendEv      = "net.send:7"
 	exampleHost = "example.test"
+	sniHost     = "sni.test"
 )
 
 var t0 = time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)
@@ -264,7 +265,7 @@ func (s *FlowsSuite) TestFirstSeen() {
 		{"known address is not", []string{"93.184.216.34"}, flows.Names{}, false},
 		{"unknown DNS name is first seen", []string{"other.test"}, flows.Names{DNS: exampleHost}, true},
 		{"known DNS name is not", []string{exampleHost}, flows.Names{DNS: exampleHost}, false},
-		{"known server name is not", []string{"sni.test"}, flows.Names{SNI: "sni.test"}, false},
+		{"known server name is not", []string{sniHost}, flows.Names{SNI: sniHost}, false},
 	}
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
@@ -297,4 +298,132 @@ func (s *FlowsSuite) TestNamesLearnedAfterConnectAppearAtClose() {
 	s.Require().Len(res.Events, 1)
 	s.Equal(exampleHost, res.Events[0].Net.DNSName)
 	s.Equal(exampleHost, res.Events[0].Net.TLSSNI)
+}
+
+func (s *FlowsSuite) TestDroppedConnectKeepsHostFirstSeen() {
+	over := make([]flows.Socket, 0, flows.ConnectsPerMinute)
+	for i := range flows.ConnectsPerMinute {
+		over = append(over, sock(fmt.Sprintf("10.0.0.2:%d", 40000+i), "1.1.1.1:443"))
+	}
+	fresh := sock("10.0.0.2:50000", "93.184.216.34:443")
+	tr := flows.New()
+	res := tr.Poll(t0, []flows.Process{proc(7, append(over, fresh)...)})
+	s.Require().Len(res.Dropped, 1)
+	s.False(res.Dropped[0].Net.FirstSeen)
+	res = tr.Poll(t0.Add(time.Minute), []flows.Process{proc(7, fresh, sock("10.0.0.2:50001", "93.184.216.34:443"))})
+	s.Require().Len(res.Events, 1)
+	s.True(res.Events[0].Net.FirstSeen, "the host was only seen by a dropped connect")
+}
+
+func (s *FlowsSuite) TestDroppedFlowsReportNoSends() {
+	socks := make([]flows.Socket, 0, flows.ConnectsPerMinute+1)
+	for i := range flows.ConnectsPerMinute + 1 {
+		socks = append(socks, sock(fmt.Sprintf("10.0.0.2:%d", 40000+i), "93.184.216.34:443"))
+	}
+	tr := flows.New()
+	tr.Poll(t0, []flows.Process{proc(7, socks...)})
+	tr.SetBytes([]flows.Bytes{{Proto: tcp, Local: socks[flows.ConnectsPerMinute].Local, Remote: socks[0].Remote, In: 9}})
+	summary := tr.Poll(t0.Add(time.Minute), []flows.Process{proc(7, socks...)})
+	s.Len(summary.Events, flows.ConnectsPerMinute, "no summary for the dropped flow")
+	closed := tr.Poll(t0.Add(2*time.Minute), []flows.Process{proc(7)})
+	s.Len(closed.Events, flows.ConnectsPerMinute, "no close for the dropped flow")
+}
+
+func (s *FlowsSuite) TestFullTrackerCountsUntrackedSockets() {
+	const maxFlows = 10_000
+	procs := make([]flows.Process, 0, maxFlows/flows.ConnectsPerMinute+1)
+	for pid := range maxFlows/flows.ConnectsPerMinute + 1 {
+		socks := make([]flows.Socket, 0, flows.ConnectsPerMinute)
+		for i := range flows.ConnectsPerMinute {
+			socks = append(socks, sock(fmt.Sprintf("10.0.%d.2:%d", pid, 1024+i), "93.184.216.34:443"))
+		}
+		procs = append(procs, proc(pid+1, socks...))
+	}
+	tr := flows.New()
+	res := tr.Poll(t0, procs)
+	s.Equal(maxFlows, tr.Flows())
+	s.Equal(flows.ConnectsPerMinute, res.Untracked)
+}
+
+func (s *FlowsSuite) TestListenerOwnership() {
+	l := flows.Socket{Proto: tcp, State: "LISTEN", Local: netip.MustParseAddrPort("0.0.0.0:8080")}
+	tests := []struct {
+		name  string
+		first []flows.Process
+		next  []flows.Process
+		want  []string
+	}{
+		{"listener inherited by a child is reported once", []flows.Process{proc(7, l), proc(8, l)}, []flows.Process{proc(7, l), proc(8, l)}, []string{}},
+		{"listener handed to a child when the parent exits stays reported", []flows.Process{proc(7, l), proc(8, l)}, []flows.Process{proc(8, l)}, []string{}},
+		{
+			"listener bound again by a process that reuses the PID is reported anew",
+			[]flows.Process{proc(7, l)},
+			[]flows.Process{{PID: 7, Start: t0.Add(time.Hour), Sockets: []flows.Socket{l}}},
+			[]string{"net.listen:7"},
+		},
+	}
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			tr := flows.New()
+			s.Len(tr.Poll(t0, tc.first).Events, 1)
+			s.Equal(tc.want, kinds(tr.Poll(t0.Add(time.Second), tc.next).Events))
+		})
+	}
+}
+
+func (s *FlowsSuite) TestSocketMovesToTheProcessThatStillHoldsIt() {
+	conn := sock("10.0.0.2:50000", "93.184.216.34:443")
+	tr := flows.New()
+	tr.Poll(t0, []flows.Process{proc(7, conn), proc(8, conn)})
+	tr.Poll(t0.Add(time.Second), []flows.Process{proc(7), proc(8, conn)})
+	res := tr.Poll(t0.Add(2*time.Second), []flows.Process{proc(7), proc(8)})
+	s.Equal([]string{"net.send:8"}, kinds(res.Events))
+}
+
+func (s *FlowsSuite) TestEventsOfOnePollAreOrdered() {
+	remotes := []string{"9.9.9.9:443", "1.1.1.1:443", "1.1.1.1:80", "5.5.5.5:443"}
+	socks := make([]flows.Socket, 0, len(remotes))
+	for i, r := range remotes {
+		socks = append(socks, sock(fmt.Sprintf("10.0.0.2:%d", 50000+i), r))
+	}
+	want := remotes // the sockets' local ports ascend in this order
+	for range 20 {
+		tr := flows.New()
+		tr.Poll(t0, []flows.Process{proc(7, socks...)})
+		tr.Poll(t0.Add(2*time.Second), []flows.Process{proc(7, socks...)})
+		res := tr.Poll(t0.Add(3*time.Second), []flows.Process{proc(7)})
+		got := make([]string, 0, len(res.Events))
+		for _, e := range res.Events {
+			got = append(got, fmt.Sprintf("%s:%d", e.Net.RemoteIP, e.Net.RemotePort))
+		}
+		s.Equal(want, got)
+	}
+}
+
+func (s *FlowsSuite) TestIPv4MappedAddressIsThePlainAddress() {
+	mapped := sock("[::ffff:10.0.0.2]:50000", "[::ffff:93.184.216.34]:443")
+	plain := sock("10.0.0.2:50001", "93.184.216.34:443")
+	tr := flows.New()
+	first := tr.Poll(t0, []flows.Process{proc(7, mapped)})
+	s.Require().Len(first.Events, 1)
+	s.Equal("93.184.216.34", first.Events[0].Net.RemoteIP)
+	second := tr.Poll(t0.Add(time.Second), []flows.Process{proc(7, mapped, plain)})
+	s.Require().Len(second.Events, 1)
+	s.False(second.Events[0].Net.FirstSeen)
+	tr.SetBytes([]flows.Bytes{{Proto: tcp, Local: netip.MustParseAddrPort("10.0.0.2:50000"), Remote: netip.MustParseAddrPort("93.184.216.34:443"), In: 4}})
+	closed := tr.Poll(t0.Add(2*time.Second), []flows.Process{proc(7)})
+	s.Equal(int64(4), closed.Events[0].Net.BytesIn)
+}
+
+func (s *FlowsSuite) TestNamesLearnedPerField() {
+	conn := sock("10.0.0.2:50000", "93.184.216.34:443")
+	r := fakeResolver{conn.Remote.Addr(): {DNS: exampleHost}}
+	tr := flows.New(flows.WithResolver(r))
+	tr.Poll(t0, []flows.Process{proc(7, conn)})
+	tr.Poll(t0.Add(1500*time.Millisecond), []flows.Process{proc(7, conn)})
+	r[conn.Remote.Addr()] = flows.Names{DNS: "later.test", SNI: sniHost}
+	res := tr.Poll(t0.Add(2*time.Second), []flows.Process{proc(7)})
+	s.Require().Len(res.Events, 1)
+	s.Equal(exampleHost, res.Events[0].Net.DNSName, "a name known at connect is kept")
+	s.Equal(sniHost, res.Events[0].Net.TLSSNI)
 }
