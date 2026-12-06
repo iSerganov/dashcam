@@ -41,8 +41,12 @@ type Record struct {
 	Event event.Event
 	// Seq is eslogger's global_seq_num; a gap in it means Endpoint Security dropped events.
 	Seq uint64
-	// PIDVersion tells apart two processes that had the same PID at different times.
+	// PIDVersion is the process's audit-token version. It changes on every exec, so it cannot tell
+	// a reused PID from a process that ran another program; Start can.
 	PIDVersion int
+	// Start is when the acting process was created. It stays the same across exec, and differs
+	// for a later process that got the same PID. It is zero when eslogger gave none.
+	Start time.Time
 	// Script is the script a shebang line ran, set on exec only.
 	Script string
 }
@@ -141,6 +145,7 @@ func (m *message) decode(raw json.RawMessage, decodeEvent decodeFunc) (Record, b
 		},
 		Seq:        m.Seq,
 		PIDVersion: m.Process.AuditToken.PIDVersion,
+		Start:      m.Process.StartTime,
 	}
 	keep, err := decodeEvent(raw, &rec)
 	return rec, keep, err
@@ -156,6 +161,8 @@ type process struct {
 	Executable file   `json:"executable"`
 	SigningID  string `json:"signing_id"`
 	TeamID     string `json:"team_id"`
+	// StartTime is the process's creation time, as eslogger reports it.
+	StartTime time.Time `json:"start_time"`
 }
 
 func (p *process) proc() event.Proc {
@@ -235,4 +242,5 @@ func procOnly(kind event.Kind) decodeFunc {
 func (rec *Record) setProc(p *process) {
 	rec.Event.Proc = p.proc()
 	rec.PIDVersion = p.AuditToken.PIDVersion
+	rec.Start = p.StartTime
 }

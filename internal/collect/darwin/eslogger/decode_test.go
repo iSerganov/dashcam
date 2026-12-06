@@ -54,6 +54,47 @@ func (s *DecodeSuite) TestEnvelopeFillsTheEventAndRecord() {
 	}, rec)
 }
 
+func (s *DecodeSuite) TestTheStartTimeIsTheActingProcessesOwn() {
+	at := func(micro int) time.Time { return time.Date(2026, 11, 28, 19, 52, 18, micro*1000, time.UTC) }
+	cases := []struct {
+		name      string
+		line      []byte
+		wantPID   int
+		wantStart time.Time
+		wantPV    int
+	}{
+		{
+			name: "a fork stores the child, with the child's start time",
+			line: fixtureLines(s.T(), "fork.ndjson")[0], wantPID: 71715, wantStart: at(881019), wantPV: 4443223,
+		},
+		{
+			name: "the first exec of a process keeps the start time of the fork before it",
+			line: fixtureLines(s.T(), "exec.ndjson")[1], wantPID: 71715, wantStart: at(881019), wantPV: 4443224,
+		},
+		{
+			name: "a second exec of the same process has the same start time and a new pidversion",
+			line: fixtureLines(s.T(), "exec.ndjson")[2], wantPID: 71715, wantStart: at(881019), wantPV: 4443225,
+		},
+		{
+			name:      "a message with no start time leaves it zero",
+			line:      line("exit", `{"stat":0}`),
+			wantPID:   4100,
+			wantStart: time.Time{},
+			wantPV:    77,
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			rec, stored, err := Decode(c.line)
+			s.Require().NoError(err)
+			s.Require().True(stored)
+			s.Equal(c.wantPID, rec.Event.Proc.PID)
+			s.True(c.wantStart.Equal(rec.Start), "start %v, want %v", rec.Start, c.wantStart)
+			s.Equal(c.wantPV, rec.PIDVersion)
+		})
+	}
+}
+
 func (s *DecodeSuite) TestProcessEvents() {
 	cases := []struct {
 		name           string
