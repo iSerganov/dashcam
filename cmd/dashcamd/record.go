@@ -14,6 +14,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
+	"github.com/iSerganov/dashcam/internal/pipeline/session"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
 )
@@ -39,6 +40,10 @@ var defaultTiming = timing{
 	retryWait: time.Second, tries: 3,
 }
 
+// maxSessionPaths is the most distinct paths a session record counts per category, so an agent
+// that reads a huge tree cannot grow dashcamd's memory without bound.
+const maxSessionPaths = 10_000
+
 // recorder moves the events of agent process trees from a source into the store. Everything but
 // the source runs on one goroutine, which owns the writer and the tree.
 type recorder struct {
@@ -50,6 +55,7 @@ type recorder struct {
 
 	host     string
 	tree     *proctree.Tree
+	sessions *session.Tracker
 	entropy  *ulid.MonotonicEntropy
 	restarts int64
 
@@ -64,6 +70,7 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	}
 	defer func() { err = errors.Join(err, w.Close()) }()
 	r.tree = proctree.New(r.cfg.agents)
+	r.sessions = session.New(maxSessionPaths)
 	r.entropy = ulid.Monotonic(rand.Reader, 0)
 	r.started = r.now()
 	r.health(ctx, false)
@@ -98,23 +105,22 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 	defer retain.Stop()
 	healthTick := time.NewTicker(r.cfg.timing.healthEvery)
 	defer healthTick.Stop()
-	var batch []*event.Event
+	var batch []chain.Record
 	for {
 		var err error
 		select {
 		case rec, open := <-recs:
 			if !open {
-				return r.write(ctx, w, batch)
+				return r.write(ctx, w, r.withSessions(batch, r.sessions.Flush))
 			}
-			if _, keep := r.tree.Keep(&rec); keep {
-				batch = append(batch, &rec.Event)
+			if ev := r.attribute(&rec); ev != nil {
+				batch = append(batch, ev)
 			}
-			r.dropSessionChanges()
 			if len(batch) >= r.cfg.timing.batch {
 				err, batch = r.write(ctx, w, batch), nil
 			}
 		case <-flush.C:
-			err, batch = r.write(ctx, w, batch), nil
+			err, batch = r.write(ctx, w, r.withSessions(batch, r.sessions.Due)), nil
 			r.seedAfterRestart(ctx)
 		case <-retain.C:
 			r.retain(ctx, w)
@@ -127,25 +133,61 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 	}
 }
 
+// attribute returns rec's event with its session and lineage set, or nil when rec comes from no
+// agent tree. It also keeps the session tracker in step with the tree. A session the event opens
+// is applied before the event is counted, and one it closes after, so the last event of a session
+// is counted in it.
+func (r *recorder) attribute(rec *eslogger.Record) *event.Event {
+	att, keep := r.tree.Keep(rec)
+	changes := r.tree.Changes()
+	r.applyChanges(changes, rec.Event.Time, true)
+	var ev *event.Event
+	if keep {
+		ev = &rec.Event
+		ev.Session = &event.Session{ID: att.SessionID, Agent: att.Agent, AgentPID: att.AgentPID}
+		ev.Proc.Lineage = att.Lineage
+		r.sessions.Observe(att.SessionID, ev)
+	}
+	r.applyChanges(changes, rec.Event.Time, false)
+	return ev
+}
+
+// applyChanges passes the opened or the closed sessions of changes to the tracker.
+func (r *recorder) applyChanges(changes []proctree.SessionChange, at time.Time, opened bool) {
+	for _, c := range changes {
+		if c.Opened == opened {
+			r.sessions.Apply(c, at)
+		}
+	}
+}
+
+// withSessions returns batch followed by the session records that due makes ready now.
+func (r *recorder) withSessions(batch []chain.Record, due func(time.Time) []*event.SessionRecord) []chain.Record {
+	for _, rec := range due(r.now()) {
+		batch = append(batch, rec)
+	}
+	return batch
+}
+
 // write stamps each event with an ID and the host, and appends the batch, trying again after a
 // wait. It returns the last error once every try failed, so dashcamd exits and launchd restarts
 // it, rather than dropping the batch.
-func (r *recorder) write(ctx context.Context, w *store.Writer, batch []*event.Event) error {
+func (r *recorder) write(ctx context.Context, w *store.Writer, batch []chain.Record) error {
 	if len(batch) == 0 {
 		return nil
 	}
-	recs := make([]chain.Record, len(batch))
-	for i, ev := range batch {
-		id, err := ulid.New(ulid.Timestamp(ev.Time), r.entropy)
-		if err != nil {
-			return err
+	for _, rec := range batch {
+		if ev, isEvent := rec.(*event.Event); isEvent {
+			id, err := ulid.New(ulid.Timestamp(ev.Time), r.entropy)
+			if err != nil {
+				return err
+			}
+			ev.ID, ev.Host = id.String(), r.host
 		}
-		ev.ID, ev.Host = id.String(), r.host
-		recs[i] = ev
 	}
 	var err error
 	for try := 1; try <= r.cfg.timing.tries; try++ {
-		if err = w.Append(ctx, recs...); err == nil {
+		if err = w.Append(ctx, batch...); err == nil {
 			r.lastBatch = r.now()
 			return nil
 		}
@@ -173,13 +215,10 @@ func (r *recorder) seed(ctx context.Context) {
 		return
 	}
 	r.tree.Seed(running)
-	r.dropSessionChanges()
-}
-
-// dropSessionChanges empties the tree's list of opened and closed sessions. Nothing reads it until
-// dashcamd writes session records, and it would grow for as long as dashcamd runs.
-func (r *recorder) dropSessionChanges() {
-	r.tree.Changes()
+	now := r.now()
+	for _, c := range r.tree.Changes() {
+		r.sessions.Apply(c, now)
+	}
 }
 
 func (r *recorder) retain(ctx context.Context, w *store.Writer) {

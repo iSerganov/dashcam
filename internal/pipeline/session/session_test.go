@@ -235,3 +235,18 @@ func (s *SessionSuite) TestDueOrdersRecordsByStartThenID() {
 	}
 	s.Equal([]string{"c", "a", "b"}, ids)
 }
+
+func (s *SessionSuite) TestFlushWritesEveryChangedSessionWithoutWaitingForTheMinute() {
+	tr := New(100)
+	tr.Apply(opened(sid, t0), t0)
+	s.Require().Len(tr.Due(at(0)), 1)
+	tr.Observe(sid, file(5, event.KindFileRead, "/a"))
+	s.Empty(tr.Due(at(10)), "the minute has not passed")
+
+	flushed := tr.Flush(at(10))
+
+	s.Require().Len(flushed, 1)
+	s.Equal(1, flushed[0].Files.Read)
+	s.True(flushed[0].Ended.IsZero(), "the session is still running")
+	s.Empty(tr.Flush(at(11)), "nothing changed since")
+}
