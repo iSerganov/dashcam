@@ -60,6 +60,9 @@ type SessionChange struct {
 	AgentPID int
 	// Opened is false when the session closed.
 	Opened bool
+	// Start is when the agent process was created, set when the session opened; zero when
+	// eslogger or the process table gave none.
+	Start time.Time
 }
 
 type session struct {
@@ -299,7 +302,7 @@ func (t *Tree) onFork(rec *eslogger.Record) *member {
 // open starts a session with the agent process pid as its root.
 func (t *Tree) open(pid int, procName string, agent event.Agent, at, start time.Time) *member {
 	s := &session{id: t.newID(at), agent: agent, agentPID: pid, live: 1}
-	t.changes = append(t.changes, SessionChange{ID: s.id, Agent: agent, AgentPID: pid, Opened: true})
+	t.changes = append(t.changes, SessionChange{ID: s.id, Agent: agent, AgentPID: pid, Opened: true, Start: start})
 	return &member{name: procName, since: at, start: start, sess: s}
 }
 
