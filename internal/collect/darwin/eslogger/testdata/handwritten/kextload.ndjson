@@ -1,2 +1,0 @@
-# Hand-written from the es_event_kextload_t fields in EndpointSecurity/ESMessage.h, not recorded.
-{"time":"2026-11-28T20:14:05.120334000Z","global_seq_num":2006,"process":{"audit_token":{"pid":340,"pidversion":8,"euid":0,"ruid":0},"ppid":1,"executable":{"path":"/usr/libexec/kernelmanagerd"},"signing_id":"com.apple.kernelmanagerd","team_id":null},"event":{"kextload":{"identifier":"com.example.driver"}}}
