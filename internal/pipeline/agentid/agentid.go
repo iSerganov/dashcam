@@ -17,11 +17,15 @@ type knownAgent struct {
 	vendor string
 	// commands are the base names a process, its script or its first argument can carry.
 	commands []string
-	// signingIDs and teamIDs together vouch for a binary: the signing ID names the agent, and the
-	// Team ID says who signed it. Both must match, since anyone can sign a binary with any
-	// signing ID.
-	signingIDs []string
-	teamIDs    []string
+	// signatures are the code signatures that vouch for a binary. Each pairs a signing ID, which
+	// names the agent, with the Team ID that signed it. Both must match, since anyone can sign a
+	// binary with any signing ID.
+	signatures []signature
+}
+
+type signature struct {
+	signingID string
+	teamID    string
 }
 
 // agents is the table. Only the agents whose signature was recorded have signing IDs; the rest
@@ -29,7 +33,7 @@ type knownAgent struct {
 var agents = []knownAgent{
 	{
 		name: "claude-code", vendor: "anthropic", commands: []string{"claude"},
-		signingIDs: []string{"com.anthropic.claude-code"}, teamIDs: []string{"Q6L2SF6YDW"},
+		signatures: []signature{{signingID: "com.anthropic.claude-code", teamID: "Q6L2SF6YDW"}},
 	},
 	{name: "codex-cli", commands: []string{"codex"}},
 	{name: "gemini-cli", commands: []string{"gemini"}},
@@ -51,7 +55,7 @@ type Detector struct {
 // New returns a Detector that also treats a process with one of the extra command names as an
 // agent, named after the command, with no vendor and no signer.
 func New(extraCommands []string) *Detector {
-	return &Detector{extra: extraCommands}
+	return &Detector{extra: slices.Clone(extraCommands)}
 }
 
 // Identify returns the agent that p is, and false when it is none. script is the script a shebang
@@ -84,7 +88,7 @@ func bySignature(p *event.Proc) *knownAgent {
 		return nil
 	}
 	for i := range agents {
-		if slices.Contains(agents[i].signingIDs, p.SigningID) && slices.Contains(agents[i].teamIDs, p.TeamID) {
+		if slices.Contains(agents[i].signatures, signature{signingID: p.SigningID, teamID: p.TeamID}) {
 			return &agents[i]
 		}
 	}

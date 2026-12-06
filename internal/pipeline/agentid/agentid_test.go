@@ -23,8 +23,8 @@ const (
 )
 
 var (
-	signingID = agents[0].signingIDs[0]
-	teamID    = agents[0].teamIDs[0]
+	signingID = agents[0].signatures[0].signingID
+	teamID    = agents[0].signatures[0].teamID
 )
 
 var identifyCases = []struct {
@@ -157,8 +157,7 @@ func (s *AgentIDSuite) TestEveryRowHasAUniqueNameAndCommands() {
 			s.False(commands[c], "duplicate command %s", c)
 			commands[c] = true
 		}
-		s.Len(a.signingIDs, len(a.teamIDs), "%s: each signing ID needs a Team ID", a.name)
-		if len(a.signingIDs) > 0 {
+		if len(a.signatures) > 0 {
 			s.NotEmpty(a.vendor, "%s is signed, so it has a vendor", a.name)
 		}
 	}
