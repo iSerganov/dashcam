@@ -12,14 +12,17 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"time"
 )
 
 // The PIDs of the generated tree: the agent, the child it forks, and the grandchildren the child
-// forks from treePIDs+1 on. No fixture line has a PID this high.
+// forks from treePIDs+1 on. No fixture line has a PID this high. startBase is the Unix time the
+// start times of the generated processes count from.
 const (
-	agentPID = 90001
-	childPID = 90002
-	treePIDs = 90002
+	startBase = 1_800_000_000
+	agentPID  = 90001
+	childPID  = 90002
+	treePIDs  = 90002
 )
 
 // stream is what the fake eslogger prints: the fixture lines rewritten as one agent's process
@@ -162,10 +165,13 @@ func payload(m map[string]any, name string) map[string]any {
 	return m["event"].(map[string]any)[name].(map[string]any) //nolint:forcetypeassert // the fixture decodes, so its payload is an object
 }
 
+// setProcess makes p the process pid. A PID keeps one start time, so every line of it carries the
+// same one: a line with another would be a reused PID.
 func setProcess(p any, pid, ppid int) {
 	proc := p.(map[string]any)                                                   //nolint:forcetypeassert // a process object, as above
 	proc["audit_token"].(map[string]any)["pid"] = json.Number(strconv.Itoa(pid)) //nolint:forcetypeassert // as above
 	proc["ppid"] = json.Number(strconv.Itoa(ppid))
+	proc["start_time"] = time.Unix(startBase+int64(pid), 0).UTC().Format(time.RFC3339Nano)
 }
 
 func marshal(m map[string]any) []byte {
