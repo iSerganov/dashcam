@@ -41,6 +41,7 @@ func decodeOpen(raw json.RawMessage, rec *Record) (bool, error) {
 	if p.Flags&flagRead != 0 && p.Flags&flagWrite == 0 {
 		kind = event.KindFileRead
 	}
+	rec.Directory = p.File.isDir()
 	return true, rec.setFile(kind, "file.path", p.File)
 }
 

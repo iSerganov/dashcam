@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion is the index layout this package reads and writes.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 const headKey = "chain_head"
 
@@ -127,8 +127,8 @@ func (ix *Index) InsertEvents(ctx context.Context, entries []Entry, head string)
 	return ix.inTx(ctx, func(tx *sql.Tx) error {
 		stmt, err := tx.PrepareContext(ctx, `INSERT INTO events
 			(id, ts, session_id, agent, provider, model, kind, level, score,
-			 path, remote_host, tool_use_id, rules, segment, offset, hash)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			 path, remote_host, tool_use_id, rules, count, segment, offset, hash)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return fmt.Errorf("prepare event insert: %w", err)
 		}
@@ -224,8 +224,16 @@ func eventRow(e Entry) []any {
 		ev.ID, ev.Time.UnixNano(), nullable(sessionID), nullable(agent), nullable(provider),
 		nullable(model), string(ev.Kind), int(ev.Level), ev.Score, nullable(path),
 		nullable(remoteHost), nullable(toolUseID), nullable(strings.Join(ev.Rules, ",")),
-		e.Segment, e.Offset, ev.Hash,
+		countOf(ev.Count), e.Segment, e.Offset, ev.Hash,
 	}
+}
+
+// countOf stores a count of 1, which events omit, as NULL.
+func countOf(n int) any {
+	if n > 1 {
+		return n
+	}
+	return nil
 }
 
 // nullable stores an empty string as NULL, so "IS NULL" filters such as --unexplained work.

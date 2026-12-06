@@ -1,6 +1,7 @@
 // Command spike-eslogger measures what recording with eslogger costs: events per second per
 // event type, the share coming from agent process trees, events eslogger dropped, and the CPU
-// used by eslogger and by decoding its output. It is a Phase 0 spike (doc/phase-0.md, G5).
+// used by eslogger and by decoding its output. It is a Phase 0 spike (doc/phase-0.md, G5). Since
+// M6 it also reports how many events each trimming step leaves, using dashcamd's own pipeline.
 package main
 
 import (
@@ -77,11 +78,21 @@ func measure(ctx context.Context, duration time.Duration, agents, events, missin
 	t.seed(bytes.NewReader(ps))
 
 	s := newStats(t)
+	tr := newTrim(agents)
+	tr.seed(bytes.NewReader(ps))
 	began := time.Now()
-	if err := record(ctx, events, s.add, func() { waitFor(ctx, duration) }); err != nil {
+	consume := func(line []byte) {
+		s.add(line)
+		tr.add(line)
+	}
+	if err := record(ctx, events, consume, func() { waitFor(ctx, duration) }); err != nil {
 		return err
 	}
-	report(os.Stdout, s, time.Since(began), missing)
+	elapsed := time.Since(began)
+	report(os.Stdout, s, elapsed, missing)
+	tr.finish()
+	_, _ = fmt.Fprintln(os.Stdout)
+	tr.report(os.Stdout, elapsed)
 	return nil
 }
 

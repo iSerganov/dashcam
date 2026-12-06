@@ -44,6 +44,13 @@ Start a Claude Code session on a real repository, give it a task that takes abou
 (reading, editing, running tests), then run `make spike.eslogger` in another terminal. Gate 0
 passes when "together" averages under 3% of all cores, the figure in brackets on the CPU line.
 
+After the report, the spike prints how many events dashcamd would store after each trimming step:
+events of agent trees, then without folder opens, then with repeated reads merged. It gives
+events per second and megabytes per hour before compression, and how many summary records the
+minutes that left reads out would add. It runs dashcamd's own tree, merger and summary tracker
+over the stream, and prints counts only. The noise-prefix list and the per-process cap are not
+measured: they need the path classifier of M8.
+
 To see what a smaller subscription saves, pass the events to keep, for example without
 `close` and `write`:
 

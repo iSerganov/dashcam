@@ -65,11 +65,26 @@ func (s *RebuildSuite) TestAppendRefusesARecordThatIsNotAnEventOrASessionBeforeW
 			s.Require().NoError(err)
 
 			err = w.Append(s.T().Context(), &event.Event{ID: "e1"}, c.rec)
-			s.Require().ErrorContains(err, "Append takes events and session summaries")
+			s.Require().ErrorContains(err, "Append takes events, session records and summary records")
 			s.Require().NoError(w.Close())
 			s.Equal(before, s.snapshot())
 		})
 	}
+}
+
+func (s *RebuildSuite) TestASummaryRecordIsStoredInTheChainAndRebuildSkipsNothing() {
+	s.writeStore()
+	w, err := OpenWriter(s.T().Context(), s.dir, s.now)
+	s.Require().NoError(err)
+	summary := &event.SummaryRecord{RecordType: event.RecordTypeSummary, Window: event.WindowMinute, PID: 7, Merged: 3}
+	s.Require().NoError(w.Append(s.T().Context(), summary))
+	s.Require().NoError(w.Close())
+	s.NotEmpty(summary.Hash)
+
+	skipped, err := Rebuild(s.T().Context(), s.dir)
+
+	s.Require().NoError(err)
+	s.Zero(skipped)
 }
 
 type unknownRecord struct {

@@ -30,14 +30,17 @@ type Event struct {
 	// Target is the process whose task port or memory the actor reached into.
 	Target *Proc `json:"target,omitempty"`
 	// Intent is nil when no tool call explains the event.
-	Intent   *Intent  `json:"intent"`
-	Score    int      `json:"score"`
-	Level    Level    `json:"level"`
-	Reasons  []string `json:"reasons,omitempty"`
-	Rules    []string `json:"rules,omitempty"`
-	Related  []string `json:"related,omitempty"`
-	PrevHash string   `json:"prev_hash"`
-	Hash     string   `json:"hash"`
+	Intent  *Intent  `json:"intent"`
+	Score   int      `json:"score"`
+	Level   Level    `json:"level"`
+	Reasons []string `json:"reasons,omitempty"`
+	Rules   []string `json:"rules,omitempty"`
+	Related []string `json:"related,omitempty"`
+	// Count is how many identical events this one stands for: the same process, kind and path
+	// inside one merge window. Absent means 1. The event keeps the time of the first.
+	Count    int    `json:"count,omitempty"`
+	PrevHash string `json:"prev_hash"`
+	Hash     string `json:"hash"`
 }
 
 // SetChain sets the event's place in the hash chain.

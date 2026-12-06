@@ -142,8 +142,16 @@ status 1.
 starts it. It stores only the events of agent process trees: an agent and every process it
 starts. Each event carries its session and its lineage, the process and its ancestors up to the
 agent. `dashcamd` also writes one session record when a session starts, a fresh one at most once a
-minute while the session changes, and a last one when the agent exits or `dashcamd` stops. It runs
-until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
+minute while the session changes, and a last one when the agent exits or `dashcamd` stops.
+
+To keep the log from filling with noise, `dashcamd` does not store the open of a folder as a read,
+and merges the reads of one file by one process that come within a second of each other into the
+first one, with a `count`, which `query` shows as `×3` after the path. For every process and minute in which it left reads out, it writes a
+`summary` record that says how many reads there were, how many were merged and how many folders
+were opened. The records are in the hash chain, and `dashcam verify` checks them, but no query
+shows them yet.
+
+`dashcamd` runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
 It builds on Linux too, but exits there: Linux has no collector yet.
 
 `dashcam status` then says whether it is recording. Until scoring arrives, every event is at
@@ -227,7 +235,8 @@ cursor              1         0     0       1    1     0
 -                   0         0     0       1    0     0
 ```
 
-`-` collects events that belong to no session. `--group-by` takes the same filters as a listing,
+`-` collects events that belong to no session. An event that stands for repeats, with a `count`,
+adds all of them to its level. `--group-by` takes the same filters as a listing,
 but not `--limit`, `--all`, `--sort` or `--order`.
 
 ### Explain an event
@@ -270,6 +279,9 @@ Not on this macOS  kextload
 `Recording` is `recording`, `degraded` while `eslogger` restarts or lacks Full Disk Access, or
 `stopped` when `dashcamd` stopped or has not reported for 30 s. `dashcamd` rewrites
 `dashcamd.json` in the data folder every 10 s for this, and `dashcam` reads the retention from it.
+
+When `dashcamd` merged repeated reads, `Events` says how many are stored and how many they stand
+for, as `2,241 stored, 5,900 observed`.
 
 If the size cap removed history younger than the retention period, `status` adds a notice with
 the date the history now starts. `query` and `sessions` print the same notice on stderr.
