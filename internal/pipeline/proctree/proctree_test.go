@@ -23,6 +23,10 @@ const (
 	claude = "claude"
 	vim    = "vim"
 	node   = "node"
+	zsh    = "zsh"
+	bash   = "bash"
+	git    = "git"
+	codex  = "codex"
 
 	shell, agent, child, grandchild, other = 100, 200, 201, 202, 300
 )
@@ -91,7 +95,7 @@ func (s *TreeSuite) TestKeepsOnlyEventsFromAgentTrees() {
 		}},
 	}
 	for _, c := range cases {
-		s.Run(c.name, func() { s.feed(New([]string{claude, "codex", "gemini"}), c.steps) })
+		s.Run(c.name, func() { s.feed(New([]string{claude, codex, "gemini"}), c.steps) })
 	}
 }
 
@@ -104,10 +108,10 @@ func (s *TreeSuite) TestSeedTracksRunningAgentTrees() {
 		after   []step
 	}{
 		{"a running agent and its running descendants are kept", nil, []Proc{
-			{PID: shell, PPID: 1, Name: "zsh"},
+			{PID: shell, PPID: 1, Name: zsh},
 			{PID: agent, PPID: shell, Name: claude},
-			{PID: child, PPID: agent, Name: "bash"},
-			{PID: grandchild, PPID: child, Name: "git"},
+			{PID: child, PPID: agent, Name: bash},
+			{PID: grandchild, PPID: child, Name: git},
 			{PID: other, PPID: shell, Name: vim},
 		}, []step{
 			{write(agent), true},
@@ -141,7 +145,7 @@ func (s *TreeSuite) TestSeedTracksRunningAgentTrees() {
 			{fork(child, agent), true},
 		}, []Proc{
 			{PID: child, PPID: other, Name: vim, Start: startedLater},
-			{PID: grandchild, PPID: child, Name: "git", Start: startedLater},
+			{PID: grandchild, PPID: child, Name: git, Start: startedLater},
 		}, []step{
 			{write(child), false},
 			{write(grandchild), false},
@@ -173,7 +177,8 @@ func (s *TreeSuite) TestCountsKeptDroppedAndTracked() {
 
 func (s *TreeSuite) feed(tree *Tree, steps []step) {
 	for i, st := range steps {
-		s.Equal(st.keep, tree.Keep(&st.rec), "step %d: %s of pid %d", i, st.rec.Event.Kind, st.rec.Event.Proc.PID)
+		_, keep := tree.Keep(&st.rec)
+		s.Equal(st.keep, keep, "step %d: %s of pid %d", i, st.rec.Event.Kind, st.rec.Event.Proc.PID)
 	}
 }
 
