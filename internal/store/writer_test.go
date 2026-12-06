@@ -20,7 +20,10 @@ func (s *RebuildSuite) TestOpenWriterBringsTheIndexLevelWithTheSegments() {
 	}{
 		{name: "level index is kept as it was", damage: func() {}},
 		{name: "batch that reached the segments but not the index is indexed in place", damage: s.appendUnindexed},
-		{name: "missing index is rebuilt", damage: func() { s.Require().NoError(os.Remove(IndexPath(s.dir))) }, wantRebuilt: true},
+		// Moved rather than removed, so Linux cannot hand the rebuilt index the freed inode.
+		{name: "missing index is rebuilt", damage: func() {
+			s.Require().NoError(os.Rename(IndexPath(s.dir), filepath.Join(s.T().TempDir(), "index")))
+		}, wantRebuilt: true},
 		{name: "index of another schema version is rebuilt", damage: s.setSchemaVersion, wantRebuilt: true},
 		{name: "index whose last event is gone from the segments is rebuilt", damage: s.emptyNewestSegment, wantRebuilt: true},
 	}
