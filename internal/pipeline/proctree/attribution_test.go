@@ -174,9 +174,9 @@ func (s *AttributionSuite) TestSessionChangesAreReportedOnceAndInOrder() {
 		{"the child's exit then closes it", []eslogger.Record{
 			exec(agent, shell, "/usr/local/bin/claude", ""), forkExe(child, agent, "/bin/zsh"), exit(agent), exit(child),
 		}, []SessionChange{open("s1", agent, claudeCode), closed("s1", agent, claudeCode)}},
-		{"a reused PID closes the session it held the last process of", []eslogger.Record{
+		{"a reused PID closes the session it held the last process of, and the session starts when the agent did", []eslogger.Record{
 			withStart(exec(agent, shell, "/usr/local/bin/claude", ""), 10), withStart(write(agent), 5000),
-		}, []SessionChange{open("s1", agent, claudeCode), closed("s1", agent, claudeCode)}},
+		}, []SessionChange{startedAt(open("s1", agent, claudeCode), 10), closed("s1", agent, claudeCode)}},
 		{"two agents are two sessions", []eslogger.Record{
 			exec(agent, shell, "/usr/local/bin/claude", ""), exec(400, shell, "/usr/local/bin/claude", ""), exit(400),
 		}, []SessionChange{open("s1", agent, claudeCode), open("s2", 400, claudeCode), closed("s2", 400, claudeCode)}},
@@ -307,6 +307,12 @@ func sequentialIDs() func(time.Time) string {
 		n++
 		return fmt.Sprintf("s%d", n)
 	}
+}
+
+// startedAt sets the start time of the agent a change opened, in seconds after withStart's instant.
+func startedAt(c SessionChange, sec int) SessionChange {
+	c.Start = time.Unix(1_800_000_000+int64(sec), 0)
+	return c
 }
 
 // withStart sets the acting process's start time, in seconds after a fixed instant.
