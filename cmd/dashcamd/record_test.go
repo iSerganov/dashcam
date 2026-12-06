@@ -64,6 +64,18 @@ func (s *RecordSuite) TestStoresOnlyTheEventsOfAgentTreesAndReportsThem() {
 	s.Equal(store.DefaultRetention, h.Retention.Store())
 }
 
+func (s *RecordSuite) TestSessionChangesDoNotPileUpInTheTree() {
+	src := &fakeSource{recs: []eslogger.Record{
+		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: "/Users/dev/.local/bin/claude"}),
+		rec(event.KindProcExit, event.Proc{PID: agent}),
+	}}
+	r := s.recorder(src)
+
+	s.Require().NoError(r.run(context.Background()))
+
+	s.Empty(r.tree.Changes(), "the seeded agent, the exec and the exit each changed a session")
+}
+
 func (s *RecordSuite) TestAStopWritesEveryRecordAlreadyRead() {
 	src := &fakeSource{recs: []eslogger.Record{
 		rec(event.KindFileWrite, event.Proc{PID: seeded}),

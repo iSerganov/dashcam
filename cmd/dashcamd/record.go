@@ -109,6 +109,7 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 			if _, keep := r.tree.Keep(&rec); keep {
 				batch = append(batch, &rec.Event)
 			}
+			r.dropSessionChanges()
 			if len(batch) >= r.cfg.timing.batch {
 				err, batch = r.write(ctx, w, batch), nil
 			}
@@ -172,6 +173,13 @@ func (r *recorder) seed(ctx context.Context) {
 		return
 	}
 	r.tree.Seed(running)
+	r.dropSessionChanges()
+}
+
+// dropSessionChanges empties the tree's list of opened and closed sessions. Nothing reads it until
+// dashcamd writes session records, and it would grow for as long as dashcamd runs.
+func (r *recorder) dropSessionChanges() {
+	r.tree.Changes()
 }
 
 func (r *recorder) retain(ctx context.Context, w *store.Writer) {

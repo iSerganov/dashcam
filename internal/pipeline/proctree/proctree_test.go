@@ -26,6 +26,7 @@ const (
 	zsh    = "zsh"
 	bash   = "bash"
 	git    = "git"
+	codex  = "codex"
 
 	shell, agent, child, grandchild, other = 100, 200, 201, 202, 300
 )
@@ -94,7 +95,7 @@ func (s *TreeSuite) TestKeepsOnlyEventsFromAgentTrees() {
 		}},
 	}
 	for _, c := range cases {
-		s.Run(c.name, func() { s.feed(New([]string{claude, "codex", "gemini"}), c.steps) })
+		s.Run(c.name, func() { s.feed(New([]string{claude, codex, "gemini"}), c.steps) })
 	}
 }
 

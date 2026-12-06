@@ -25,8 +25,9 @@ const (
 	claudeCode = "claude-code"
 	codexCLI   = "codex-cli"
 	// agentEntry and shellEntry are the lineage entries of the agent and its shell child.
-	agentEntry = "claude 200"
-	shellEntry = "zsh 201"
+	claudeVersion = "2.1.337"
+	agentEntry    = "claude 200"
+	shellEntry    = "zsh 201"
 )
 
 // astep is one record and the session and lineage the tree must give it. An empty session means
@@ -112,7 +113,7 @@ func (s *AttributionSuite) TestAttributionNamesTheAgentAndItsPID() {
 		{
 			name:      "a versioned binary found by its first argument carries its version",
 			rec:       exec(agent, shell, "/Users/dev/.local/share/claude/versions/2.1.337", "", claude, "--resume"),
-			wantAgent: event.Agent{Name: claudeCode, Version: "2.1.337"},
+			wantAgent: event.Agent{Name: claudeCode, Version: claudeVersion},
 		},
 		{
 			name:      "an unsigned binary named like an agent",
@@ -220,6 +221,69 @@ func (s *AttributionSuite) TestSeedOpensAndClosesSessions() {
 			s.Equal(c.want, tree.Changes())
 		})
 	}
+}
+
+func (s *AttributionSuite) TestSeedPutsANestedAgentInItsParentsSession() {
+	const codexPID = 203
+	cases := []struct {
+		name    string
+		running []Proc
+		want    map[int]string
+	}{
+		{"a seeded agent under a seeded agent joins its session", []Proc{
+			{PID: agent, PPID: shell, Name: claude},
+			{PID: child, PPID: agent, Name: zsh},
+			{PID: codexPID, PPID: child, Name: codex},
+		}, map[int]string{agent: "s1", child: "s1", codexPID: "s1"}},
+		{"the child listed before its parent still joins the parent's session", []Proc{
+			{PID: codexPID, PPID: child, Name: codex},
+			{PID: child, PPID: agent, Name: zsh},
+			{PID: agent, PPID: shell, Name: claude},
+		}, map[int]string{agent: "s1", child: "s1", codexPID: "s1"}},
+		{"two agents with no common ancestor are two sessions", []Proc{
+			{PID: agent, PPID: shell, Name: claude},
+			{PID: codexPID, PPID: shell, Name: codex},
+		}, map[int]string{agent: "s1", codexPID: "s2"}},
+		{"a loop in the process table ends the seed with nothing tracked", []Proc{
+			{PID: agent, PPID: codexPID, Name: claude},
+			{PID: codexPID, PPID: agent, Name: codex},
+		}, map[int]string{}},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			tree := New([]string{claude}, WithSessionIDs(sequentialIDs()))
+			tree.Seed(c.running)
+			for pid, session := range c.want {
+				got, keep := tree.Keep(new(write(pid)))
+				s.Require().True(keep, "pid %d", pid)
+				s.Equal(session, got.SessionID, "pid %d", pid)
+			}
+		})
+	}
+}
+
+func (s *AttributionSuite) TestASeededAgentIsNamedAndVersionedFromItsExecutablePath() {
+	tree := New(nil, WithSessionIDs(sequentialIDs()))
+	tree.Seed([]Proc{{PID: agent, PPID: shell, Name: claudeVersion, Exe: "/Users/dev/.local/share/claude/versions/2.1.337", Args: []string{claude}}})
+
+	got, keep := tree.Keep(new(write(agent)))
+
+	s.Require().True(keep)
+	s.Equal(event.Agent{Name: claudeCode, Version: claudeVersion}, got.Agent)
+	s.Equal([]string{"2.1.337 200"}, got.Lineage)
+}
+
+func (s *AttributionSuite) TestASeededProcessKeepsItsSessionWhenTheKernelStartIsTruncated() {
+	started := time.Unix(1_800_000_000, 323_326_000)
+	tree := New([]string{claude}, WithSessionIDs(sequentialIDs()))
+	tree.Seed([]Proc{{PID: agent, PPID: shell, Name: claude, Start: started.Truncate(time.Second)}})
+	rec := withStart(write(agent), 0)
+	rec.Start = started
+
+	got, keep := tree.Keep(&rec)
+
+	s.True(keep)
+	s.Equal("s1", got.SessionID)
 }
 
 func (s *AttributionSuite) TestASeededProcessKeepsItsLineageToTheSeededAgent() {

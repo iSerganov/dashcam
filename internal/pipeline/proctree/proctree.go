@@ -27,6 +27,8 @@ type Proc struct {
 	PPID int
 	// Name is the process's command name, which macOS cuts at 16 characters.
 	Name string
+	// Exe is the path the process was started from, empty when the kernel would not show it.
+	Exe string
 	// Args holds at most the first two arguments, empty when the kernel would not show them.
 	Args  []string
 	Start time.Time
@@ -120,8 +122,10 @@ func ulidSessionID(at time.Time) string {
 
 // Seed tracks the running agents and every running descendant of them or of a process already
 // tracked, and forgets the tracked processes that are no longer running. A running process is an
-// agent when agentid recognizes its name, its first argument or an absolute second argument; the
-// second argument is the script of an interpreter, as in "node /opt/homebrew/bin/codex".
+// agent when agentid recognizes its executable, its name, its first argument or an absolute second
+// argument; the second argument is the script of an interpreter, as in
+// "node /opt/homebrew/bin/codex". The kernel's process table has no code signature, so a seeded
+// agent is found by name only. An agent running under another agent joins its session.
 // A tracked PID now held by a process that started after it was tracked is a reused PID, and is
 // forgotten too. A session opened or closed by the seed is reported by Changes.
 //
@@ -133,32 +137,32 @@ func (t *Tree) Seed(running []Proc) {
 	for _, m := range old {
 		m.sess.live = 0
 	}
-	children := map[int][]int{}
-	byPID := make(map[int]*Proc, len(running))
-	var queue []int
+	table := procTable{byPID: make(map[int]*Proc, len(running)), children: map[int][]int{}}
+	agents := map[int]event.Agent{}
+	var found, queue []int
 	for i := range running {
 		p := &running[i]
-		byPID[p.PID] = p
-		children[p.PPID] = append(children[p.PPID], p.PID)
+		table.byPID[p.PID] = p
+		table.children[p.PPID] = append(table.children[p.PPID], p.PID)
 		if m := old[p.PID]; m != nil && m.heldBy(p.Start) {
 			t.members[p.PID] = m
 			m.sess.live++
 			queue = append(queue, p.PID)
-		} else if agent, ok := t.detector.Identify(&event.Proc{PID: p.PID, PPID: p.PPID, Exe: p.Name, Args: p.Args}, seedScript(p)); ok {
-			t.members[p.PID] = t.open(p.PID, name(p.Name), agent, p.Start, p.Start)
-			queue = append(queue, p.PID)
+		} else if agent, ok := t.detector.Identify(&event.Proc{PID: p.PID, PPID: p.PPID, Exe: exeOf(p), Args: p.Args}, seedScript(p)); ok {
+			agents[p.PID] = agent
+			found = append(found, p.PID)
 		}
 	}
-	for len(queue) > 0 {
-		pid := queue[0]
-		queue = queue[1:]
-		parent := t.members[pid]
-		for _, childPID := range children[pid] {
-			if _, tracked := t.members[childPID]; !tracked {
-				c := byPID[childPID]
-				t.members[childPID] = t.join(parent, pid, name(c.Name), c.Start, c.Start)
-				queue = append(queue, childPID)
-			}
+	t.grow(queue, &table)
+	pendingAgent := func(pid int) bool {
+		_, isAgent := agents[pid]
+		return isAgent && t.members[pid] == nil
+	}
+	for _, pid := range found {
+		if t.members[pid] == nil && !table.hasAncestorIn(pid, pendingAgent) {
+			p := table.byPID[pid]
+			t.members[pid] = t.open(pid, name(exeOf(p)), agents[pid], p.Start, p.Start)
+			t.grow([]int{pid}, &table)
 		}
 	}
 	closed := map[*session]bool{}
@@ -168,6 +172,28 @@ func (t *Tree) Seed(running []Proc) {
 			t.closeIfEmpty(m.sess)
 		}
 	}
+}
+
+// procTable is the running processes by PID and the PIDs of each one's children.
+type procTable struct {
+	byPID    map[int]*Proc
+	children map[int][]int
+}
+
+// hasAncestorIn reports whether an ancestor of pid satisfies match. The walk stops after as many
+// steps as there are processes, so a loop in the table cannot hold it.
+func (pt *procTable) hasAncestorIn(pid int, match func(pid int) bool) bool {
+	for range len(pt.byPID) {
+		p := pt.byPID[pid]
+		if p == nil || p.PPID == pid {
+			return false
+		}
+		pid = p.PPID
+		if match(pid) {
+			return true
+		}
+	}
+	return false
 }
 
 // Keep applies the change rec makes to the tree, and reports whether rec comes from a tracked
@@ -216,6 +242,23 @@ func (t *Tree) Changes() []SessionChange {
 // Counts returns the tree's counts so far.
 func (t *Tree) Counts() Counts {
 	return Counts{Kept: t.kept, Dropped: t.dropped, Tracked: len(t.members)}
+}
+
+// grow tracks every running descendant of the tracked processes in queue, in the session of the
+// process it descends from.
+func (t *Tree) grow(queue []int, table *procTable) {
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		parent := t.members[pid]
+		for _, childPID := range table.children[pid] {
+			if _, tracked := t.members[childPID]; !tracked {
+				c := table.byPID[childPID]
+				t.members[childPID] = t.join(parent, pid, name(exeOf(c)), c.Start, c.Start)
+				queue = append(queue, childPID)
+			}
+		}
+	}
 }
 
 // onExec returns the member an exec belongs to: the process itself when it is tracked, a child of
@@ -316,6 +359,14 @@ func name(exe string) string {
 		return "?"
 	}
 	return filepath.Base(exe)
+}
+
+// exeOf returns the path p was started from, or its command name when the path is unknown.
+func exeOf(p *Proc) string {
+	if p.Exe != "" {
+		return p.Exe
+	}
+	return p.Name
 }
 
 func seedScript(p *Proc) string {

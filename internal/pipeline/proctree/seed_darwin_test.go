@@ -32,6 +32,7 @@ func (s *RunningSuite) TestListsThisProcessWithItsParentNameArgsAndStart() {
 	s.Require().NoError(err)
 	i := slices.IndexFunc(procs, func(p Proc) bool { return p.PID == os.Getpid() })
 	s.Require().NotEqual(-1, i)
-	s.Equal(Proc{PID: os.Getpid(), PPID: os.Getppid(), Name: name, Args: os.Args[:2], Start: procs[i].Start}, procs[i])
+	s.Equal(Proc{PID: os.Getpid(), PPID: os.Getppid(), Name: name, Exe: procs[i].Exe, Args: os.Args[:2], Start: procs[i].Start}, procs[i])
+	s.Equal(filepath.Base(exe), filepath.Base(procs[i].Exe))
 	s.WithinDuration(time.Now(), procs[i].Start, time.Minute)
 }
