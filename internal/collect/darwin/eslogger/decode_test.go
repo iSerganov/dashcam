@@ -1,6 +1,7 @@
 package eslogger
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -56,6 +57,10 @@ func (s *DecodeSuite) TestEnvelopeFillsTheEventAndRecord() {
 
 func (s *DecodeSuite) TestTheStartTimeIsTheActingProcessesOwn() {
 	at := func(micro int) time.Time { return time.Date(2026, 11, 28, 19, 52, 18, micro*1000, time.UTC) }
+	withStart := func(value string) []byte {
+		return bytes.Replace(line("exit", `{"stat":0}`), []byte(`"ppid":4000,`),
+			[]byte(`"ppid":4000,"start_time":`+value+`,`), 1)
+	}
 	cases := []struct {
 		name      string
 		line      []byte
@@ -82,6 +87,10 @@ func (s *DecodeSuite) TestTheStartTimeIsTheActingProcessesOwn() {
 			wantStart: time.Time{},
 			wantPV:    77,
 		},
+		{name: "an empty start time leaves it zero", line: withStart(`""`), wantPID: 4100, wantPV: 77},
+		{name: "a null start time leaves it zero", line: withStart(`null`), wantPID: 4100, wantPV: 77},
+		{name: "a start time that is not RFC 3339 leaves it zero", line: withStart(`"2026-11-28 19:52:18"`), wantPID: 4100, wantPV: 77},
+		{name: "a start time that is not a string leaves it zero", line: withStart(`12345`), wantPID: 4100, wantPV: 77},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {

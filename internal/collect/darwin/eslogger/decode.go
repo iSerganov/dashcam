@@ -145,7 +145,7 @@ func (m *message) decode(raw json.RawMessage, decodeEvent decodeFunc) (Record, b
 		},
 		Seq:        m.Seq,
 		PIDVersion: m.Process.AuditToken.PIDVersion,
-		Start:      m.Process.StartTime,
+		Start:      m.Process.StartTime.Time,
 	}
 	keep, err := decodeEvent(raw, &rec)
 	return rec, keep, err
@@ -157,12 +157,23 @@ type process struct {
 		PIDVersion int `json:"pidversion"`
 		EUID       int `json:"euid"`
 	} `json:"audit_token"`
-	PPID       int    `json:"ppid"`
-	Executable file   `json:"executable"`
-	SigningID  string `json:"signing_id"`
-	TeamID     string `json:"team_id"`
-	// StartTime is the process's creation time, as eslogger reports it.
-	StartTime time.Time `json:"start_time"`
+	PPID       int       `json:"ppid"`
+	Executable file      `json:"executable"`
+	SigningID  string    `json:"signing_id"`
+	TeamID     string    `json:"team_id"`
+	StartTime  startTime `json:"start_time"`
+}
+
+// startTime is a time.Time that stays zero when the JSON value is not an RFC 3339 time, so a
+// start_time in an unexpected format does not make the whole event fail to decode.
+type startTime struct{ time.Time }
+
+func (t *startTime) UnmarshalJSON(b []byte) error {
+	var v time.Time
+	if json.Unmarshal(b, &v) == nil {
+		t.Time = v
+	}
+	return nil
 }
 
 func (p *process) proc() event.Proc {
@@ -242,5 +253,5 @@ func procOnly(kind event.Kind) decodeFunc {
 func (rec *Record) setProc(p *process) {
 	rec.Event.Proc = p.proc()
 	rec.PIDVersion = p.AuditToken.PIDVersion
-	rec.Start = p.StartTime
+	rec.Start = p.StartTime.Time
 }
