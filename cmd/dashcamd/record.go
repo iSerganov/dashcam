@@ -140,7 +140,8 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 }
 
 // attribute returns the events of rec that are ready to store: none when rec comes from no agent
-// tree, is the open of a folder, or is held for repeats to join. It also keeps the session
+// tree, is the open of a folder, or is held for repeats to join. When rec closes a session, the
+// reads held for it come first, so they are written before the session's last record. It also keeps the session
 // tracker and the summary counts in step with the tree. A session the event opens is applied
 // before the event is counted, and one it closes after, so the last event of a session is
 // counted in it.
@@ -156,7 +157,13 @@ func (r *recorder) attribute(rec *eslogger.Record) []*event.Event {
 		ready = r.store(rec, ev)
 	}
 	r.applyChanges(changes, rec.Event.Time, false)
-	return ready
+	var closing []*event.Event
+	for _, c := range changes {
+		if !c.Opened {
+			closing = append(closing, r.merger.ReleaseSession(c.ID)...)
+		}
+	}
+	return append(closing, ready...)
 }
 
 // store counts ev and passes it to the merger, and returns the events ready to write. An open of
@@ -187,11 +194,17 @@ func (r *recorder) applyChanges(changes []proctree.SessionChange, at time.Time, 
 	}
 }
 
+// lateGrace is how long after a window ends the recorder waits before it releases the window's
+// reads and summary, since eslogger delivers an event some time after it happened. A repeat later
+// than this starts a new event, and a late event of a written minute adds a second summary record.
+const lateGrace = 2 * time.Second
+
 // withDue returns batch followed by what is ready to write now: the merged reads whose window
 // ended, the summary records of the minutes that ended, and the session records due. With final
 // set, it returns all of them, as dashcamd stops.
 func (r *recorder) withDue(batch []chain.Record, final bool) []chain.Record {
 	now := r.now()
+	settled := now.Add(-lateGrace)
 	var (
 		events    []*event.Event
 		summaries []*event.SummaryRecord
@@ -200,7 +213,7 @@ func (r *recorder) withDue(batch []chain.Record, final bool) []chain.Record {
 	if final {
 		events, summaries, sessions = r.merger.Flush(), r.summaries.Flush(), r.sessions.Flush(now)
 	} else {
-		events, summaries, sessions = r.merger.Due(now), r.summaries.Due(now), r.sessions.Due(now)
+		events, summaries, sessions = r.merger.Due(settled), r.summaries.Due(settled), r.sessions.Due(now)
 	}
 	for _, ev := range events {
 		batch = append(batch, ev)

@@ -194,8 +194,8 @@ func (e env) timeLayout(times []time.Time, clock string) string {
 const maxArgsWidth = 60
 
 // what is the one-line digest of an event: the path a file event touched, with ×N after it when
-// the event stands for N repeats, the size and remote
-// end of a flow, or the command line of the other kinds.
+// the event stands for N repeats, the size and remote end of a flow, or the command line of the
+// other kinds.
 func (e env) what(ev *event.Event) string {
 	switch {
 	case ev.File != nil && strings.HasPrefix(string(ev.Kind), "file."):

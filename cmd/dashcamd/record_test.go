@@ -16,7 +16,10 @@ import (
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
+	"github.com/iSerganov/dashcam/internal/pipeline/merge"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
+	"github.com/iSerganov/dashcam/internal/pipeline/session"
+	"github.com/iSerganov/dashcam/internal/pipeline/summary"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/index"
 )
@@ -191,6 +194,24 @@ func (s *RecordSuite) TestAFolderOpenIsNotCountedAsAnEventOfTheSession() {
 	sessions := s.sessions(r.cfg.dataDir)
 	s.Require().Len(sessions, 1)
 	s.Equal(1, sessions[0].Events.Total)
+}
+
+func (s *RecordSuite) TestAClosingSessionReleasesItsHeldReadsBeforeTheClosingEvent() {
+	r := s.recorder(&fakeSource{})
+	r.tree = proctree.New(r.cfg.agents)
+	r.sessions = session.New(maxSessionPaths)
+	r.merger = merge.New(merge.DefaultWindow)
+	r.summaries = summary.New()
+	exec := rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe})
+	held := rec(event.KindFileRead, event.Proc{PID: agent})
+	exit := rec(event.KindProcExit, event.Proc{PID: agent})
+
+	s.Empty(r.attribute(&exec)[1:])
+	s.Empty(r.attribute(&held))
+	got := r.attribute(&exit)
+
+	s.Require().Len(got, 2)
+	s.Equal([]event.Kind{event.KindFileRead, event.KindProcExit}, []event.Kind{got[0].Kind, got[1].Kind})
 }
 
 func (s *RecordSuite) TestASeededAgentGetsASessionRecordWithoutAnyEvent() {

@@ -28,9 +28,6 @@ import (
 const (
 	fixtureDir = "../testdata/eslogger/26.5"
 	fakePath   = "../internal/collect/darwin/eslogger/testdata/fake-eslogger.sh"
-	// rightSessionShare is the roadmap's check: at least this share of the events of agent trees
-	// must be stored under the session of the agent they belong to.
-	rightSessionShare = 0.99
 )
 
 // agents are no real agent's names, so dashcamd's seed finds no process of the machine running
@@ -195,7 +192,7 @@ func (s *EndToEndSuite) checkSessions(st *stream, events []event.Event) {
 	}
 	share := float64(right) / float64(len(events))
 	s.T().Logf("%d of %d events are in the session of their own agent (%.1f%%), in %d sessions", right, len(events), 100*share, len(sessionOf))
-	s.GreaterOrEqual(share, rightSessionShare)
+	s.Equal(len(events), right, "every event of the trees is stored under the session of its own agent")
 	s.Len(sessionOf, len(agents))
 }
 

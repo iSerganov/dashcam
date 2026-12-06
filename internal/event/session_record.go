@@ -90,7 +90,8 @@ const WindowMinute = "minute"
 // SummaryRecord counts the quiet file reads of one process in one minute: the repeats merged into
 // a stored event's count and the folder opens that were not stored. It is written only for a
 // minute in which something was left out, so a process that reads 40,000 files in a minute shows
-// how many were dropped.
+// how many were dropped. When an event reaches dashcamd after its minute was written, a second
+// record covers the same minute, so a reader adds the records of a minute.
 type SummaryRecord struct {
 	RecordType string `json:"record_type"`
 	Window     string `json:"window"`

@@ -29,8 +29,7 @@ type stage struct {
 	events, bytes int64
 }
 
-// trim measures what the trimming steps of doc/phase-1-trimming-draft.md leave of an agent
-// session, with the recorder's own tree, merger and summary tracker, so the numbers are
+// trim measures what the trimming steps leave of an agent session, with the recorder's own tree, merger and summary tracker, so the numbers are
 // dashcamd's. The steps that need the path classifier (the noise prefixes and the per-process
 // cap) belong to M8 and are not measured.
 type trim struct {

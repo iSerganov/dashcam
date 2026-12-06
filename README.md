@@ -146,10 +146,14 @@ minute while the session changes, and a last one when the agent exits or `dashca
 
 To keep the log from filling with noise, `dashcamd` does not store the open of a folder as a read,
 and merges the reads of one file by one process that come within a second of each other into the
-first one, with a `count`, which `query` shows as `×3` after the path. For every process and minute in which it left reads out, it writes a
-`summary` record that says how many reads there were, how many were merged and how many folders
-were opened. The records are in the hash chain, and `dashcam verify` checks them, but no query
-shows them yet.
+first one, with a `count`, which `query` shows as `×3` after the path. For every process and
+minute in which it left reads out, it writes a `summary` record that says how many reads there
+were, how many were merged and how many folders were opened. An event that reaches `dashcamd`
+more than two seconds late can add a second record for the same minute. The records are in the
+hash chain, and `dashcam verify` checks them, but no query shows them yet.
+
+A folder open leaves no event, only a count, so a rule cannot tell which folder a process
+listed.
 
 `dashcamd` runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
 It builds on Linux too, but exits there: Linux has no collector yet.

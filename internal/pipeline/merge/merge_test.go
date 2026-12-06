@@ -25,6 +25,11 @@ const (
 	pathB = "/Users/dev/work/b.go"
 )
 
+func inSession(ev *event.Event, id string) *event.Event {
+	ev.Session = &event.Session{ID: id}
+	return ev
+}
+
 // read is a read of path by pid, ms milliseconds after t0.
 func read(ms, pid int, path string) *event.Event {
 	return &event.Event{
@@ -46,6 +51,9 @@ func (s *MergeSuite) TestAddFoldsRepeatsInsideTheWindowIntoTheFirstRead() {
 		}, 1, 3},
 		{"a read of another path is not merged", []*event.Event{read(0, 1, pathA), read(100, 1, pathB)}, 2, 0},
 		{"a read by another process is not merged", []*event.Event{read(0, 1, pathA), read(100, 2, pathA)}, 2, 0},
+		{"a read by the same pid in another session is not merged", []*event.Event{
+			inSession(read(0, 1, pathA), "s1"), inSession(read(100, 1, pathA), "s2"),
+		}, 2, 0},
 		{"a read after the window starts a new event", []*event.Event{read(0, 1, pathA), read(1000, 1, pathA)}, 2, 0},
 	}
 	for _, c := range cases {
@@ -115,4 +123,29 @@ func (s *MergeSuite) TestDueReleasesOnlyWindowsThatEndedAndOldestFirst() {
 	s.Equal(pathA, due[0].File.Path)
 	s.Len(m.Due(t0.Add(2*time.Second)), 1)
 	s.Empty(m.Flush())
+}
+
+func (s *MergeSuite) TestReleaseSessionLetsGoOnlyThatSessionsEvents() {
+	m := New(DefaultWindow)
+	m.Add(inSession(read(0, 1, pathA), "s1"))
+	m.Add(inSession(read(0, 2, pathA), "s2"))
+
+	released := m.ReleaseSession("s1")
+
+	s.Require().Len(released, 1)
+	s.Equal("s1", released[0].Session.ID)
+	s.Len(m.Flush(), 1)
+}
+
+func (s *MergeSuite) TestEventsWithTheSameTimeAreReleasedInPidThenPathOrder() {
+	m := New(DefaultWindow)
+	m.Add(read(0, 2, pathA))
+	m.Add(read(0, 1, pathB))
+	m.Add(read(0, 1, pathA))
+
+	got := m.Flush()
+
+	s.Require().Len(got, 3)
+	s.Equal([]string{pathA, pathB, pathA}, []string{got[0].File.Path, got[1].File.Path, got[2].File.Path})
+	s.Equal([]int{1, 1, 2}, []int{got[0].Proc.PID, got[1].Proc.PID, got[2].Proc.PID})
 }

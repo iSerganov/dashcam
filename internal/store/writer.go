@@ -40,10 +40,11 @@ func OpenWriter(ctx context.Context, dataDir string, now func() time.Time) (*Wri
 	return &Writer{segments: segments, ix: ix}, nil
 }
 
-// Append writes recs to the segments, then indexes the events and the session summaries among
-// them. A summary record is written to the segments and not indexed. If indexing fails, the records are already safe in the segments, and the next
-// OpenWriter indexes them. It takes only events and session summaries: retention records are
-// written by Retain, which removes what they say it removed.
+// Append writes recs to the segments, then indexes the events and the session records among
+// them. A summary record is written to the segments and not indexed. If indexing fails, the
+// records are already safe in the segments, and the next OpenWriter indexes them. It takes only
+// events, session records and summary records: retention records are written by Retain, which
+// removes what they say it removed.
 func (w *Writer) Append(ctx context.Context, recs ...chain.Record) error {
 	for i, rec := range recs {
 		switch rec.(type) {

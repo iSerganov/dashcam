@@ -308,8 +308,20 @@ func (s *QuerySuite) TestWhatShowsTheCountOfAReadThatStandsForRepeats() {
 		return &event.Event{Kind: event.KindFileRead, File: &event.File{Path: testHome + "/a"}, Count: count}
 	}
 
-	s.Equal("~/a ×3", e.what(read(3)))
-	s.Equal("~/a", e.what(read(1)))
+	cases := []struct {
+		name  string
+		count int
+		want  string
+	}{
+		{"a count of 3 is shown after the path", 3, "~/a ×3"},
+		{"a count of 1 is not shown", 1, "~/a"},
+		{"no count is not shown", 0, "~/a"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, e.what(read(c.count)))
+		})
+	}
 }
 
 func (s *QuerySuite) TestWhatDigestsEachKindFamily() {
