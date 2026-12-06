@@ -32,6 +32,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make build
+      # Both Mac architectures with cgo, then a Mac and a Linux build without it, and the no-cgo tests.
+      - run: make build.arch
+        if: runner.os == 'macOS'
 
   tidy:
     name: go mod tidy

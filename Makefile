@@ -1,13 +1,24 @@
 GO            ?= go
 GOLANGCI_LINT ?= golangci-lint
 
-.PHONY: build bin test lint bench tidy
+.PHONY: build bin test lint bench tidy build.arch
 
 build:
 	$(GO) build ./...
 
 bin:
 	$(GO) build -o bin/ ./cmd/...
+
+# Builds the product for every target it must work on: both Mac architectures with cgo, a Mac
+# build and a Linux build without it, and the tests of the sockets package without cgo. Run it on
+# a Mac. The spikes are left out of the cgo-less build, since the sockets spike needs cgo. The
+# Linux build compiles the rest of the module: the sockets package is darwin only.
+build.arch:
+	GOARCH=arm64 CGO_ENABLED=1 $(GO) build ./...
+	GOARCH=amd64 CGO_ENABLED=1 $(GO) build ./...
+	CGO_ENABLED=0 $(GO) build ./cmd/... ./internal/...
+	CGO_ENABLED=0 $(GO) test -count=1 ./internal/collect/darwin/sockets/
+	GOOS=linux GOARCH=amd64 $(GO) build ./...
 
 test:
 	$(GO) test -race -count=1 ./...
