@@ -41,8 +41,12 @@ type Record struct {
 	Event event.Event
 	// Seq is eslogger's global_seq_num; a gap in it means Endpoint Security dropped events.
 	Seq uint64
-	// PIDVersion tells apart two processes that had the same PID at different times.
+	// PIDVersion is the process's audit-token version. It changes on every exec, so it cannot tell
+	// a reused PID from a process that ran another program; Start can.
 	PIDVersion int
+	// Start is when the acting process was created. It stays the same across exec, and differs
+	// for a later process that got the same PID. It is zero when eslogger gave none.
+	Start time.Time
 	// Script is the script a shebang line ran, set on exec only.
 	Script string
 }
@@ -141,6 +145,7 @@ func (m *message) decode(raw json.RawMessage, decodeEvent decodeFunc) (Record, b
 		},
 		Seq:        m.Seq,
 		PIDVersion: m.Process.AuditToken.PIDVersion,
+		Start:      m.Process.StartTime.Time,
 	}
 	keep, err := decodeEvent(raw, &rec)
 	return rec, keep, err
@@ -152,10 +157,23 @@ type process struct {
 		PIDVersion int `json:"pidversion"`
 		EUID       int `json:"euid"`
 	} `json:"audit_token"`
-	PPID       int    `json:"ppid"`
-	Executable file   `json:"executable"`
-	SigningID  string `json:"signing_id"`
-	TeamID     string `json:"team_id"`
+	PPID       int       `json:"ppid"`
+	Executable file      `json:"executable"`
+	SigningID  string    `json:"signing_id"`
+	TeamID     string    `json:"team_id"`
+	StartTime  startTime `json:"start_time"`
+}
+
+// startTime is a time.Time that stays zero when the JSON value is not an RFC 3339 time, so a
+// start_time in an unexpected format does not make the whole event fail to decode.
+type startTime struct{ time.Time }
+
+func (t *startTime) UnmarshalJSON(b []byte) error {
+	var v time.Time
+	if json.Unmarshal(b, &v) == nil {
+		t.Time = v
+	}
+	return nil
 }
 
 func (p *process) proc() event.Proc {
@@ -235,4 +253,5 @@ func procOnly(kind event.Kind) decodeFunc {
 func (rec *Record) setProc(p *process) {
 	rec.Event.Proc = p.proc()
 	rec.PIDVersion = p.AuditToken.PIDVersion
+	rec.Start = p.StartTime.Time
 }
