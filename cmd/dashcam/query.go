@@ -88,7 +88,7 @@ func newListingCmd(a *app, use, short string, follow bool) (*cobra.Command, *que
 	f.StringVar(&o.provider, "provider", "", "only the events of this model provider, such as anthropic")
 	f.StringVar(&o.model, "model", "", "only the events of the models matching this glob, such as 'gpt-5*'")
 	f.StringVar(&o.kind, "kind", "", "only the events of the kinds matching this glob, such as 'net.*'")
-	f.StringVar(&o.path, "path", "", "only the events on the paths matching this glob, such as '~/.aws/*'")
+	f.StringVar(&o.path, "path", "", "only the events on the paths matching this glob, such as '~/.aws/*'; /tmp, /var and /etc mean their /private twins")
 	f.StringVar(&o.minLevel, "min-level", o.minLevel, "only the events at this level or above: INFO, LOW, MEDIUM, HIGH or CRITICAL")
 	f.BoolVar(&o.unexplained, "unexplained", false, "only the events no tool call explains")
 	f.IntVar(&o.limit, "limit", o.limit, fmt.Sprintf("most events to list, up to %d", maxLimit))
@@ -149,7 +149,7 @@ func (a *app) writeEvents(ctx context.Context, r *store.Reader, q index.Query, o
 	if o.output != outputTable {
 		err = out.close()
 	} else {
-		err = a.writeEventTable(events)
+		err = a.writeEventTable(events, q.Path)
 	}
 	if err == nil && more {
 		_, err = fmt.Fprintln(a.stderr, "more events match: use --limit or --all")
@@ -157,9 +157,9 @@ func (a *app) writeEvents(ctx context.Context, r *store.Reader, q index.Query, o
 	return err
 }
 
-func (a *app) writeEventTable(events []*event.Event) error {
+func (a *app) writeEventTable(events []*event.Event, path string) error {
 	if len(events) == 0 {
-		_, err := fmt.Fprintln(a.stderr, "no events match")
+		_, err := fmt.Fprintln(a.stderr, noEventsMessage(path))
 		return err
 	}
 	return a.eventTable(events).write(a.stdout, a.color)
@@ -256,6 +256,12 @@ func (a *app) eventQuery(o queryOptions) (index.Query, error) {
 	if q.Path, err = a.expandHome(o.path); err != nil {
 		return q, err
 	}
+	if aliased, ok := aliasPath(q.Path); ok {
+		if _, err = fmt.Fprintf(a.stderr, "path %s matched as %s (%s)\n", q.Path, aliased, aliasNote); err != nil {
+			return q, err
+		}
+		q.Path = aliased
+	}
 	for _, t := range []struct {
 		value string
 		into  *time.Time
@@ -342,4 +348,31 @@ func (e env) expandHome(path string) (string, error) {
 		return "", fmt.Errorf("%w --path %q", errNoHome, path)
 	}
 	return globEscaper.Replace(e.home) + "/" + rest, nil
+}
+
+// aliasNote tells the user why a --path glob was rewritten.
+const aliasNote = "macOS keeps /tmp, /var and /etc under /private"
+
+// macOSAliases are the folders macOS links into /private. eslogger reports the real path, so the
+// store holds /private/tmp/x for a file the user knows as /tmp/x.
+var macOSAliases = []string{"/tmp", "/var", "/etc"}
+
+// aliasPath returns a --path glob that starts with one of macOSAliases, as the path under
+// /private that the store holds, and whether it rewrote it. /tmpfoo is not /tmp.
+func aliasPath(path string) (string, bool) {
+	for _, dir := range macOSAliases {
+		if path == dir || strings.HasPrefix(path, dir+"/") {
+			return "/private" + path, true
+		}
+	}
+	return path, false
+}
+
+// noEventsMessage says that nothing matched. A --path glob that starts with neither / nor * cannot
+// match the stored absolute paths, so the message says so.
+func noEventsMessage(path string) string {
+	if path == "" || strings.HasPrefix(path, "/") || strings.HasPrefix(path, "*") {
+		return "no events match"
+	}
+	return "no events match: --path is matched against the whole stored path, so start it with /, ~/ or *"
 }

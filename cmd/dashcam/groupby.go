@@ -37,7 +37,7 @@ func (a *app) writeGroups(ctx context.Context, r *store.Reader, q index.Query, b
 		return writeJSON(a.stdout, format, views)
 	}
 	if len(groups) == 0 {
-		_, err := fmt.Fprintln(a.stderr, "no events match")
+		_, err := fmt.Fprintln(a.stderr, noEventsMessage(q.Path))
 		return err
 	}
 	return groupTable(groups, by).write(a.stdout, a.color)

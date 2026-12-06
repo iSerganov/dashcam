@@ -228,6 +228,70 @@ func (s *QuerySuite) TestExpandHomeReadsTheHomeLiterally() {
 	}
 }
 
+func (s *QuerySuite) TestAliasPathReadsMacOSLinksUnderPrivate() {
+	cases := []struct {
+		name        string
+		path        string
+		want        string
+		wantAliased bool
+	}{
+		{name: "a file under /tmp", path: "/tmp/probe*", want: "/private/tmp/probe*", wantAliased: true},
+		{name: "/tmp itself", path: "/tmp", want: "/private/tmp", wantAliased: true},
+		{name: "a file under /var", path: "/var/db/dslocal/*", want: "/private/var/db/dslocal/*", wantAliased: true},
+		{name: "a file under /etc", path: "/etc/sudoers", want: "/private/etc/sudoers", wantAliased: true},
+		{name: "a path that only starts with the letters of /tmp", path: "/tmpfoo/x", want: "/tmpfoo/x"},
+		{name: "a path that only starts with the letters of /var", path: "/variable", want: "/variable"},
+		{name: "a path already under /private", path: "/private/tmp/x", want: "/private/tmp/x"},
+		{name: "a path under the home", path: "/Users/dev/tmp/x", want: "/Users/dev/tmp/x"},
+		{name: "a glob that starts with a star", path: "*/tmp/x", want: "*/tmp/x"},
+		{name: "no path", path: "", want: ""},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			got, aliased := aliasPath(c.path)
+			s.Equal(c.want, got)
+			s.Equal(c.wantAliased, aliased)
+		})
+	}
+}
+
+func (s *QuerySuite) TestPathGlobNoticesAreSaidOnStderrOnlyWhenTheyApply() {
+	cases := []struct {
+		name string
+		args string
+		want string
+	}{
+		{
+			name: "an aliased glob says how it was read, then that nothing matched",
+			args: "--path /tmp/none*",
+			want: "path /tmp/none* matched as /private/tmp/none* (macOS keeps /tmp, /var and /etc under /private)\n" +
+				"no events match\n",
+		},
+		{name: "a glob under /private says nothing about aliases", args: "--path /private/tmp/none*", want: "no events match\n"},
+		{
+			name: "a glob with no leading slash says it must start with one",
+			args: "--path README.md",
+			want: "no events match: --path is matched against the whole stored path, so start it with /, ~/ or *\n",
+		},
+		{name: "a glob that starts with a star gets no hint", args: "--path *none", want: "no events match\n"},
+		{
+			name: "a grouped query says the same",
+			args: "--path /etc/none* --group-by agent",
+			want: "path /etc/none* matched as /private/etc/none* (macOS keeps /tmp, /var and /etc under /private)\n" +
+				"no events match\n",
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.writeStore()
+			out, errOut, err := s.run(false, strings.Fields("query --since 7d "+c.args)...)
+			s.Require().NoError(err)
+			s.Empty(out)
+			s.Equal(c.want, errOut)
+		})
+	}
+}
+
 func (s *QuerySuite) TestNoMatchingEventsIsSaidOnStderr() {
 	s.writeStore()
 	out, errOut, err := s.run(false, "query", "--since", "1m")
