@@ -106,7 +106,7 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 			if !open {
 				return r.write(ctx, w, batch)
 			}
-			if r.tree.Keep(&rec) {
+			if _, keep := r.tree.Keep(&rec); keep {
 				batch = append(batch, &rec.Event)
 			}
 			if len(batch) >= r.cfg.timing.batch {
