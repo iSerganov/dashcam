@@ -6,10 +6,12 @@ package session
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/pipeline/flows"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 )
 
@@ -67,6 +69,10 @@ type state struct {
 	outside   map[string]struct{}
 	events    event.LevelCounts
 	worst     int
+	// hosts holds the hosts the session connected to; flows the totals each flow last reported.
+	hosts         map[string]struct{}
+	flows         map[flowID]flowTotals
+	netIn, netOut int64
 	// changed is true when the session has something its last record lacks.
 	changed bool
 	// handedOut is when the last record was returned, zero before the first.
@@ -95,6 +101,8 @@ func (t *Tracker) Apply(c proctree.SessionChange, at time.Time) {
 		live: map[int]struct{}{c.AgentPID: {}}, processes: 1,
 		paths:   map[category]map[string]struct{}{read: {}, written: {}, deleted: {}},
 		outside: map[string]struct{}{},
+		hosts:   map[string]struct{}{},
+		flows:   map[flowID]flowTotals{},
 	}
 }
 
@@ -107,12 +115,7 @@ func (t *Tracker) Observe(sessionID string, ev *event.Event) {
 	st.changed = true
 	st.events.Add(ev.Level, 1)
 	st.worst = max(st.worst, ev.Score)
-	if ev.Time.After(st.lastEvent) {
-		if gap := ev.Time.Sub(st.lastEvent); !st.lastEvent.IsZero() && gap < activeGap {
-			st.active += gap
-		}
-		st.lastEvent = ev.Time
-	}
+	st.touch(ev.Time)
 	switch {
 	case ev.Kind == event.KindProcExec || ev.Kind == event.KindProcFork:
 		st.addProcess(ev.Proc.PID)
@@ -123,6 +126,8 @@ func (t *Tracker) Observe(sessionID string, ev *event.Event) {
 		delete(st.live, ev.Proc.PID)
 	case ev.File != nil:
 		st.addPath(fileCategory[ev.Kind], ev.File.Path, t.maxPaths)
+	case ev.Net != nil:
+		st.addNet(ev, t.maxPaths)
 	}
 }
 
@@ -159,6 +164,17 @@ func (t *Tracker) collect(now time.Time, force bool) []*event.SessionRecord {
 	return due
 }
 
+// touch adds the gap since the last event to the active time, when it is shorter than activeGap.
+func (st *state) touch(at time.Time) {
+	if !at.After(st.lastEvent) {
+		return
+	}
+	if gap := at.Sub(st.lastEvent); !st.lastEvent.IsZero() && gap < activeGap {
+		st.active += gap
+	}
+	st.lastEvent = at
+}
+
 func (st *state) addProcess(pid int) {
 	if _, running := st.live[pid]; !running {
 		st.live[pid] = struct{}{}
@@ -184,6 +200,55 @@ func (st *state) addPath(cat category, path string, limit int) {
 	}
 }
 
+// flowID names one flow among a session's net.send events.
+type flowID struct {
+	pid, localPort int
+	proto, remote  string
+	started        time.Time
+}
+
+type flowTotals struct {
+	in, out int64
+	seen    time.Time
+}
+
+// staleFlow is how long after its last net.send a flow is taken to have closed: an open flow
+// reports at least every flows.SummaryEvery.
+const staleFlow = 2 * flows.SummaryEvery
+
+// addNet counts the host of a net.connect, and adds what a net.send reports beyond the totals its
+// flow reported before, since a flow's net.send events carry totals since it opened.
+func (st *state) addNet(ev *event.Event, limit int) {
+	n := ev.Net
+	if ev.Kind == event.KindNetConnect {
+		host := cmp.Or(n.DNSName, n.TLSSNI, n.RemoteIP)
+		if _, seen := st.hosts[host]; !seen && len(st.hosts) < limit {
+			st.hosts[host] = struct{}{}
+		}
+	}
+	if ev.Kind != event.KindNetSend {
+		return
+	}
+	id := flowID{pid: ev.Proc.PID, localPort: n.LocalPort, proto: n.Proto, remote: n.RemoteIP + "." + strconv.Itoa(n.RemotePort), started: n.Started}
+	last, known := st.flows[id]
+	st.netIn += max(0, n.BytesIn-last.in)
+	st.netOut += max(0, n.BytesOut-last.out)
+	if !known && len(st.flows) >= limit {
+		st.forgetClosedFlows(ev.Time)
+	}
+	if known || len(st.flows) < limit {
+		st.flows[id] = flowTotals{in: max(n.BytesIn, last.in), out: max(n.BytesOut, last.out), seen: ev.Time}
+	}
+}
+
+func (st *state) forgetClosedFlows(now time.Time) {
+	for id, f := range st.flows {
+		if now.Sub(f.seen) >= staleFlow {
+			delete(st.flows, id)
+		}
+	}
+}
+
 func (st *state) record(id string, now time.Time) *event.SessionRecord {
 	end := now
 	if !st.ended.IsZero() {
@@ -203,6 +268,7 @@ func (st *state) record(id string, now time.Time) *event.SessionRecord {
 			Read: len(st.paths[read]), Written: len(st.paths[written]), Deleted: len(st.paths[deleted]),
 			OutsideWorkspace: len(st.outside),
 		},
+		Net:        event.NetTotals{Hosts: len(st.hosts), BytesOut: st.netOut, BytesIn: st.netIn},
 		Events:     st.events,
 		WorstScore: st.worst,
 	}

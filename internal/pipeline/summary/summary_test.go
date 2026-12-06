@@ -73,3 +73,30 @@ func (s *SummarySuite) TestAProcessInTwoSessionsIsCountedApart() {
 
 	s.Len(tr.Flush(), 2)
 }
+
+func (s *SummarySuite) TestConnectsOverTheCapAreCountedUnderTheProcessName() {
+	tests := []struct {
+		name string
+		proc event.Proc
+		want string
+	}{
+		{"a network event is named by its lineage", event.Proc{PID: 7, Lineage: []string{"node 7", "claude 1"}}, "node"},
+		{"a name with a space keeps it", event.Proc{PID: 7, Lineage: []string{"Code Helper 7"}}, "Code Helper"},
+		{"an executable wins over the lineage", event.Proc{PID: 7, Exe: "/usr/bin/curl", Lineage: []string{"node 7"}}, "curl"},
+	}
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			tr := New()
+			ev := &event.Event{Time: t0, Session: &event.Session{ID: "s1"}, Proc: tc.proc}
+			tr.NetDropped(ev)
+			tr.NetDropped(ev)
+
+			flushed := tr.Flush()
+
+			s.Require().Len(flushed, 1, "a minute with only dropped connects still gets a record")
+			s.Equal(2, flushed[0].NetDropped)
+			s.Equal(tc.want, flushed[0].Process)
+			s.Zero(flushed[0].Reads)
+		})
+	}
+}

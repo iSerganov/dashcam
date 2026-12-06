@@ -324,3 +324,41 @@ func withStart(rec eslogger.Record, sec int) eslogger.Record {
 func forkExe(child, parent int, exe string) eslogger.Record {
 	return record(event.KindProcFork, event.Proc{PID: child, PPID: parent, Exe: exe})
 }
+
+func (s *AttributionSuite) TestLookupAnswersForTrackedProcessesWithoutChangingTheTree() {
+	tree := New([]string{claude}, WithSessionIDs(sequentialIDs()))
+	for _, rec := range []eslogger.Record{
+		withStart(exec(agent, shell, "/usr/local/bin/claude", ""), 10),
+		withStart(forkExe(child, agent, "/bin/zsh"), 20),
+	} {
+		_, keep := tree.Keep(&rec)
+		s.Require().True(keep)
+	}
+	tree.Changes()
+	cases := []struct {
+		name    string
+		pid     int
+		start   time.Time
+		found   bool
+		lineage []string
+	}{
+		{"a tracked child at its start time", child, time.Unix(1_800_000_020, 0), true, []string{shellEntry, agentEntry}},
+		{"a tracked process with an unknown start time", agent, time.Time{}, true, []string{agentEntry}},
+		{"a PID now held by a process started later", child, time.Unix(1_800_000_090, 0), false, nil},
+		{"a PID the tree does not track", other, time.Time{}, false, nil},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			att, found := tree.Lookup(c.pid, c.start)
+			s.Equal(c.found, found)
+			if c.found {
+				s.Equal("s1", att.SessionID)
+				s.Equal(agent, att.AgentPID)
+				s.Equal(c.lineage, att.Lineage)
+			}
+		})
+	}
+	s.Equal([]int{agent, child}, tree.PIDs())
+	s.Empty(tree.Changes(), "a lookup opens and closes nothing")
+	s.Equal(Counts{Kept: 2, Tracked: 2}, tree.Counts(), "a lookup is not counted as a kept event")
+}

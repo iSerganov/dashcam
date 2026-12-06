@@ -30,6 +30,7 @@ type source interface {
 // timing sets how often the recorder writes, retains and retries. Tests shorten it.
 type timing struct {
 	batch       int
+	pollEvery   time.Duration
 	flushEvery  time.Duration
 	retainEvery time.Duration
 	healthEvery time.Duration
@@ -38,7 +39,7 @@ type timing struct {
 }
 
 var defaultTiming = timing{
-	batch: 1000, flushEvery: 250 * time.Millisecond, retainEvery: time.Hour, healthEvery: 10 * time.Second,
+	batch: 1000, pollEvery: 250 * time.Millisecond, flushEvery: 250 * time.Millisecond, retainEvery: time.Hour, healthEvery: 10 * time.Second,
 	retryWait: time.Second, tries: 3,
 }
 
@@ -51,6 +52,7 @@ const maxSessionPaths = 10_000
 type recorder struct {
 	cfg     config
 	src     source
+	net     network
 	running func() ([]proctree.Proc, error)
 	logger  *slog.Logger
 	now     func() time.Time
@@ -62,6 +64,7 @@ type recorder struct {
 	summaries *summary.Tracker
 	entropy   *ulid.MonotonicEntropy
 	restarts  int64
+	netState  netState
 
 	started, lastBatch, lastHealth time.Time
 	lastEvents                     int64
@@ -82,6 +85,8 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	r.health(ctx, false)
 	r.seed(ctx)
 	r.retain(ctx, w)
+	net, stopNet := r.startNetwork(ctx, w)
+	defer stopNet()
 
 	recs := make(chan eslogger.Record, r.cfg.timing.batch)
 	srcCtx, stopSrc := context.WithCancel(context.WithoutCancel(ctx))
@@ -97,14 +102,14 @@ func (r *recorder) run(ctx context.Context) (err error) {
 		for range recs {
 		}
 	}()
-	err = r.loop(context.WithoutCancel(ctx), w, recs)
+	err = r.loop(context.WithoutCancel(ctx), w, recs, net)
 	r.health(ctx, err == nil)
 	return err
 }
 
 // loop writes until recs is closed, which happens only after the source stopped, so every
 // record it sent is written.
-func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogger.Record) error {
+func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogger.Record, net netChans) error {
 	flush := time.NewTicker(r.cfg.timing.flushEvery)
 	defer flush.Stop()
 	retain := time.NewTicker(r.cfg.timing.retainEvery)
@@ -117,14 +122,18 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 		select {
 		case rec, open := <-recs:
 			if !open {
-				return r.write(ctx, w, r.withDue(batch, true))
+				return r.write(ctx, w, r.withDue(appendEvents(batch, r.closeNet()), true))
 			}
-			for _, ev := range r.attribute(&rec) {
-				batch = append(batch, ev)
-			}
+			batch = appendEvents(batch, r.attribute(&rec))
 			if len(batch) >= r.cfg.timing.batch {
 				err, batch = r.write(ctx, w, batch), nil
 			}
+		case sample := <-net.bytes:
+			r.onBytes(sample)
+		case obs := <-net.names:
+			r.onNames(obs)
+		case <-net.poll:
+			batch = appendEvents(batch, r.pollNet())
 		case <-flush.C:
 			err, batch = r.write(ctx, w, r.withDue(batch, false)), nil
 			r.seedAfterRestart(ctx)
@@ -156,14 +165,34 @@ func (r *recorder) attribute(rec *eslogger.Record) []*event.Event {
 		ev.Proc.Lineage = att.Lineage
 		ready = r.store(rec, ev)
 	}
-	r.applyChanges(changes, rec.Event.Time, false)
-	var closing []*event.Event
+	var closing, flowEvents []*event.Event
 	for _, c := range changes {
 		if !c.Opened {
 			closing = append(closing, r.merger.ReleaseSession(c.ID)...)
 		}
 	}
-	return append(closing, ready...)
+	if closes(changes) {
+		// The flows of a session's last process close now, so they count in its last record.
+		flowEvents = r.pollNet()
+	}
+	r.applyChanges(changes, rec.Event.Time, false)
+	return append(append(closing, ready...), flowEvents...)
+}
+
+func closes(changes []proctree.SessionChange) bool {
+	for _, c := range changes {
+		if !c.Opened {
+			return true
+		}
+	}
+	return false
+}
+
+func appendEvents(batch []chain.Record, events []*event.Event) []chain.Record {
+	for _, ev := range events {
+		batch = append(batch, ev)
+	}
+	return batch
 }
 
 // store counts ev and passes it to the merger, and returns the events ready to write. An open of
@@ -296,6 +325,7 @@ func (r *recorder) health(ctx context.Context, stopped bool) {
 			DecodeErrors: st.DecodeErrors, Dropped: st.Dropped, Restarts: st.Restarts, LastLine: st.LastLine,
 			Missing: st.Missing,
 		},
+		Network:   r.networkHealth(),
 		Filter:    health.Filter(r.tree.Counts()),
 		Retention: health.RetentionOf(r.cfg.retention),
 	}

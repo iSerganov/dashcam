@@ -68,7 +68,9 @@ func (s *EndToEndSuite) TestEveryAgentTreeEventIsStoredWithItsKindAndNothingElse
 	st, err := newStream(fixtureDir, agents)
 	s.Require().NoError(err)
 	wantKinds, wantTypes := expected(s, st.tree)
-	r := s.start(st)
+	// Network recording is checked on its own, and needs root for DNS capture, which would leave
+	// the status degraded here.
+	r := s.start(st, agents, "--no-network")
 
 	var (
 		last    recording
@@ -197,18 +199,22 @@ func (s *EndToEndSuite) checkSessions(st *stream, events []event.Event) {
 }
 
 // start writes the stream and a wrapper that runs the fake eslogger over it, then starts
-// dashcamd with that wrapper as its eslogger.
-func (s *EndToEndSuite) start(st *stream) *run {
+// dashcamd with that wrapper as its eslogger, following agentNames, with the extra flags. A nil
+// stream sends no event.
+func (s *EndToEndSuite) start(st *stream, agentNames []string, extra ...string) *run {
 	dir := s.T().TempDir()
 	r := &run{data: filepath.Join(dir, "data"), home: filepath.Join(dir, "home"), log: filepath.Join(dir, "dashcamd.log")}
 	s.Require().NoError(os.MkdirAll(r.home, 0o750))
 	lines, list, fake := filepath.Join(dir, "stream.ndjson"), abs(s, fixtureDir+"/list-events.txt"), abs(s, fakePath)
+	if st == nil {
+		st = &stream{}
+	}
 	s.Require().NoError(st.write(lines))
 	wrapper := filepath.Join(dir, "eslogger")
 	script := fmt.Sprintf("#!/bin/sh\nexport FAKE_LIST=%q FAKE_LINES=%q\nexec /bin/sh %q \"$@\"\n", list, lines, fake)
 	s.Require().NoError(os.WriteFile(wrapper, []byte(script), 0o700)) //nolint:gosec // the wrapper must be executable
 
-	args := []string{"--data-dir", r.data, "--eslogger", wrapper, "--agents", strings.Join(agents, ",")}
+	args := append([]string{"--data-dir", r.data, "--eslogger", wrapper, "--agents", strings.Join(agentNames, ",")}, extra...)
 	r.cmd = exec.CommandContext(s.T().Context(), filepath.Join(s.bin, "dashcamd"), args...) //nolint:gosec // the test's own build
 	r.cmd.Env = append(os.Environ(), "HOME="+r.home)
 	log, err := os.Create(r.log)

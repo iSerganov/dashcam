@@ -28,11 +28,13 @@ func queryFixture() []*event.Event {
 	return []*event.Event{
 		{ID: "e1", Time: at(0), Session: claude, Kind: event.KindFileRead, Score: 45, Intent: explained,
 			File: &event.File{Path: "/Users/dev/.aws/credentials", Class: event.PathSecret}},
-		{ID: "e2", Time: at(time.Second), Session: claude, Kind: event.KindNetSend, Score: 85},
+		{ID: "e2", Time: at(time.Second), Session: claude, Kind: event.KindNetSend, Score: 85,
+			Net: &event.Net{Proto: "tcp", RemoteIP: "198.51.100.7", RemotePort: 443, DNSName: "api.example.com"}},
 		{ID: "e3", Time: at(2 * time.Second), Session: codex, Kind: event.KindFileWrite, Score: 65, Intent: explained,
 			File: &event.File{Path: "/Users/dev/work/app/main.go", Class: event.PathWorkspace}},
 		{ID: "e4", Time: at(2 * time.Second), Session: codex, Kind: event.KindProcExec, Score: 65},
-		{ID: "e5", Time: at(3 * time.Hour), Session: codex, Kind: event.KindNetConnect, Score: 25, Intent: explained},
+		{ID: "e5", Time: at(3 * time.Hour), Session: codex, Kind: event.KindNetConnect, Score: 25, Intent: explained,
+			Net: &event.Net{Proto: "tcp", RemoteIP: "198.51.100.9", RemotePort: 443}},
 	}
 }
 
@@ -60,6 +62,8 @@ func (s *IndexSuite) TestQuerySelectsAndOrdersEvents() {
 		{"provider and model glob", Query{Provider: providerOpenAI, Model: "gpt-5*"}, ids("e5", "e4", "e3")},
 		{"kind glob", Query{Kind: kindNet}, ids("e5", "e2")},
 		{"path glob", Query{Path: "/Users/dev/.aws/*"}, ids("e1")},
+		{"host glob matches the DNS name", Query{Host: "*.example.com"}, ids("e2")},
+		{"host glob matches the address of a flow with no name", Query{Host: "198.51.100.*"}, ids("e5")},
 		{"minimum level", Query{MinLevel: event.LevelHigh}, ids("e4", "e3", "e2")},
 		{"unexplained keeps events with no tool call", Query{Unexplained: true}, ids("e4", "e2")},
 		{"sort by level puts the worst first, later insert first on equal level, score and time", Query{Sort: SortLevel},
@@ -134,6 +138,26 @@ func (s *IndexSuite) TestQueryWithoutALimitReturnsOnePage() {
 	}
 	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, entries[len(entries)-1].Event.Hash))
 	s.Len(s.queryIDs(Query{}), DefaultLimit)
+}
+
+func (s *IndexSuite) TestHostsListsEachReachedHostOnce() {
+	cases := []struct {
+		name  string
+		limit int
+		want  int
+	}{
+		{"every host", 10, 2},
+		{"no more than the limit", 1, 1},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.insertFixture()
+			hosts, err := s.ix.Hosts(s.T().Context(), c.limit)
+			s.Require().NoError(err)
+			s.Len(hosts, c.want)
+			s.Subset([]string{"api.example.com", "198.51.100.9"}, hosts)
+		})
+	}
 }
 
 func (s *IndexSuite) TestLatestSession() {

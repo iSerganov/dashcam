@@ -12,3 +12,7 @@ var errNoCollector = errors.New("dashcamd has no Linux collector yet")
 func collector(config, *slog.Logger) (source, func() ([]proctree.Proc, error), error) {
 	return nil, nil, errNoCollector
 }
+
+func networkSources(config, *slog.Logger) network {
+	return network{}
+}

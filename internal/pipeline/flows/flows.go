@@ -359,7 +359,7 @@ func (t *Tracker) sendEvent(now time.Time, k flowKey, f *flow) *event.Event {
 func (t *Tracker) netOf(k flowKey, f *flow) *event.Net {
 	return &event.Net{
 		Proto: k.proto, RemoteIP: k.remote.Addr().String(), RemotePort: int(k.remote.Port()),
-		DNSName: f.names.DNS, TLSSNI: f.names.SNI,
+		LocalPort: int(k.local.Port()), DNSName: f.names.DNS, TLSSNI: f.names.SNI,
 	}
 }
 

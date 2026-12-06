@@ -40,7 +40,7 @@ var (
 type queryOptions struct {
 	since, until                    string
 	session, agent, provider, model string
-	kind, path                      string
+	kind, path, host                string
 	minLevel, sort, order, groupBy  string
 	unexplained, all, follow        bool
 	limit                           int
@@ -89,6 +89,7 @@ func newListingCmd(a *app, use, short string, follow bool) (*cobra.Command, *que
 	f.StringVar(&o.model, "model", "", "only the events of the models matching this glob, such as 'gpt-5*'")
 	f.StringVar(&o.kind, "kind", "", "only the events of the kinds matching this glob, such as 'net.*'")
 	f.StringVar(&o.path, "path", "", "only the events on the paths matching this glob, such as '~/.aws/*'; /tmp, /var and /etc mean their /private twins")
+	f.StringVar(&o.host, "host", "", "only the network events to the hosts matching this glob, such as '*.example.com' or '198.51.100.*'")
 	f.StringVar(&o.minLevel, "min-level", o.minLevel, "only the events at this level or above: INFO, LOW, MEDIUM, HIGH or CRITICAL")
 	f.BoolVar(&o.unexplained, "unexplained", false, "only the events no tool call explains")
 	f.IntVar(&o.limit, "limit", o.limit, fmt.Sprintf("most events to list, up to %d", maxLimit))
@@ -244,7 +245,7 @@ func toolCall(ev *event.Event) string {
 // eventQuery turns the flags into an index query, but for the session, which may need the store.
 func (a *app) eventQuery(o queryOptions) (index.Query, error) {
 	q := index.Query{
-		Agent: o.agent, Provider: o.provider, Model: o.model, Kind: o.kind,
+		Agent: o.agent, Provider: o.provider, Model: o.model, Kind: o.kind, Host: strings.ToLower(o.host),
 		Unexplained: o.unexplained, Limit: o.limit,
 	}
 	if o.all {

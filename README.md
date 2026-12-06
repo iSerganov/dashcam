@@ -61,9 +61,9 @@ Everything stays on your Mac.
 
 > [!WARNING]
 > Dashcam is in early development and has no release yet. The `dashcam` CLI and its store are
-> done. The daemon, `dashcamd`, records the process, file, privilege and OS events of agent
-> process trees and keeps a summary of each agent session, but you start it by hand, and it does
-> not score events yet.
+> done. The daemon, `dashcamd`, records the process, file, privilege, OS and network events of
+> agent process trees and keeps a summary of each agent session, but you start it by hand, and it
+> does not score events yet.
 
 | Part | State |
 |---|---|
@@ -72,7 +72,7 @@ Everything stays on your Mac.
 | `dashcamd` recording through `eslogger` | Done; 9 rare events still to check against real recordings |
 | Agent process trees, by command name | Done |
 | Agent detection by signature, sessions, lineage | Done in `dashcamd`; model detection still planned |
-| Network recording: connections, bytes, DNS | Planned |
+| Network recording: connections, bytes, DNS | Done in `dashcamd` |
 | Scoring rules | Planned |
 | Menu bar app | Planned |
 | Homebrew and `.pkg` installers | Planned |
@@ -86,7 +86,8 @@ Everything stays on your Mac.
   and the workspace.
 - **Severity scores:** each event gets a score from 0 to 100, a level, the rules that fired and
   the reasons, in plain words.
-- **Fast queries:** filter by session, agent, provider, model, level, time, event kind or path.
+- **Fast queries:** filter by session, agent, provider, model, level, time, event kind, path or
+  host.
   The first page comes back in well under a second, even with a million events stored.
 - **Tamper-evident:** every record is linked into a hash chain. `dashcam verify` shows whether
   any record was edited, deleted or reordered.
@@ -123,7 +124,7 @@ go install github.com/iSerganov/dashcam/cmd/dashcam@latest
 
 | Command | What it shows |
 |---|---|
-| `dashcam sessions` | Agent sessions, with agent, model, workspace, start, event count and worst level |
+| `dashcam sessions` | Agent sessions, with agent, model, workspace, start, event count, network totals and worst level |
 | `dashcam query` | The events that match the filters, or their counts with `--group-by` |
 | `dashcam explain <id>` | Why an event got its score |
 | `dashcam status` | Whether `dashcamd` is recording, what the store holds, and whether the size cap shortened the history |
@@ -155,6 +156,23 @@ hash chain, and `dashcam verify` checks them, but no query shows them yet.
 A folder open leaves no event, only a count, so a rule cannot tell which folder a process
 listed.
 
+#### Network
+
+`dashcamd` reads the sockets of agent processes four times a second, and writes:
+
+- `net.listen` when a process starts listening on a port.
+- `net.connect` when a connection opens, marked `first seen` the first time the store sees its
+  host. A process gets at most 200 a minute; the `summary` record counts the rest.
+- `net.send` when a connection closes, and every minute while it stays open, with the bytes sent
+  and received so far. A connection that lasted under a second and moved no bytes gets none.
+
+Byte counts come from `nettop`. It samples once a second, so the counts of a connection shorter
+than a second can be low, and the event says so. The host of a connection is the name a DNS
+answer gave its address, else the server name the TLS handshake asked for, else the address.
+`dashcamd` reads both from the network through `/dev/bpf`, which needs root. Without it,
+recording goes on and names hosts only by address, and `status` reports it as `degraded`.
+`--no-network` turns network recording off.
+
 `dashcamd` runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
 It builds on Linux too, but exits there: Linux has no collector yet.
 
@@ -179,16 +197,21 @@ sudo ./bin/dashcamd --data-dir /tmp/dashcam
 | `--retention-days` | `14` | Days of events to keep |
 | `--retention-size` | `20GiB` | Most disk space the store may use, in `KiB`, `MiB`, `GiB` or `TiB` |
 | `--eslogger` | `/usr/bin/eslogger` | The `eslogger` to run |
+| `--nettop` | `/usr/bin/nettop` | The `nettop` to run |
+| `--no-network` | off | Record no network events |
 
 ### List sessions
 
 ```console
 $ dashcam sessions
-SESSION       AGENT              MODEL            WORKSPACE            START  EVENTS  WORST
-s_01JDX7F2A0  claude-code 2.1.4  claude-opus-4-6  ~/work/payments-api  02:02     318  CRITICAL 97
-s_01JDX6C3K8  cursor 2.3         gpt-5.1          ~/work/web-app       01:40     842  LOW 31
-s_01JDX5B7Q1  codex-cli 0.63     gpt-5.1-codex    ~/work/infra         00:15   1,204  MEDIUM 44
+SESSION       AGENT              MODEL            WORKSPACE            START  EVENTS  NET                           WORST
+s_01JDX7F2A0  claude-code 2.1.4  claude-opus-4-6  ~/work/payments-api  02:02     318  3 hosts ↑2.6 KiB ↓8.8 KiB     CRITICAL 97
+s_01JDX6C3K8  cursor 2.3         gpt-5.1          ~/work/web-app       01:40     842  2 hosts ↑7.8 KiB ↓58.6 KiB    LOW 31
+s_01JDX5B7Q1  codex-cli 0.63     gpt-5.1-codex    ~/work/infra         00:15   1,204  6 hosts ↑29.3 KiB ↓878.9 KiB  MEDIUM 44
 ```
+
+NET is the hosts a session connected to and the bytes it sent and received, or `-` when it used
+no network.
 
 It lists the latest 20 sessions started in the last 24 hours, latest first. Use `--since 7d`,
 `--agent claude-code`, or `--limit N` (`0` lists all).
@@ -202,6 +225,7 @@ dashcam query --session latest                       # everything in the latest 
 dashcam query --min-level HIGH --since 7d --sort level
 dashcam query --path '~/.aws/*'                      # who touched your AWS credentials
 dashcam query --provider openai --kind 'net.*' --order asc
+dashcam query --host '*.webhook-relay.dev'            # who talked to this host
 dashcam query --model 'gpt-5*' --unexplained         # events no tool call explains
 ```
 
@@ -215,6 +239,7 @@ dashcam query --model 'gpt-5*' --unexplained         # events no tool call expla
 | `--since`, `--until` | A duration (`90m`, `2h`, `7d`), an RFC 3339 time or a date (`2026-11-27`) | Last 24 hours; with `--session`, no limit |
 | `--kind GLOB` | Event kinds, such as `'file.*'` or `net.send` | All |
 | `--path GLOB` | File paths; a leading `~/` is your home folder, and `/tmp`, `/var` and `/etc` mean `/private/tmp`, `/private/var` and `/private/etc`, where macOS stores them (the notice on stderr says when a glob was rewritten) | All |
+| `--host GLOB` | Hosts of network events: a DNS name, a TLS server name or an address, case ignored | All |
 | `--unexplained` | Only events that no tool call explains | Off |
 | `--sort` | `time`, or `level` (then score, then time) | `time` |
 | `--order` | `desc` for newest or worst first, `asc` for the reverse | `desc` |
@@ -277,11 +302,15 @@ Recording          recording
 dashcamd           pid 4242, started 2026-11-27 03:00:00 UTC-8
 eslogger           812.4 events/s, 200,000 events, 0 decode errors, 12 dropped by macOS, restarts: 1
 Agent filter       kept 70,000, dropped 130,000, tracking 9 processes
+Network            recording: 3 flows open, 1,250 connects, 40 over the cap, 0 untracked, nettop restarts: 1, DNS on 2 interfaces, 310 names
 Not on this macOS  kextload
 ```
 
 `Recording` is `recording`, `degraded` while `eslogger` restarts or lacks Full Disk Access, or
-`stopped` when `dashcamd` stopped or has not reported for 30 s. `dashcamd` rewrites
+while part of network recording is not running, or `stopped` when `dashcamd` stopped or has not
+reported for 30 s. `Network` is `off` under `--no-network`; otherwise it counts the connections
+open now and since `dashcamd` started, the connects over the cap, how often a socket was left unfollowed
+because too many connections were open, and the DNS names it holds. `dashcamd` rewrites
 `dashcamd.json` in the data folder every 10 s for this, and `dashcam` reads the retention from it.
 
 When `dashcamd` merged repeated reads, `Events` says how many are stored and how many they stand
@@ -337,14 +366,15 @@ a score, and the reasons.
 
 ```text
  eslogger ──┐
- sockets  ──┼─► dashcamd ──► hash-chained NDJSON segments ──► dashcam (CLI)
+ sockets  ──┤
+ DNS      ──┼─► dashcamd ──► hash-chained NDJSON segments ──► dashcam (CLI)
  nettop   ──┘   (attribute,     + SQLite index (WAL)
                  score)
 ```
 
-- `dashcamd` will run as root and read Apple's Endpoint Security events through `eslogger`, then
-  socket and byte counts for the network. It joins each event to the agent session it came from,
-  and scores it. This part is still being built.
+- `dashcamd` runs as root and reads Apple's Endpoint Security events through `eslogger`, the
+  sockets of agent processes, byte counts from `nettop`, and DNS answers from `/dev/bpf`. It joins
+  each event to the agent session it came from. Scoring is still being built.
 - Records are appended to hourly NDJSON segments, the record of truth. A SQLite index points into
   them, so queries never scan the log.
 - `dashcam` opens the index read-only, so a query never slows recording down.

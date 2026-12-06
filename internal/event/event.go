@@ -126,7 +126,8 @@ type Net struct {
 	DurationMS int64     `json:"duration_ms,omitempty"`
 	// FirstSeen is true when the remote host was never contacted before on this machine.
 	FirstSeen bool `json:"first_seen,omitempty"`
-	// LocalPort is the port a net.listen event listens on.
+	// LocalPort is the port a net.listen event listens on, or the local end of a flow. With the
+	// PID, the remote end and Started it tells two flows to one host apart.
 	LocalPort int `json:"local_port,omitempty"`
 	// BytesPartial is true when the byte counts are a lower bound: they come from sampling, which
 	// misses what a flow sent after its last sample, and counts nothing for UDP. Counts of a net.send

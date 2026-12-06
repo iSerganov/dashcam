@@ -179,8 +179,8 @@ type SessionFilter struct {
 }
 
 // Sessions returns the summaries of the sessions f selects, the latest started first. Only the
-// fields the sessions table holds are set: ID, agent, models, workspace, start, end, worst score
-// and event counts.
+// fields the sessions table holds are set: ID, agent, models, workspace, start, end, worst score,
+// event counts and network totals.
 func (ix *Index) Sessions(ctx context.Context, f SessionFilter) ([]event.SessionRecord, error) {
 	var where []string
 	var args []any
@@ -192,7 +192,7 @@ func (ix *Index) Sessions(ctx context.Context, f SessionFilter) ([]event.Session
 	}
 	var b strings.Builder
 	b.WriteString(`SELECT id, agent, agent_version, agent_vendor, models, workspace,
-		started_at, ended_at, worst_score, counts FROM sessions`)
+		started_at, ended_at, worst_score, counts, net FROM sessions`)
 	if len(where) > 0 {
 		b.WriteString(" WHERE " + strings.Join(where, " AND "))
 	}
@@ -223,11 +223,11 @@ func (ix *Index) Sessions(ctx context.Context, f SessionFilter) ([]event.Session
 
 func scanSession(rows *sql.Rows) (event.SessionRecord, error) {
 	var rec event.SessionRecord
-	var version, vendor, models, workspace, counts sql.NullString
+	var version, vendor, models, workspace, counts, net sql.NullString
 	var started int64
 	var ended sql.NullInt64
 	if err := rows.Scan(&rec.ID, &rec.Agent.Name, &version, &vendor, &models, &workspace,
-		&started, &ended, &rec.WorstScore, &counts); err != nil {
+		&started, &ended, &rec.WorstScore, &counts, &net); err != nil {
 		return rec, fmt.Errorf("read session row: %w", err)
 	}
 	rec.RecordType = event.RecordTypeSession
@@ -239,7 +239,7 @@ func scanSession(rows *sql.Rows) (event.SessionRecord, error) {
 	for _, col := range []struct {
 		raw  sql.NullString
 		into any
-	}{{models, &rec.Models}, {counts, &rec.Events}} {
+	}{{models, &rec.Models}, {counts, &rec.Events}, {net, &rec.Net}} {
 		if !col.raw.Valid {
 			continue
 		}

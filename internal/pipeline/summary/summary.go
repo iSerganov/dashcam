@@ -1,12 +1,14 @@
 // Package summary counts what the recorder leaves out of the log, per process and minute, so a
 // process that opens 40,000 files in a minute shows how many reads were dropped rather than
-// vanishing into one merged event.
+// vanishing into one merged event, and one that opens thousands of connections shows how many
+// went past the cap.
 package summary
 
 import (
 	"cmp"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
@@ -19,8 +21,8 @@ type key struct {
 }
 
 type counts struct {
-	process                    string
-	reads, merged, directories int
+	process                                string
+	reads, merged, directories, netDropped int
 }
 
 // Tracker counts the quiet file reads of each process in the minute they happen. It is not safe
@@ -49,6 +51,11 @@ func (t *Tracker) Directory(ev *event.Event) {
 	t.of(ev).directories++
 }
 
+// NetDropped counts a net.connect event of ev's process left out over the cap.
+func (t *Tracker) NetDropped(ev *event.Event) {
+	t.of(ev).netDropped++
+}
+
 // Due returns the records of the minutes that ended before now, and forgets those minutes. A
 // minute in which nothing was left out gets no record. The records come ordered by minute, then
 // PID.
@@ -69,11 +76,11 @@ func (t *Tracker) release(ended func(key) bool) []*event.SummaryRecord {
 			continue
 		}
 		delete(t.windows, k)
-		if c.merged+c.directories > 0 {
+		if c.merged+c.directories+c.netDropped > 0 {
 			out = append(out, &event.SummaryRecord{
 				RecordType: event.RecordTypeSummary, Window: event.WindowMinute, Start: k.minute,
 				SessionID: k.sessionID, PID: k.pid, Process: c.process,
-				Reads: c.reads, Merged: c.merged, Directories: c.directories,
+				Reads: c.reads, Merged: c.merged, Directories: c.directories, NetDropped: c.netDropped,
 			})
 		}
 	}
@@ -90,8 +97,19 @@ func (t *Tracker) of(ev *event.Event) *counts {
 	}
 	c := t.windows[k]
 	if c == nil {
-		c = &counts{process: filepath.Base(ev.Proc.Exe)}
+		c = &counts{process: processName(&ev.Proc)}
 		t.windows[k] = c
 	}
 	return c
+}
+
+// processName is the base name of p's executable or, for a network event, which carries no
+// executable, the name in the first entry of its lineage, "name pid".
+func processName(p *event.Proc) string {
+	if p.Exe == "" && len(p.Lineage) > 0 {
+		if i := strings.LastIndexByte(p.Lineage[0], ' '); i > 0 {
+			return p.Lineage[0][:i]
+		}
+	}
+	return filepath.Base(p.Exe)
 }

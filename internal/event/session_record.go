@@ -87,11 +87,12 @@ func (c *LevelCounts) Add(l Level, n int) {
 // WindowMinute is the window of a summary record that covers one process for one minute.
 const WindowMinute = "minute"
 
-// SummaryRecord counts the quiet file reads of one process in one minute: the repeats merged into
-// a stored event's count and the folder opens that were not stored. It is written only for a
-// minute in which something was left out, so a process that reads 40,000 files in a minute shows
-// how many were dropped. When an event reaches dashcamd after its minute was written, a second
-// record covers the same minute, so a reader adds the records of a minute.
+// SummaryRecord counts what one process did in one minute that the log leaves out: the repeats
+// of quiet file reads merged into a stored event's count, the folder opens that were not stored,
+// and the connections past the cap. It is written only for a minute in which something was left
+// out, so a process that reads 40,000 files in a minute shows how many were dropped. When an event
+// reaches dashcamd after its minute was written, a second record covers the same minute, so a
+// reader adds the records of a minute.
 type SummaryRecord struct {
 	RecordType string `json:"record_type"`
 	Window     string `json:"window"`
@@ -108,6 +109,9 @@ type SummaryRecord struct {
 	Merged int `json:"merged"`
 	// Directories counts the opens of folders, which are not stored as reads.
 	Directories int `json:"directories"`
+	// NetDropped counts the net.connect events left out because the process opened more flows
+	// in the minute than the cap allows.
+	NetDropped int `json:"net_dropped,omitempty"`
 	// PrevHash and Hash must stay the last fields: package chain hashes the line up to them.
 	PrevHash string `json:"prev_hash,omitempty"`
 	Hash     string `json:"hash,omitempty"`

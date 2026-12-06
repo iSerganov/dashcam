@@ -250,3 +250,57 @@ func (s *SessionSuite) TestFlushWritesEveryChangedSessionWithoutWaitingForTheMin
 	s.True(flushed[0].Ended.IsZero(), "the session is still running")
 	s.Empty(tr.Flush(at(11)), "nothing changed since")
 }
+
+func connect(sec, localPort int, dns, ip string) *event.Event {
+	return &event.Event{
+		Time: at(sec), Kind: event.KindNetConnect, Proc: event.Proc{PID: agentPID},
+		Net: &event.Net{Proto: "tcp", RemoteIP: ip, RemotePort: 443, LocalPort: localPort, DNSName: dns, Started: at(sec)},
+	}
+}
+
+func send(sec, localPort, startedSec int, in, out int64) *event.Event {
+	return &event.Event{
+		Time: at(sec), Kind: event.KindNetSend, Proc: event.Proc{PID: agentPID},
+		Net: &event.Net{
+			Proto: "tcp", RemoteIP: "198.51.100.7", RemotePort: 443, LocalPort: localPort,
+			Started: at(startedSec), BytesIn: in, BytesOut: out, BytesPartial: true,
+		},
+	}
+}
+
+func (s *SessionSuite) TestNetTotals() {
+	tests := []struct {
+		name     string
+		maxPaths int
+		events   []*event.Event
+		want     event.NetTotals
+	}{
+		{"hosts are counted once each, by name or else address", 100, []*event.Event{
+			connect(1, 50000, "api.example.com", "198.51.100.7"), connect(2, 50001, "api.example.com", "198.51.100.8"),
+			connect(3, 50002, "", "198.51.100.9"), connect(4, 50003, "", "198.51.100.9"),
+		}, event.NetTotals{Hosts: 2}},
+		{"a flow's repeated totals are added once", 100, []*event.Event{
+			send(60, 50000, 0, 100, 1000), send(120, 50000, 0, 300, 1500), send(130, 50000, 0, 300, 1600),
+		}, event.NetTotals{BytesIn: 300, BytesOut: 1600}},
+		{"two flows to one host add up", 100, []*event.Event{
+			send(10, 50000, 0, 100, 200), send(10, 50001, 0, 10, 20),
+		}, event.NetTotals{BytesIn: 110, BytesOut: 220}},
+		{"totals that went down add nothing", 100, []*event.Event{
+			send(60, 50000, 0, 100, 1000), send(120, 50000, 0, 50, 500),
+		}, event.NetTotals{BytesIn: 100, BytesOut: 1000}},
+		{"a full flow table forgets the flows that stopped reporting", 1, []*event.Event{
+			send(10, 50000, 0, 100, 100), send(200, 50001, 190, 5, 5), send(260, 50001, 190, 15, 15),
+		}, event.NetTotals{BytesIn: 115, BytesOut: 115}},
+		{"a full host set stops counting new hosts", 1, []*event.Event{
+			connect(1, 50000, "a.example.com", "198.51.100.7"), connect(2, 50001, "b.example.com", "198.51.100.8"),
+		}, event.NetTotals{Hosts: 1}},
+	}
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			rec := run(tc.maxPaths, at(300), tc.events...)
+			s.Require().NotNil(rec)
+			s.Equal(tc.want, rec.Net)
+			s.Equal(len(tc.events), rec.Events.Total, "network events count as events")
+		})
+	}
+}

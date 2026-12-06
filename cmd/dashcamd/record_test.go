@@ -270,13 +270,16 @@ func (s *RecordSuite) TestAnEsloggerRestartSeedsTheTreeAgain() {
 	s.Require().NoError(<-done)
 }
 
-func (s *RecordSuite) recorder(src *fakeSource) *recorder {
+func (s *RecordSuite) recorder(src source) *recorder {
 	return &recorder{
 		cfg: config{
 			dataDir:   s.T().TempDir(),
 			agents:    []string{claude},
 			retention: store.DefaultRetention,
-			timing:    timing{batch: 1000, flushEvery: 5 * time.Millisecond, retainEvery: time.Hour, healthEvery: time.Hour, retryWait: time.Millisecond, tries: 3},
+			timing: timing{
+				batch: 1000, pollEvery: time.Hour, flushEvery: 5 * time.Millisecond, retainEvery: time.Hour,
+				healthEvery: time.Hour, retryWait: time.Millisecond, tries: 3,
+			},
 		},
 		src:     src,
 		running: func() ([]proctree.Proc, error) { return []proctree.Proc{{PID: seeded, PPID: 1, Name: claude}}, nil },
@@ -292,6 +295,20 @@ func (s *RecordSuite) stored(dataDir string) []*event.Event {
 	defer func() { s.Require().NoError(rd.Close()) }()
 	events, _, err := rd.Follow(context.Background(), index.Query{}, 0)
 	s.Require().NoError(err)
+	return events
+}
+
+// storedSoFar returns the events stored so far, while dashcamd may still be writing.
+func (s *RecordSuite) storedSoFar(dataDir string) []*event.Event {
+	rd, err := store.OpenReader(context.Background(), dataDir)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = rd.Close() }()
+	events, _, err := rd.Follow(context.Background(), index.Query{}, 0)
+	if err != nil {
+		return nil
+	}
 	return events
 }
 
