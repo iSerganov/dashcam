@@ -74,7 +74,7 @@ func (s *IndexSuite) TestStatsCountsAndSpansTheIndex() {
 	}
 	got, err := s.ix.Stats(s.T().Context())
 	s.Require().NoError(err)
-	s.Equal(Stats{Events: 5, Sessions: 3, Oldest: ts, Newest: ts.Add(3 * time.Hour), Head: "sha256:e5"}, got)
+	s.Equal(Stats{Events: 5, Observed: 5, Sessions: 3, Oldest: ts, Newest: ts.Add(3 * time.Hour), Head: "sha256:e5"}, got)
 }
 
 func (s *IndexSuite) TestCountGroupsUnattributedEventsUnderAnEmptyKey() {
@@ -84,6 +84,22 @@ func (s *IndexSuite) TestCountGroupsUnattributedEventsUnderAnEmptyKey() {
 	got, err := s.ix.Count(s.T().Context(), Query{}, GroupSession)
 	s.Require().NoError(err)
 	s.Equal([]Group{{Events: event.LevelCounts{Total: 1, Info: 1}}}, got)
+}
+
+func (s *IndexSuite) TestCountAndStatsWeighEventsByTheirCount() {
+	merged, single := newEvent("01MERGED"), newEvent("01SINGLE")
+	merged.Count = 40
+	entries := []Entry{{Event: merged, Segment: testSegment}, {Event: single, Segment: testSegment, Offset: 100}}
+	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, single.Hash))
+
+	groups, err := s.ix.Count(s.T().Context(), Query{}, GroupSession)
+	s.Require().NoError(err)
+	st, err := s.ix.Stats(s.T().Context())
+	s.Require().NoError(err)
+
+	s.Equal([]Group{{Events: event.LevelCounts{Total: 41, Info: 41}}}, groups)
+	s.Equal(2, st.Events)
+	s.Equal(41, st.Observed)
 }
 
 func sessionFixture() []event.SessionRecord {

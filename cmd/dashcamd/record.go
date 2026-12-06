@@ -13,8 +13,10 @@ import (
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
+	"github.com/iSerganov/dashcam/internal/pipeline/merge"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 	"github.com/iSerganov/dashcam/internal/pipeline/session"
+	"github.com/iSerganov/dashcam/internal/pipeline/summary"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
 )
@@ -53,11 +55,13 @@ type recorder struct {
 	logger  *slog.Logger
 	now     func() time.Time
 
-	host     string
-	tree     *proctree.Tree
-	sessions *session.Tracker
-	entropy  *ulid.MonotonicEntropy
-	restarts int64
+	host      string
+	tree      *proctree.Tree
+	sessions  *session.Tracker
+	merger    *merge.Merger
+	summaries *summary.Tracker
+	entropy   *ulid.MonotonicEntropy
+	restarts  int64
 
 	started, lastBatch, lastHealth time.Time
 	lastEvents                     int64
@@ -71,6 +75,8 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	defer func() { err = errors.Join(err, w.Close()) }()
 	r.tree = proctree.New(r.cfg.agents)
 	r.sessions = session.New(maxSessionPaths)
+	r.merger = merge.New(merge.DefaultWindow)
+	r.summaries = summary.New()
 	r.entropy = ulid.Monotonic(rand.Reader, 0)
 	r.started = r.now()
 	r.health(ctx, false)
@@ -111,16 +117,16 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 		select {
 		case rec, open := <-recs:
 			if !open {
-				return r.write(ctx, w, r.withSessions(batch, r.sessions.Flush))
+				return r.write(ctx, w, r.withDue(batch, true))
 			}
-			if ev := r.attribute(&rec); ev != nil {
+			for _, ev := range r.attribute(&rec) {
 				batch = append(batch, ev)
 			}
 			if len(batch) >= r.cfg.timing.batch {
 				err, batch = r.write(ctx, w, batch), nil
 			}
 		case <-flush.C:
-			err, batch = r.write(ctx, w, r.withSessions(batch, r.sessions.Due)), nil
+			err, batch = r.write(ctx, w, r.withDue(batch, false)), nil
 			r.seedAfterRestart(ctx)
 		case <-retain.C:
 			r.retain(ctx, w)
@@ -133,23 +139,50 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 	}
 }
 
-// attribute returns rec's event with its session and lineage set, or nil when rec comes from no
-// agent tree. It also keeps the session tracker in step with the tree. A session the event opens
-// is applied before the event is counted, and one it closes after, so the last event of a session
-// is counted in it.
-func (r *recorder) attribute(rec *eslogger.Record) *event.Event {
+// attribute returns the events of rec that are ready to store: none when rec comes from no agent
+// tree, is the open of a folder, or is held for repeats to join. When rec closes a session, the
+// reads held for it come first, so they are written before the session's last record. It also keeps the session
+// tracker and the summary counts in step with the tree. A session the event opens is applied
+// before the event is counted, and one it closes after, so the last event of a session is
+// counted in it.
+func (r *recorder) attribute(rec *eslogger.Record) []*event.Event {
 	att, keep := r.tree.Keep(rec)
 	changes := r.tree.Changes()
 	r.applyChanges(changes, rec.Event.Time, true)
-	var ev *event.Event
+	var ready []*event.Event
 	if keep {
-		ev = &rec.Event
+		ev := &rec.Event
 		ev.Session = &event.Session{ID: att.SessionID, Agent: att.Agent, AgentPID: att.AgentPID}
 		ev.Proc.Lineage = att.Lineage
-		r.sessions.Observe(att.SessionID, ev)
+		ready = r.store(rec, ev)
 	}
 	r.applyChanges(changes, rec.Event.Time, false)
-	return ev
+	var closing []*event.Event
+	for _, c := range changes {
+		if !c.Opened {
+			closing = append(closing, r.merger.ReleaseSession(c.ID)...)
+		}
+	}
+	return append(closing, ready...)
+}
+
+// store counts ev and passes it to the merger, and returns the events ready to write. An open of
+// a folder is only counted in the summary: it is not an event of the session.
+func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
+	isRead := ev.Kind == event.KindFileRead
+	if isRead && rec.Directory {
+		r.summaries.Directory(ev)
+		return nil
+	}
+	r.sessions.Observe(ev.Session.ID, ev)
+	ready, merged := r.merger.Add(ev)
+	if isRead {
+		r.summaries.Read(ev)
+	}
+	if merged {
+		r.summaries.Merged(ev)
+	}
+	return ready
 }
 
 // applyChanges passes the opened or the closed sessions of changes to the tracker.
@@ -161,9 +194,34 @@ func (r *recorder) applyChanges(changes []proctree.SessionChange, at time.Time, 
 	}
 }
 
-// withSessions returns batch followed by the session records that due makes ready now.
-func (r *recorder) withSessions(batch []chain.Record, due func(time.Time) []*event.SessionRecord) []chain.Record {
-	for _, rec := range due(r.now()) {
+// lateGrace is how long after a window ends the recorder waits before it releases the window's
+// reads and summary, since eslogger delivers an event some time after it happened. A repeat later
+// than this starts a new event, and a late event of a written minute adds a second summary record.
+const lateGrace = 2 * time.Second
+
+// withDue returns batch followed by what is ready to write now: the merged reads whose window
+// ended, the summary records of the minutes that ended, and the session records due. With final
+// set, it returns all of them, as dashcamd stops.
+func (r *recorder) withDue(batch []chain.Record, final bool) []chain.Record {
+	now := r.now()
+	settled := now.Add(-lateGrace)
+	var (
+		events    []*event.Event
+		summaries []*event.SummaryRecord
+		sessions  []*event.SessionRecord
+	)
+	if final {
+		events, summaries, sessions = r.merger.Flush(), r.summaries.Flush(), r.sessions.Flush(now)
+	} else {
+		events, summaries, sessions = r.merger.Due(settled), r.summaries.Due(settled), r.sessions.Due(now)
+	}
+	for _, ev := range events {
+		batch = append(batch, ev)
+	}
+	for _, rec := range summaries {
+		batch = append(batch, rec)
+	}
+	for _, rec := range sessions {
 		batch = append(batch, rec)
 	}
 	return batch

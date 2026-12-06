@@ -15,37 +15,56 @@ import (
 	"time"
 )
 
-// The PIDs of the generated tree: the agent, the child it forks, and the grandchildren the child
-// forks from treePIDs+1 on. No fixture line has a PID this high. startBase is the Unix time the
-// start times of the generated processes count from.
+// The generated trees: agent i has the PIDs from firstAgentPID + i*pidStride on, so no two trees
+// share a PID, and no fixture line has a PID this high. startBase is the Unix time the start times
+// of the generated processes count from.
 const (
-	startBase = 1_800_000_000
-	agentPID  = 90001
-	childPID  = 90002
-	treePIDs  = 90002
+	startBase     = 1_800_000_000
+	firstAgentPID = 90001
+	pidStride     = 1000
 )
 
-// stream is what the fake eslogger prints: the fixture lines rewritten as one agent's process
-// tree, then the same lines unchanged, from processes in no agent tree.
-type stream struct {
-	tree, outside [][]byte
-	pids          map[int]bool
+// layout is the PIDs of one agent's tree: the agent, the child it forks, the grandchildren the
+// child forks from child+1 on, and a child that outlives the agent.
+type layout struct {
+	index                  int
+	agent, child, detached int
 }
 
-// newStream builds the stream from every fixture in dir, for an agent called agent.
-func newStream(dir, agent string) (*stream, error) {
-	byType, err := readFixtures(dir)
-	if err != nil {
-		return nil, err
+func layoutOf(i int) layout {
+	base := firstAgentPID + i*pidStride
+	return layout{index: i, agent: base, child: base + 1, detached: base + pidStride - 1}
+}
+
+// stream is what the fake eslogger prints: the fixture lines rewritten as the process trees of
+// several agents, taking turns line by line, then the same lines unchanged, from processes in no
+// agent tree, and a process that reuses the PID of one that exited.
+type stream struct {
+	tree, outside [][]byte
+	// owner maps each PID of a tree to the index of the agent it belongs to.
+	owner map[int]int
+}
+
+// newStream builds the stream from every fixture in dir, for one agent per name.
+func newStream(dir string, agents []string) (*stream, error) {
+	st := &stream{owner: map[int]int{}}
+	trees := make([][][]byte, len(agents))
+	for i, name := range agents {
+		byType, err := readFixtures(dir)
+		if err != nil {
+			return nil, err
+		}
+		if len(byType["fork"]) < len(byType["exit"]) {
+			return nil, fmt.Errorf("%d forks cannot give each of %d exits its own process", len(byType["fork"]), len(byType["exit"]))
+		}
+		l := layoutOf(i)
+		if trees[i], err = agentStart(byType, name, l); err != nil {
+			return nil, err
+		}
+		trees[i] = append(trees[i], st.childLines(byType, l)...)
+		trees[i] = append(trees[i], st.detachedLines(byType, l)...)
 	}
-	if len(byType["fork"]) < len(byType["exit"]) {
-		return nil, fmt.Errorf("%d forks cannot give each of %d exits its own process", len(byType["fork"]), len(byType["exit"]))
-	}
-	st := &stream{pids: map[int]bool{agentPID: true, childPID: true}}
-	if st.tree, err = agentStart(byType, agent); err != nil {
-		return nil, err
-	}
-	st.addChildLines(byType)
+	st.tree = interleave(trees)
 	raw, err := readFixtures(dir)
 	if err != nil {
 		return nil, err
@@ -55,51 +74,93 @@ func newStream(dir, agent string) (*stream, error) {
 			st.outside = append(st.outside, marshal(m))
 		}
 	}
+	st.outside = append(st.outside, reusedPID(raw, layoutOf(0).child+1)...)
 	return st, nil
 }
 
-// addChildLines adds every fixture line as the child's, a fork as one of a new grandchild, and
-// each exit last, as the exit of one of those grandchildren.
-func (st *stream) addChildLines(byType map[string][]map[string]any) {
+// interleave takes one line from each tree in turn, so the agents run at once and each tree's own
+// lines keep their order.
+func interleave(trees [][][]byte) [][]byte {
+	var out [][]byte
+	for i := 0; ; i++ {
+		more := false
+		for _, t := range trees {
+			if i < len(t) {
+				out, more = append(out, t[i]), true
+			}
+		}
+		if !more {
+			return out
+		}
+	}
+}
+
+// childLines is every fixture line as the child's, a fork as one of a new grandchild, and each
+// exit last, as the exit of one of those grandchildren.
+func (st *stream) childLines(byType map[string][]map[string]any, l layout) [][]byte {
+	st.owner[l.agent], st.owner[l.child], st.owner[l.detached] = l.index, l.index, l.index
+	var lines [][]byte
 	var forked []int
 	for _, name := range slices.Sorted(maps.Keys(byType)) {
 		if name == "exit" {
 			continue
 		}
 		for _, m := range byType[name] {
-			setProcess(m["process"], childPID, agentPID)
+			setProcess(m["process"], l.child, l.agent)
 			switch name {
 			case "exec":
-				setProcess(payload(m, name)["target"], childPID, agentPID)
+				setProcess(payload(m, name)["target"], l.child, l.agent)
 			case "fork":
-				pid := treePIDs + 1 + len(forked)
+				pid := l.child + 1 + len(forked)
 				forked = append(forked, pid)
-				st.pids[pid] = true
-				setProcess(payload(m, name)["child"], pid, childPID)
+				st.owner[pid] = l.index
+				setProcess(payload(m, name)["child"], pid, l.child)
 			}
-			st.tree = append(st.tree, marshal(m))
+			lines = append(lines, marshal(m))
 		}
 	}
 	for i, m := range byType["exit"] {
-		setProcess(m["process"], forked[i], childPID)
-		st.tree = append(st.tree, marshal(m))
+		setProcess(m["process"], forked[i], l.child)
+		lines = append(lines, marshal(m))
 	}
+	return lines
+}
+
+// detachedLines is the agent forking one more child, exiting, and the child writing a file
+// afterwards: a background job that outlives the agent, re-parented to launchd.
+func (st *stream) detachedLines(byType map[string][]map[string]any, l layout) [][]byte {
+	fork, exit, write := clone(byType["fork"][0]), clone(byType["exit"][0]), clone(byType["write"][0])
+	setProcess(fork["process"], l.agent, 1)
+	setProcess(payload(fork, "fork")["child"], l.detached, l.agent)
+	setProcess(exit["process"], l.agent, 1)
+	setProcess(write["process"], l.detached, 1)
+	return [][]byte{marshal(fork), marshal(exit), marshal(write)}
+}
+
+// reusedPID is a fork that gives pid, whose process exited, to a new process outside every tree,
+// and a write by that new process. The new process started later, so it is not the old one.
+func reusedPID(byType map[string][]map[string]any, pid int) [][]byte {
+	fork, write := clone(byType["fork"][0]), clone(byType["write"][0])
+	setProcess(fork["process"], 1, 0)
+	setProcessAt(payload(fork, "fork")["child"], pid, 1, startBase+int64(pid)+3600)
+	setProcessAt(write["process"], pid, 1, startBase+int64(pid)+3600)
+	return [][]byte{marshal(fork), marshal(write)}
 }
 
 // agentStart is an exec of the agent, then its fork of the child, made from the first exec and
 // fork fixtures.
-func agentStart(byType map[string][]map[string]any, agent string) ([][]byte, error) {
-	if len(byType["exec"]) == 0 || len(byType["fork"]) == 0 {
-		return nil, errors.New("the fixtures need an exec and a fork")
+func agentStart(byType map[string][]map[string]any, agent string, l layout) ([][]byte, error) {
+	if len(byType["exec"]) == 0 || len(byType["fork"]) == 0 || len(byType["write"]) == 0 {
+		return nil, errors.New("the fixtures need an exec, a fork and a write")
 	}
 	exec, fork := clone(byType["exec"][0]), clone(byType["fork"][0])
-	setProcess(exec["process"], agentPID, 1)
+	setProcess(exec["process"], l.agent, 1)
 	target := payload(exec, "exec")["target"].(map[string]any) //nolint:forcetypeassert // the fixture decodes, so target is an object
-	setProcess(target, agentPID, 1)
+	setProcess(target, l.agent, 1)
 	target["executable"].(map[string]any)["path"] = "/Users/dev/bin/" + agent //nolint:forcetypeassert // as above
 	payload(exec, "exec")["args"] = []any{agent}
-	setProcess(fork["process"], agentPID, 1)
-	setProcess(payload(fork, "fork")["child"], childPID, agentPID)
+	setProcess(fork["process"], l.agent, 1)
+	setProcess(payload(fork, "fork")["child"], l.child, l.agent)
 	return [][]byte{marshal(exec), marshal(fork)}, nil
 }
 
@@ -168,10 +229,15 @@ func payload(m map[string]any, name string) map[string]any {
 // setProcess makes p the process pid. A PID keeps one start time, so every line of it carries the
 // same one: a line with another would be a reused PID.
 func setProcess(p any, pid, ppid int) {
+	setProcessAt(p, pid, ppid, startBase+int64(pid))
+}
+
+// setProcessAt is setProcess with the start time given as Unix seconds.
+func setProcessAt(p any, pid, ppid int, start int64) {
 	proc := p.(map[string]any)                                                   //nolint:forcetypeassert // a process object, as above
 	proc["audit_token"].(map[string]any)["pid"] = json.Number(strconv.Itoa(pid)) //nolint:forcetypeassert // as above
 	proc["ppid"] = json.Number(strconv.Itoa(ppid))
-	proc["start_time"] = time.Unix(startBase+int64(pid), 0).UTC().Format(time.RFC3339Nano)
+	proc["start_time"] = time.Unix(start, 0).UTC().Format(time.RFC3339Nano)
 }
 
 func marshal(m map[string]any) []byte {

@@ -49,6 +49,9 @@ type Record struct {
 	Start time.Time
 	// Script is the script a shebang line ran, set on exec only.
 	Script string
+	// Directory is true for an open of a folder, which is the system walking a path, not a read
+	// of content. The recorder counts it and does not store it.
+	Directory bool
 }
 
 // Decode turns one eslogger line into a Record. It returns false, with no error, for a message
@@ -190,6 +193,19 @@ func (p *process) proc() event.Proc {
 type file struct {
 	Path      string `json:"path"`
 	Truncated bool   `json:"path_truncated"`
+	Stat      struct {
+		Mode uint32 `json:"st_mode"`
+	} `json:"stat"`
+}
+
+// Mode bits of stat(2): the file-type field and its value for a folder.
+const (
+	modeTypeMask = 0o170000
+	modeDir      = 0o040000
+)
+
+func (f file) isDir() bool {
+	return f.Stat.Mode&modeTypeMask == modeDir
 }
 
 func errMissing(field string) error {

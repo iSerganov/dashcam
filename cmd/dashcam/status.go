@@ -31,6 +31,7 @@ func newStatusCmd(a *app) *cobra.Command {
 type statusView struct {
 	DataDir   string                 `json:"data_dir"`
 	Events    int                    `json:"events"`
+	Observed  int                    `json:"observed,omitempty"`
 	Sessions  int                    `json:"sessions"`
 	Oldest    time.Time              `json:"oldest,omitzero"`
 	Newest    time.Time              `json:"newest,omitzero"`
@@ -64,6 +65,9 @@ func (a *app) status(ctx context.Context, format output) (err error) {
 		DiskBytes: disk, ChainHead: st.Head, Retention: latest, Notice: a.sizeCapNotice(bySize),
 		Recording: a.recording(),
 	}
+	if st.Observed != st.Events {
+		v.Observed = st.Observed
+	}
 	if format != outputTable {
 		return writeObject(a.stdout, format, v)
 	}
@@ -72,6 +76,9 @@ func (a *app) status(ctx context.Context, format output) (err error) {
 
 func (a *app) statusFields(v statusView) []field {
 	events := thousands(v.Events)
+	if v.Observed != 0 {
+		events += " stored, " + thousands(v.Observed) + " observed"
+	}
 	if !v.Oldest.IsZero() {
 		events += ", from " + v.Oldest.In(a.loc).Format(fullTime) + " to " + v.Newest.In(a.loc).Format(fullTime)
 	}

@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS events (
   remote_host TEXT,
   tool_use_id TEXT,
   rules       TEXT,
+  count       INTEGER,
   segment     TEXT NOT NULL,
   offset      INTEGER NOT NULL,
   hash        TEXT NOT NULL

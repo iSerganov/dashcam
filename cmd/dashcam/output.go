@@ -193,13 +193,17 @@ func (e env) timeLayout(times []time.Time, clock string) string {
 // maxArgsWidth is the most columns a command line takes in a table; a longer one loses its middle.
 const maxArgsWidth = 60
 
-// what is the one-line digest of an event: the path a file event touched, the size and remote
-// end of a flow, or the command line of the other kinds.
+// what is the one-line digest of an event: the path a file event touched, with ×N after it when
+// the event stands for N repeats, the size and remote end of a flow, or the command line of the
+// other kinds.
 func (e env) what(ev *event.Event) string {
 	switch {
 	case ev.File != nil && strings.HasPrefix(string(ev.Kind), "file."):
 		if ev.File.OldPath != "" {
 			return e.tilde(ev.File.OldPath) + " → " + e.tilde(ev.File.Path)
+		}
+		if ev.Count > 1 {
+			return e.tilde(ev.File.Path) + " ×" + strconv.Itoa(ev.Count)
 		}
 		return e.tilde(ev.File.Path)
 	case ev.Net != nil && strings.HasPrefix(string(ev.Kind), "net."):

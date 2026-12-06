@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,15 +22,17 @@ import (
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
+	"github.com/iSerganov/dashcam/internal/store"
 )
 
 const (
 	fixtureDir = "../testdata/eslogger/26.5"
 	fakePath   = "../internal/collect/darwin/eslogger/testdata/fake-eslogger.sh"
-	// agent is no real agent's name, so dashcamd's seed finds no process of the machine running
-	// the test.
-	agent = "itest-agent"
 )
+
+// agents are no real agent's names, so dashcamd's seed finds no process of the machine running
+// the test.
+var agents = []string{"itest-agent-a", "itest-agent-b", "itest-agent-c"}
 
 type EndToEndSuite struct {
 	suite.Suite
@@ -62,10 +65,9 @@ func (r *run) logs() string {
 }
 
 func (s *EndToEndSuite) TestEveryAgentTreeEventIsStoredWithItsKindAndNothingElse() {
-	st, err := newStream(fixtureDir, agent)
+	st, err := newStream(fixtureDir, agents)
 	s.Require().NoError(err)
 	wantKinds, wantTypes := expected(s, st.tree)
-	outsideKinds, _ := expected(s, st.outside)
 	r := s.start(st)
 
 	var (
@@ -74,34 +76,124 @@ func (s *EndToEndSuite) TestEveryAgentTreeEventIsStoredWithItsKindAndNothingElse
 	)
 	s.waitFor(func() bool {
 		last, lastErr = s.tryStatus(r)
-		return lastErr == nil && last.State == "recording" && last.Dashcamd.Filter.Kept == int64(len(wantKinds))
+		return lastErr == nil && last.State == "recording" && last.Dashcamd.Filter.Kept == int64(s.keptEvents(st.tree))
 	}, func() string {
-		return fmt.Sprintf("every tree event kept (%d); last status %+v, err %v; dashcamd: %s", len(wantKinds), last, lastErr, r.logs())
+		return fmt.Sprintf("every tree event kept (%d); last status %+v, err %v; dashcamd: %s", s.keptEvents(st.tree), last, lastErr, r.logs())
 	})
+	s.Require().NoError(r.cmd.Process.Signal(syscall.SIGTERM))
+	s.Require().NoError(r.cmd.Wait(), r.logs())
+
 	events := s.query(r)
-	gotKinds := map[event.Kind]int{}
+	observed := map[event.Kind]int{}
 	for _, ev := range events {
-		gotKinds[ev.Kind]++
-		s.True(st.pids[ev.Proc.PID], "event %s comes from pid %d, outside the tree", ev.ID, ev.Proc.PID)
+		observed[ev.Kind] += max(ev.Count, 1)
+		_, inTree := st.owner[ev.Proc.PID]
+		s.True(inTree, "event %s comes from pid %d, outside every tree", ev.ID, ev.Proc.PID)
 	}
-	s.Equal(count(wantKinds), gotKinds)
+	s.Equal(count(wantKinds), observed, "every event of the trees is stored, merged repeats counted")
 	// Every recorded close is of a file that was not modified, which dashcamd skips by design.
 	s.Equal(wantTypes, fixtureTypes(s, st))
 	s.False(wantTypes["close"])
 	rec := s.status(r)
-	s.Equal(int64(len(outsideKinds)), rec.Dashcamd.Filter.Dropped)
+	s.Equal(int64(s.keptEvents(st.outside)), rec.Dashcamd.Filter.Dropped)
 	s.Zero(rec.Dashcamd.Collector.DecodeErrors)
 	s.Zero(rec.Dashcamd.Collector.Dropped)
-
-	s.Require().NoError(r.cmd.Process.Signal(syscall.SIGTERM))
-	s.Require().NoError(r.cmd.Wait(), r.logs())
-	s.Equal("stopped", s.status(r).State)
+	s.Equal("stopped", rec.State)
 	s.Len(s.query(r), len(events))
+
+	s.checkSessions(st, events)
+	s.checkFolderOpensAreCounted(r, s.keptEvents(st.tree)-len(wantKinds))
+	s.checkCLIShowsThreeSessions(r)
 	for _, args := range [][]string{
-		{"sessions"}, {"query"}, {"query", "--group-by", "agent"}, {"explain", events[0].ID}, {"verify"}, {"status"},
+		{"query"}, {"query", "--group-by", "agent"}, {"explain", events[0].ID}, {"verify"}, {"status"},
 	} {
 		s.cli(r, args...)
 	}
+}
+
+// checkFolderOpensAreCounted adds up the summary records in the store's segments, which no
+// command shows, and wants them to hold every folder open the trees made.
+func (s *EndToEndSuite) checkFolderOpensAreCounted(r *run, want int) {
+	files, err := filepath.Glob(filepath.Join(store.EventsDir(r.data), "*.ndjson"))
+	s.Require().NoError(err)
+	got := 0
+	for _, file := range files {
+		data, err := os.ReadFile(file) //nolint:gosec // the test's own temp folder
+		s.Require().NoError(err)
+		for line := range bytes.Lines(data) {
+			var rec event.SummaryRecord
+			if bytes.HasPrefix(line, []byte(`{"record_type":"summary"`)) {
+				s.Require().NoError(json.Unmarshal(line, &rec))
+				got += rec.Directories
+			}
+		}
+	}
+	s.Positive(want, "the fixtures hold folder opens")
+	s.Equal(want, got)
+}
+
+// checkCLIShowsThreeSessions wants dashcam sessions and query --group-by session to show one row
+// per agent, and no event outside a session.
+func (s *EndToEndSuite) checkCLIShowsThreeSessions(r *run) {
+	var sessions []struct {
+		Agent event.Agent `json:"agent"`
+	}
+	s.Require().NoError(json.Unmarshal([]byte(s.cli(r, "sessions", "--since", "400d", "--output", "json")), &sessions))
+	// dashcamd also seeds a session for any real agent running on the machine that runs the test,
+	// so only the generated agents are counted.
+	names, total := map[string]bool{}, 0
+	for _, sess := range sessions {
+		if slices.Contains(agents, sess.Agent.Name) {
+			names[sess.Agent.Name] = true
+			total++
+		}
+	}
+	s.Equal(len(agents), total)
+	s.Len(names, len(agents))
+
+	var groups []struct {
+		Session string `json:"session"`
+	}
+	s.Require().NoError(json.Unmarshal([]byte(s.cli(r, "query", "--group-by", "session", "--since", "400d", "--min-level", "INFO", "--output", "json")), &groups))
+	s.Len(groups, len(agents))
+	for _, g := range groups {
+		s.NotEmpty(g.Session, "an event with no session")
+	}
+}
+
+// keptEvents is how many of lines the tree filter sees: the ones that decode to an event, folder
+// opens included.
+func (s *EndToEndSuite) keptEvents(lines [][]byte) int {
+	n := 0
+	for _, line := range lines {
+		_, stored, err := eslogger.Decode(line)
+		s.Require().NoError(err)
+		if stored {
+			n++
+		}
+	}
+	return n
+}
+
+// checkSessions holds the stored events to the roadmap's attribution check, and the CLI to three
+// sessions. It logs numbers only.
+func (s *EndToEndSuite) checkSessions(st *stream, events []event.Event) {
+	sessionOf := map[string]string{} // agent name to its one session ID
+	right := 0
+	for _, ev := range events {
+		want := agents[st.owner[ev.Proc.PID]]
+		if ev.Session == nil || ev.Session.Agent.Name != want {
+			continue
+		}
+		if id := sessionOf[want]; id == "" || id == ev.Session.ID {
+			sessionOf[want] = ev.Session.ID
+			right++
+		}
+	}
+	share := float64(right) / float64(len(events))
+	s.T().Logf("%d of %d events are in the session of their own agent (%.1f%%), in %d sessions", right, len(events), 100*share, len(sessionOf))
+	s.Equal(len(events), right, "every event of the trees is stored under the session of its own agent")
+	s.Len(sessionOf, len(agents))
 }
 
 // start writes the stream and a wrapper that runs the fake eslogger over it, then starts
@@ -116,7 +208,7 @@ func (s *EndToEndSuite) start(st *stream) *run {
 	script := fmt.Sprintf("#!/bin/sh\nexport FAKE_LIST=%q FAKE_LINES=%q\nexec /bin/sh %q \"$@\"\n", list, lines, fake)
 	s.Require().NoError(os.WriteFile(wrapper, []byte(script), 0o700)) //nolint:gosec // the wrapper must be executable
 
-	args := []string{"--data-dir", r.data, "--eslogger", wrapper, "--agents", agent}
+	args := []string{"--data-dir", r.data, "--eslogger", wrapper, "--agents", strings.Join(agents, ",")}
 	r.cmd = exec.CommandContext(s.T().Context(), filepath.Join(s.bin, "dashcamd"), args...) //nolint:gosec // the test's own build
 	r.cmd.Env = append(os.Environ(), "HOME="+r.home)
 	log, err := os.Create(r.log)
@@ -197,21 +289,25 @@ func (s *EndToEndSuite) waitFor(cond func() bool, what func() string) {
 	}
 }
 
-// expected decodes lines as dashcamd does, and returns the kind of each line it stores and the
-// eslogger event types those lines have.
+// expected decodes lines as dashcamd does, and returns the kind of each line it stores, and the
+// eslogger event types of the lines it decodes. An open of a folder is decoded but not stored, so
+// it has a type and no kind.
 func expected(s *EndToEndSuite, lines [][]byte) ([]event.Kind, map[string]bool) {
 	var kinds []event.Kind
 	types := map[string]bool{}
 	for _, line := range lines {
-		rec, stored, err := eslogger.Decode(line)
+		rec, decoded, err := eslogger.Decode(line)
 		s.Require().NoError(err)
-		if stored {
+		if !decoded {
+			continue
+		}
+		if !folderOpen(&rec) {
 			kinds = append(kinds, rec.Event.Kind)
-			m, err := parse(line)
-			s.Require().NoError(err)
-			for name := range m["event"].(map[string]any) { //nolint:forcetypeassert // Decode accepted the line
-				types[name] = true
-			}
+		}
+		m, err := parse(line)
+		s.Require().NoError(err)
+		for name := range m["event"].(map[string]any) { //nolint:forcetypeassert // Decode accepted the line
+			types[name] = true
 		}
 	}
 	return kinds, types
@@ -244,4 +340,9 @@ func abs(s *EndToEndSuite, path string) string {
 	p, err := filepath.Abs(path)
 	s.Require().NoError(err)
 	return p
+}
+
+// folderOpen is true for the open of a folder, which dashcamd decodes but does not store.
+func folderOpen(rec *eslogger.Record) bool {
+	return rec.Directory && rec.Event.Kind == event.KindFileRead
 }

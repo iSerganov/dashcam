@@ -194,6 +194,27 @@ func (s *DecodeSuite) TestOpenAndCloseEvents() {
 	})
 }
 
+func (s *DecodeSuite) TestOnlyAnOpenOfAFolderIsMarkedAsADirectory() {
+	cases := []struct {
+		name      string
+		payload   string
+		directory bool
+	}{
+		{"a folder's mode is a directory", `{"fflag":1,"file":{"path":"/Users/dev/work","stat":{"st_mode":16877}}}`, true},
+		{"a regular file's mode is not", `{"fflag":1,"file":{"path":"/Users/dev/work/a.go","stat":{"st_mode":33188}}}`, false},
+		{"a symlink's mode is not", `{"fflag":1,"file":{"path":"/Users/dev/link","stat":{"st_mode":41453}}}`, false},
+		{"an open with no stat is not", `{"fflag":1,"file":{"path":"/Users/dev/work"}}`, false},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			rec, stored, err := Decode(line("open", c.payload))
+			s.Require().NoError(err)
+			s.True(stored)
+			s.Equal(c.directory, rec.Directory)
+		})
+	}
+}
+
 func (s *DecodeSuite) TestEventsOntoANewName() {
 	s.runFileCases([]fileCase{
 		{

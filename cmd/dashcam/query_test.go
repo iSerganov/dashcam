@@ -302,6 +302,28 @@ func (s *QuerySuite) TestNoMatchingEventsIsSaidOnStderr() {
 
 const exampleHost = "example.org"
 
+func (s *QuerySuite) TestWhatShowsTheCountOfAReadThatStandsForRepeats() {
+	e := env{home: testHome}
+	read := func(count int) *event.Event {
+		return &event.Event{Kind: event.KindFileRead, File: &event.File{Path: testHome + "/a"}, Count: count}
+	}
+
+	cases := []struct {
+		name  string
+		count int
+		want  string
+	}{
+		{"a count of 3 is shown after the path", 3, "~/a ×3"},
+		{"a count of 1 is not shown", 1, "~/a"},
+		{"no count is not shown", 0, "~/a"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, e.what(read(c.count)))
+		})
+	}
+}
+
 func (s *QuerySuite) TestWhatDigestsEachKindFamily() {
 	long := "python3 -c " + strings.Repeat("x", 60)
 	cases := []struct {

@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,7 +16,10 @@ import (
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
+	"github.com/iSerganov/dashcam/internal/pipeline/merge"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
+	"github.com/iSerganov/dashcam/internal/pipeline/session"
+	"github.com/iSerganov/dashcam/internal/pipeline/summary"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/index"
 )
@@ -129,6 +135,85 @@ func (s *RecordSuite) TestWritesASessionRecordPerSessionWhenItStops() {
 	}
 }
 
+func (s *RecordSuite) TestQuietReadsAreMergedOrLeftOutAndCountedInASummary() {
+	readOf := func(path string) eslogger.Record {
+		r := rec(event.KindFileRead, event.Proc{PID: seeded})
+		r.Event.File.Path = path
+		return r
+	}
+	folder := readOf("/Users/dev/work")
+	folder.Directory = true
+	cases := []struct {
+		name        string
+		recs        []eslogger.Record
+		wantEvents  int
+		wantCount   int
+		wantSummary *event.SummaryRecord
+	}{
+		{"three reads of one file are one event with a count of 3", []eslogger.Record{
+			readOf("/a"), readOf("/a"), readOf("/a"),
+		}, 1, 3, &event.SummaryRecord{Reads: 3, Merged: 2}},
+		{"reads of different files are all stored and need no summary", []eslogger.Record{
+			readOf("/a"), readOf("/b"),
+		}, 2, 0, nil},
+		{"the open of a folder is not stored but is counted", []eslogger.Record{
+			folder, readOf("/a"),
+		}, 1, 0, &event.SummaryRecord{Reads: 1, Directories: 1}},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			r := s.recorder(&fakeSource{recs: c.recs})
+
+			s.Require().NoError(r.run(context.Background()))
+
+			events := s.stored(r.cfg.dataDir)
+			s.Require().Len(events, c.wantEvents)
+			s.Equal(c.wantCount, events[0].Count)
+			summaries := s.summaries(r.cfg.dataDir)
+			if c.wantSummary == nil {
+				s.Empty(summaries)
+				return
+			}
+			s.Require().Len(summaries, 1)
+			got := summaries[0]
+			s.Equal([]int{c.wantSummary.Reads, c.wantSummary.Merged, c.wantSummary.Directories}, []int{got.Reads, got.Merged, got.Directories})
+			s.Equal(seeded, got.PID)
+			s.Equal(event.WindowMinute, got.Window)
+			s.Equal(t0, got.Start)
+		})
+	}
+}
+
+func (s *RecordSuite) TestAFolderOpenIsNotCountedAsAnEventOfTheSession() {
+	folder := rec(event.KindFileRead, event.Proc{PID: seeded})
+	folder.Directory = true
+	r := s.recorder(&fakeSource{recs: []eslogger.Record{folder, rec(event.KindFileRead, event.Proc{PID: seeded})}})
+
+	s.Require().NoError(r.run(context.Background()))
+
+	sessions := s.sessions(r.cfg.dataDir)
+	s.Require().Len(sessions, 1)
+	s.Equal(1, sessions[0].Events.Total)
+}
+
+func (s *RecordSuite) TestAClosingSessionReleasesItsHeldReadsBeforeTheClosingEvent() {
+	r := s.recorder(&fakeSource{})
+	r.tree = proctree.New(r.cfg.agents)
+	r.sessions = session.New(maxSessionPaths)
+	r.merger = merge.New(merge.DefaultWindow)
+	r.summaries = summary.New()
+	exec := rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe})
+	held := rec(event.KindFileRead, event.Proc{PID: agent})
+	exit := rec(event.KindProcExit, event.Proc{PID: agent})
+
+	s.Empty(r.attribute(&exec)[1:])
+	s.Empty(r.attribute(&held))
+	got := r.attribute(&exit)
+
+	s.Require().Len(got, 2)
+	s.Equal([]event.Kind{event.KindFileRead, event.KindProcExit}, []event.Kind{got[0].Kind, got[1].Kind})
+}
+
 func (s *RecordSuite) TestASeededAgentGetsASessionRecordWithoutAnyEvent() {
 	r := s.recorder(&fakeSource{})
 
@@ -217,6 +302,25 @@ func (s *RecordSuite) sessions(dataDir string) []event.SessionRecord {
 	sessions, err := rd.Sessions(context.Background(), index.SessionFilter{})
 	s.Require().NoError(err)
 	return sessions
+}
+
+// summaries returns the summary records in the store's segments, which no query reads.
+func (s *RecordSuite) summaries(dataDir string) []event.SummaryRecord {
+	files, err := filepath.Glob(filepath.Join(store.EventsDir(dataDir), "*.ndjson"))
+	s.Require().NoError(err)
+	var out []event.SummaryRecord
+	for _, file := range files {
+		data, err := os.ReadFile(file) //nolint:gosec // the test's own temp folder
+		s.Require().NoError(err)
+		for line := range bytes.Lines(data) {
+			var rec event.SummaryRecord
+			if bytes.HasPrefix(line, []byte(`{"record_type":"summary"`)) {
+				s.Require().NoError(json.Unmarshal(line, &rec))
+				out = append(out, rec)
+			}
+		}
+	}
+	return out
 }
 
 // fakeSource sends its records, then returns, or with runUntilStopped waits for the context to

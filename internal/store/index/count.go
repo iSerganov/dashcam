@@ -108,7 +108,7 @@ func (ix *Index) countSessions(ctx context.Context, q Query, by GroupBy) (map[Gr
 
 // countSQL counts q's events per group and level.
 func countSQL(q Query, by GroupBy) (string, []any) {
-	return groupSQL(q, by, "level, COUNT(*)", ", level")
+	return groupSQL(q, by, "level, SUM(COALESCE(count, 1))", ", level")
 }
 
 // groupSQL selects the group's two key columns and then what, grouped by the key and then by.
@@ -132,7 +132,9 @@ func groupSQL(q Query, by GroupBy, what, then string) (string, []any) {
 
 // Stats is what the index holds, for dashcam status.
 type Stats struct {
-	Events, Sessions int
+	// Events is the number of stored events, Observed the number they stand for: an event that
+	// merged repeats counts for all of them.
+	Events, Observed, Sessions int
 	// Oldest and Newest are the earliest and latest event times; zero when there is no event.
 	Oldest, Newest time.Time
 	// Head is the hash of the last record indexed.
@@ -143,8 +145,8 @@ type Stats struct {
 func (ix *Index) Stats(ctx context.Context) (Stats, error) {
 	var st Stats
 	var oldest, newest sql.NullInt64
-	if err := ix.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM events), (SELECT COUNT(*) FROM sessions),
-		(SELECT MIN(ts) FROM events), (SELECT MAX(ts) FROM events)`).Scan(&st.Events, &st.Sessions, &oldest, &newest); err != nil {
+	if err := ix.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM events), (SELECT COALESCE(SUM(COALESCE(count, 1)), 0) FROM events),
+		(SELECT COUNT(*) FROM sessions), (SELECT MIN(ts) FROM events), (SELECT MAX(ts) FROM events)`).Scan(&st.Events, &st.Observed, &st.Sessions, &oldest, &newest); err != nil {
 		return Stats{}, fmt.Errorf("read index stats: %w", err)
 	}
 	if oldest.Valid {

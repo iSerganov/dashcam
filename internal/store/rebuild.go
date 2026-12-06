@@ -23,6 +23,7 @@ var (
 	eventPrefix     = []byte(`{"record_type":"` + event.RecordTypeEvent + `"`)
 	sessionPrefix   = []byte(`{"record_type":"` + event.RecordTypeSession + `"`)
 	retentionPrefix = []byte(`{"record_type":"` + event.RecordTypeRetention + `"`)
+	summaryPrefix   = []byte(`{"record_type":"` + event.RecordTypeSummary + `"`)
 )
 
 // errKeptWAL is returned when closing the new index left its WAL, which holds pages the index
@@ -95,6 +96,8 @@ func (x *indexer) add(ctx context.Context, loc segment.Location, line []byte) er
 		return x.ix.UpsertSession(ctx, rec, loc.Segment)
 	case *event.RetentionRecord:
 		return x.ix.SetRetention(ctx, rec, loc.Segment)
+	case *event.SummaryRecord:
+		// Summary records are in the chain only: no query reads them.
 	default:
 		x.skipped++
 	}
@@ -123,6 +126,8 @@ func decode(line []byte) chain.Record {
 		rec = &event.SessionRecord{}
 	case bytes.HasPrefix(line, retentionPrefix):
 		rec = &event.RetentionRecord{}
+	case bytes.HasPrefix(line, summaryPrefix):
+		rec = &event.SummaryRecord{}
 	default:
 		return nil
 	}
