@@ -184,8 +184,8 @@ func (s *DecodeSuite) TestPrivilegeEvents() {
 		},
 		{
 			name: "su records the shell it started",
-			line: fixtureLines(s.T(), "su.ndjson")[0], wantKind: event.KindPrivSu, wantPID: 4130,
-			wantPriv: &event.Priv{FromUID: new(501), ToUID: new(0), ToUser: "root", Command: "/bin/zsh", Granted: true},
+			line: fixtureLines(s.T(), "su.ndjson")[0], wantKind: event.KindPrivSu, wantPID: 1490,
+			wantPriv: &event.Priv{FromUID: new(501), ToUID: new(501), ToUser: "dev", Command: "/bin/zsh", Granted: true},
 		},
 		{
 			name: "setuid goes from the process's effective UID to the UID it set",
@@ -194,7 +194,7 @@ func (s *DecodeSuite) TestPrivilegeEvents() {
 		},
 		{
 			name: "authorization_judgement is stored against the petitioner, not authd",
-			line: fixtureLines(s.T(), "authorization_judgement.ndjson")[0], wantKind: event.KindPrivAuth, wantPID: 4120,
+			line: fixtureLines(s.T(), "authorization_judgement.ndjson")[0], wantKind: event.KindPrivAuth, wantPID: 1508,
 		},
 		{
 			name:     "authorization_judgement with no petitioner falls back to the instigator",
@@ -203,7 +203,7 @@ func (s *DecodeSuite) TestPrivilegeEvents() {
 		},
 		{
 			name: "tcc_modify is stored against the instigator, not tccd",
-			line: fixtureLines(s.T(), "tcc_modify.ndjson")[0], wantKind: event.KindPrivTCC, wantPID: 4100,
+			line: fixtureLines(s.T(), "tcc_modify.ndjson")[0], wantKind: event.KindPrivTCC, wantPID: 400,
 		},
 		{
 			name:     "tcc_modify with no instigator keeps the reporting process",
@@ -217,8 +217,8 @@ func (s *DecodeSuite) TestPersistenceAndProcessAccessEvents() {
 	s.runActorCases([]actorCase{
 		{
 			name: "a launch item records the program it runs, against the process that added it",
-			line: fixtureLines(s.T(), "btm_launch_item_add.ndjson")[0], wantKind: event.KindOSPersist, wantPID: 4120,
-			wantFile: &event.File{Path: "/Users/dev/.local/bin/helper"},
+			line: fixtureLines(s.T(), "btm_launch_item_add.ndjson")[0], wantKind: event.KindOSPersist, wantPID: 87,
+			wantFile: &event.File{Path: "/usr/bin/true"},
 		},
 		{
 			name: "a launch item that names no program records its plist",
@@ -229,13 +229,14 @@ func (s *DecodeSuite) TestPersistenceAndProcessAccessEvents() {
 		},
 		{
 			name: "get_task records the process whose task port was taken",
-			line: fixtureLines(s.T(), "get_task.ndjson")[0], wantKind: event.KindOSTaskAccess, wantPID: 4150,
-			wantTarget: &testProc,
+			line: fixtureLines(s.T(), "get_task.ndjson")[0], wantKind: event.KindOSTaskAccess, wantPID: 162,
+			wantTarget: &event.Proc{PID: 1500, PPID: 1, SigningID: "com.apple.backgroundtaskmanagement.agent", UID: 501,
+				Exe: "/System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Support/BackgroundTaskManagementAgent.app/Contents/MacOS/BackgroundTaskManagementAgent"},
 		},
 		{
 			name: "trace records the process being traced",
-			line: fixtureLines(s.T(), "trace.ndjson")[0], wantKind: event.KindOSTaskAccess, wantPID: 4151,
-			wantTarget: &testProc,
+			line: fixtureLines(s.T(), "trace.ndjson")[0], wantKind: event.KindOSTaskAccess, wantPID: 1507,
+			wantTarget: &event.Proc{PID: 1505, PPID: 1440, Exe: "/bin/sleep", SigningID: "com.apple.sleep", UID: 501},
 		},
 		{
 			name: "remote_thread_create records the process the thread was started in",
@@ -244,11 +245,11 @@ func (s *DecodeSuite) TestPersistenceAndProcessAccessEvents() {
 		},
 		{
 			name: "kextload stores the kind and the loading process only",
-			line: fixtureLines(s.T(), "kextload.ndjson")[0], wantKind: event.KindOSKext, wantPID: 340,
+			line: fixtureLines(s.T(), "kextload.ndjson")[0], wantKind: event.KindOSKext, wantPID: 117,
 		},
 		{
 			name: "screensharing_attach stores the kind and the screen sharing daemon only",
-			line: fixtureLines(s.T(), "screensharing_attach.ndjson")[0], wantKind: event.KindOSScreen, wantPID: 350,
+			line: fixtureLines(s.T(), "screensharing_attach.ndjson")[0], wantKind: event.KindOSScreen, wantPID: 1796,
 		},
 	})
 }

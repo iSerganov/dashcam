@@ -2,6 +2,7 @@ package eslogger
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"maps"
@@ -11,15 +12,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
 // fixtureDirs holds the sanitized eslogger lines recorded on macOS 26.5 (doc/phase-0-results.md,
-// G6), then the lines hand-written for the events with no recording yet.
+// G6) and, for the events no safe script causes, those recorded in a virtual machine on macOS 26.6,
+// then the lines hand-written for the event with no recording yet.
 var fixtureDirs = []fs.FS{
 	os.DirFS(filepath.Join("..", "..", "..", "..", "testdata", "eslogger", "26.5")),
+	os.DirFS(filepath.Join("..", "..", "..", "..", "testdata", "eslogger", "26.6")),
 	os.DirFS(filepath.Join("testdata", "handwritten")),
 }
 
@@ -106,7 +110,7 @@ func (s *FixturesSuite) TestEveryFixtureLineDecodesToItsKind() {
 				s.Require().NoError(err, "line %d", i+1)
 				s.Require().Equal(!want.skipped, stored, "line %d", i+1)
 				if stored {
-					s.assertComplete(rec, want.kind, i+1)
+					s.assertComplete(rec, line, want.kind, i+1)
 				}
 			}
 		})
@@ -121,12 +125,12 @@ func (s *FixturesSuite) TestARecordedRenameOntoANewNameJoinsFolderAndFileName() 
 	s.Equal(&event.File{Path: dir + "/HEAD", OldPath: dir + "/HEAD.lock"}, rec.Event.File)
 }
 
-func (s *FixturesSuite) assertComplete(rec Record, kind event.Kind, line int) {
+func (s *FixturesSuite) assertComplete(rec Record, raw []byte, kind event.Kind, line int) {
 	ev := rec.Event
 	s.Equal(kind, ev.Kind, "line %d", line)
 	s.Equal(Source, ev.Source, "line %d", line)
 	s.False(ev.Time.IsZero(), "line %d: time", line)
-	s.NotZero(rec.Seq, "line %d: seq", line)
+	s.Equal(rawSeq(s.T(), raw), rec.Seq, "line %d: seq", line)
 	s.NotZero(rec.PIDVersion, "line %d: pidversion", line)
 	s.NotZero(ev.Proc.PID, "line %d: pid", line)
 	s.NotEmpty(ev.Proc.Exe, "line %d: exe", line)
@@ -151,6 +155,17 @@ func (s *FixturesSuite) assertComplete(rec Record, kind event.Kind, line int) {
 		s.NotZero(ev.Target.PID, "line %d: target pid", line)
 		s.NotEmpty(ev.Target.Exe, "line %d: target exe", line)
 	}
+}
+
+// rawSeq reads global_seq_num straight from the line. Decoding it again with the decoder's own
+// field name would prove nothing, and eslogger numbers its first message 0.
+func rawSeq(t *testing.T, raw []byte) uint64 {
+	t.Helper()
+	var m struct {
+		Seq uint64 `json:"global_seq_num"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &m))
+	return m.Seq
 }
 
 func BenchmarkDecode(b *testing.B) {
