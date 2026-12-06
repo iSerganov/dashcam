@@ -131,10 +131,20 @@ func (t *Tracker) Observe(sessionID string, ev *event.Event) {
 // that ended. A session that ended is forgotten once its last record is returned. The records
 // come ordered by start time, then ID.
 func (t *Tracker) Due(now time.Time) []*event.SessionRecord {
+	return t.collect(now, false)
+}
+
+// Flush returns a record for every session that changed since its last one, without waiting for
+// the minute to pass. dashcamd calls it when it stops. The order is Due's.
+func (t *Tracker) Flush(now time.Time) []*event.SessionRecord {
+	return t.collect(now, true)
+}
+
+func (t *Tracker) collect(now time.Time, force bool) []*event.SessionRecord {
 	var due []*event.SessionRecord
 	for id, st := range t.sessions {
 		ended := !st.ended.IsZero()
-		if !st.changed || !ended && !st.handedOut.IsZero() && now.Sub(st.handedOut) < rewriteEvery {
+		if !st.changed || !force && !ended && !st.handedOut.IsZero() && now.Sub(st.handedOut) < rewriteEvery {
 			continue
 		}
 		due = append(due, st.record(id, now))

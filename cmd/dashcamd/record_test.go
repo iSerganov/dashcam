@@ -27,7 +27,10 @@ func TestRecordSuite(t *testing.T) {
 	suite.Run(t, new(RecordSuite))
 }
 
-const claude = "claude"
+const (
+	claude    = "claude"
+	claudeExe = "/Users/dev/.local/bin/claude"
+)
 
 const shell, agent, child, other, seeded = 100, 200, 201, 300, 400
 
@@ -35,7 +38,7 @@ var t0 = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
 func (s *RecordSuite) TestStoresOnlyTheEventsOfAgentTreesAndReportsThem() {
 	src := &fakeSource{recs: []eslogger.Record{
-		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: "/Users/dev/.local/bin/claude"}),
+		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 		rec(event.KindFileWrite, event.Proc{PID: child}),
 		rec(event.KindFileWrite, event.Proc{PID: other}),
@@ -64,16 +67,75 @@ func (s *RecordSuite) TestStoresOnlyTheEventsOfAgentTreesAndReportsThem() {
 	s.Equal(store.DefaultRetention, h.Retention.Store())
 }
 
-func (s *RecordSuite) TestSessionChangesDoNotPileUpInTheTree() {
+func (s *RecordSuite) TestStoredEventsNameTheirSessionAndLineage() {
+	agentExec := rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe})
 	src := &fakeSource{recs: []eslogger.Record{
-		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: "/Users/dev/.local/bin/claude"}),
-		rec(event.KindProcExit, event.Proc{PID: agent}),
+		agentExec,
+		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
+		rec(event.KindFileWrite, event.Proc{PID: child}),
 	}}
 	r := s.recorder(src)
+	r.running = func() ([]proctree.Proc, error) { return nil, nil }
 
 	s.Require().NoError(r.run(context.Background()))
 
-	s.Empty(r.tree.Changes(), "the seeded agent, the exec and the exit each changed a session")
+	events := s.stored(r.cfg.dataDir)
+	sessions := s.sessions(r.cfg.dataDir)
+	s.Require().Len(sessions, 1)
+	s.Require().Len(events, 3)
+	for _, ev := range events {
+		s.Require().NotNil(ev.Session)
+		s.Equal(sessions[0].ID, ev.Session.ID)
+		s.Equal("claude-code", ev.Session.Agent.Name)
+		s.Equal(agent, ev.Session.AgentPID)
+	}
+	s.Equal([]string{"? 201", "claude 200"}, events[2].Proc.Lineage)
+}
+
+func (s *RecordSuite) TestWritesASessionRecordPerSessionWhenItStops() {
+	cases := []struct {
+		name string
+		recs []eslogger.Record
+		want func(r event.SessionRecord)
+	}{
+		{"an agent still running is written open with every event counted", []eslogger.Record{
+			rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: "/Users/dev/work"}),
+			rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
+			rec(event.KindFileWrite, event.Proc{PID: child}),
+		}, func(r event.SessionRecord) {
+			s.True(r.Ended.IsZero())
+			s.Equal(3, r.Events.Total)
+			s.Equal("/Users/dev/work", r.Workspace)
+		}},
+		{"an agent that exited is written ended, with its exit counted", []eslogger.Record{
+			rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe}),
+			rec(event.KindProcExit, event.Proc{PID: agent}),
+		}, func(r event.SessionRecord) {
+			s.Equal(t0, r.Ended)
+			s.Equal(2, r.Events.Total)
+		}},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			r := s.recorder(&fakeSource{recs: c.recs})
+			r.running = func() ([]proctree.Proc, error) { return nil, nil }
+
+			s.Require().NoError(r.run(context.Background()))
+
+			sessions := s.sessions(r.cfg.dataDir)
+			s.Require().Len(sessions, 1)
+			c.want(sessions[0])
+		})
+	}
+}
+
+func (s *RecordSuite) TestASeededAgentGetsASessionRecordWithoutAnyEvent() {
+	r := s.recorder(&fakeSource{})
+
+	s.Require().NoError(r.run(context.Background()))
+
+	s.Require().Len(s.sessions(r.cfg.dataDir), 1)
+	s.Empty(s.stored(r.cfg.dataDir))
 }
 
 func (s *RecordSuite) TestAStopWritesEveryRecordAlreadyRead() {
@@ -146,6 +208,15 @@ func (s *RecordSuite) stored(dataDir string) []*event.Event {
 	events, _, err := rd.Follow(context.Background(), index.Query{}, 0)
 	s.Require().NoError(err)
 	return events
+}
+
+func (s *RecordSuite) sessions(dataDir string) []event.SessionRecord {
+	rd, err := store.OpenReader(context.Background(), dataDir)
+	s.Require().NoError(err)
+	defer func() { s.Require().NoError(rd.Close()) }()
+	sessions, err := rd.Sessions(context.Background(), index.SessionFilter{})
+	s.Require().NoError(err)
+	return sessions
 }
 
 // fakeSource sends its records, then returns, or with runUntilStopped waits for the context to

@@ -62,7 +62,8 @@ Everything stays on your Mac.
 > [!WARNING]
 > Dashcam is in early development and has no release yet. The `dashcam` CLI and its store are
 > done. The daemon, `dashcamd`, records the process, file, privilege and OS events of agent
-> process trees, but you start it by hand, and it does not detect sessions or score events yet.
+> process trees and keeps a summary of each agent session, but you start it by hand, and it does
+> not score events yet.
 
 | Part | State |
 |---|---|
@@ -70,7 +71,7 @@ Everything stays on your Mac.
 | `dashcam` CLI: `sessions`, `query`, `explain`, `status`, `verify` | Done |
 | `dashcamd` recording through `eslogger` | Done; 9 rare events still to check against real recordings |
 | Agent process trees, by command name | Done |
-| Agent detection by signature, sessions, lineage | Planned |
+| Agent detection by signature, sessions, lineage | Done in `dashcamd`; model detection still planned |
 | Network recording: connections, bytes, DNS | Planned |
 | Scoring rules | Planned |
 | Menu bar app | Planned |
@@ -139,7 +140,10 @@ status 1.
 
 `dashcamd` runs Apple's `eslogger`, which needs root and Full Disk Access for the app that
 starts it. It stores only the events of agent process trees: an agent and every process it
-starts. It runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
+starts. Each event carries its session and its lineage, the process and its ancestors up to the
+agent. `dashcamd` also writes one session record when a session starts, a fresh one at most once a
+minute while the session changes, and a last one when the agent exits or `dashcamd` stops. It runs
+until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
 It builds on Linux too, but exits there: Linux has no collector yet.
 
 `dashcam status` then says whether it is recording. Until scoring arrives, every event is at
