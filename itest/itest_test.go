@@ -68,12 +68,15 @@ func (s *EndToEndSuite) TestEveryAgentTreeEventIsStoredWithItsKindAndNothingElse
 	outsideKinds, _ := expected(s, st.outside)
 	r := s.start(st)
 
-	var last recording
+	var (
+		last    recording
+		lastErr error
+	)
 	s.waitFor(func() bool {
-		last = s.status(r)
-		return last.State == "recording" && last.Dashcamd.Filter.Kept == int64(len(wantKinds))
+		last, lastErr = s.tryStatus(r)
+		return lastErr == nil && last.State == "recording" && last.Dashcamd.Filter.Kept == int64(len(wantKinds))
 	}, func() string {
-		return fmt.Sprintf("every tree event kept (%d); last status %+v; dashcamd: %s", len(wantKinds), last, r.logs())
+		return fmt.Sprintf("every tree event kept (%d); last status %+v, err %v; dashcamd: %s", len(wantKinds), last, lastErr, r.logs())
 	})
 	events := s.query(r)
 	gotKinds := map[event.Kind]int{}
@@ -135,12 +138,24 @@ type recording struct {
 	Dashcamd *health.File `json:"dashcamd"`
 }
 
-func (s *EndToEndSuite) status(r *run) recording {
+// tryStatus returns an error rather than failing the test, so a waitFor condition can poll it
+// before dashcamd has created the store.
+func (s *EndToEndSuite) tryStatus(r *run) (recording, error) {
+	out, err := s.tryCLI(r, "status", "--output", "json")
+	if err != nil {
+		return recording{}, err
+	}
 	var v struct {
 		Recording recording `json:"recording"`
 	}
-	s.Require().NoError(json.Unmarshal([]byte(s.cli(r, "status", "--output", "json")), &v))
-	return v.Recording
+	err = json.Unmarshal([]byte(out), &v)
+	return v.Recording, err
+}
+
+func (s *EndToEndSuite) status(r *run) recording {
+	rec, err := s.tryStatus(r)
+	s.Require().NoError(err, "dashcamd: %s", r.logs())
+	return rec
 }
 
 func (s *EndToEndSuite) query(r *run) []event.Event {
@@ -155,14 +170,23 @@ func (s *EndToEndSuite) query(r *run) []event.Event {
 	return events
 }
 
-// cli runs dashcam on r's store and requires it to exit 0.
-func (s *EndToEndSuite) cli(r *run, args ...string) string {
+// tryCLI runs dashcam on r's store and returns its stdout, or an error that holds its stderr.
+func (s *EndToEndSuite) tryCLI(r *run, args ...string) (string, error) {
 	cmd := exec.CommandContext(s.T().Context(), filepath.Join(s.bin, "dashcam"), append(args, "--data-dir", r.data)...) //nolint:gosec // the test's own build
 	cmd.Env = append(os.Environ(), "HOME="+r.home)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	s.Require().NoError(cmd.Run(), "dashcam %v: %s\ndashcamd: %s", args, stderr.String(), r.logs())
-	return stdout.String()
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("dashcam %v: %w: %s", args, err, stderr.String())
+	}
+	return stdout.String(), nil
+}
+
+// cli runs dashcam on r's store and requires it to exit 0.
+func (s *EndToEndSuite) cli(r *run, args ...string) string {
+	out, err := s.tryCLI(r, args...)
+	s.Require().NoError(err, "dashcamd: %s", r.logs())
+	return out
 }
 
 // waitFor waits up to 30 s, since dashcamd rewrites its health file every 10 s, and says what it
