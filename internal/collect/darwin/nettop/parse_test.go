@@ -44,19 +44,22 @@ func (s *ParseSuite) TestRows() {
 		lines []string
 		want  []nettop.Flow
 	}{
-		{"ipv4 flow takes the pid of the process row after it", []string{flow4, agent}, []nettop.Flow{want4}},
+		{"ipv4 flow takes the pid of the process row before it", []string{agent, flow4}, []nettop.Flow{want4}},
 		{
 			"ipv6 flow has a dot before the port",
-			[]string{flow6, agent},
+			[]string{agent, flow6},
 			[]nettop.Flow{want6},
 		},
-		{"listening socket is skipped", []string{listen, agent}, nil},
-		{"process name with dots and spaces still gives the pid", []string{flow4, "10:00:00.2,my.tool name.77,,,1,2,0,0,0,,,,,,,,,,,,"}, []nettop.Flow{{
+		{"listening socket is skipped", []string{agent, listen}, nil},
+		{"process name with dots and spaces still gives the pid", []string{"10:00:00.0,my.tool name.77,,,1,2,0,0,0,,,,,,,,,,,,", flow4}, []nettop.Flow{{
 			PID: 77, Proto: proto, In: 1000, Out: 2000, Local: want4.Local, Remote: want4.Remote,
 		}}},
-		{"flow with no process row after it is dropped", []string{flow4}, nil},
-		{"process row with no pid drops the flows before it", []string{flow4, "10:00:00.2,agent,,,1,2,0,0,0,,,,,,,,,,,,"}, nil},
-		{"negative byte count is dropped", []string{negative, agent}, nil},
+		{"flow with no process row before it is dropped", []string{flow4}, nil},
+		{"process row with no pid drops the flows after it", []string{agent, "10:00:00.2,agent,,,1,2,0,0,0,,,,,,,,,,,,", flow4}, nil},
+		{"each flow takes the pid of the nearest process row above it", []string{agent, flow4, "10:00:00.3,other.77,,,1,2,0,0,0,,,,,,,,,,,,", flow6}, []nettop.Flow{want4, {
+			PID: 77, Proto: proto, In: 30, Out: 40, Local: want6.Local, Remote: want6.Remote,
+		}}},
+		{"negative byte count is dropped", []string{agent, negative}, nil},
 	}
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
@@ -78,7 +81,7 @@ func (s *ParseSuite) TestMalformedLinesAreSkipped() {
 }
 
 func (s *ParseSuite) TestCarriageReturnsOfATerminalAreIgnored() {
-	got := s.parse(flow4+"\r", "10:00:00.2,agent.4242,,,1000,2000,0,0,0,,,,,,,,,,,,\r")
+	got := s.parse("10:00:00.0,agent.4242,,,1000,2000,0,0,0,,,,,,,,,,,,\r", flow4+"\r")
 	s.Require().Len(got, 1)
 	s.Equal(int64(1000), got[0].In)
 }
@@ -105,12 +108,12 @@ func (s *ParseSuite) TestAHeaderEndsTheSample() {
 	s.Equal(int64(2500), samples[1][0].Out)
 }
 
-func (s *ParseSuite) TestRowsWithoutAProcessRowAreBounded() {
+func (s *ParseSuite) TestASampleIsBounded() {
 	var p nettop.Parser
+	p.Line(agent)
 	for range 60_000 {
 		p.Line(flow4)
 	}
-	p.Line("10:00:00.2,agent.4242,,,1,2,0,0,0,,,,,,,,,,,,")
 	s.Len(p.Flush(), 50_000)
 }
 

@@ -61,44 +61,51 @@ func (s *RunSuite) TestAnExitedNettopIsStartedAgain() {
 	s.NotEmpty(s.receive(out))
 }
 
-func (s *RunSuite) TestRestartsBackOffAndStartOverAfterALongRun() {
-	sup := New(Config{})
-	tests := []struct {
-		name      string
-		last, ran time.Duration
-		want      time.Duration
-	}{
-		{"the first restart waits a second", 0, time.Millisecond, time.Second},
-		{"a quick exit doubles the wait", 4 * time.Second, time.Millisecond, 8 * time.Second},
-		{"the wait stops at 30 seconds", 16 * time.Second, time.Millisecond, 30 * time.Second},
-		{"a run of a minute starts the wait over", 30 * time.Second, time.Minute, time.Second},
-	}
-	for _, tc := range tests {
-		s.Run(tc.name, func() {
-			s.Equal(tc.want, sup.backoff(tc.last, tc.ran))
-		})
-	}
+func (s *RunSuite) TestRunReturnsWhileItsReaderIsStalled() {
+	sample, err := os.ReadFile(filepath.Join("testdata", "sample.csv"))
+	s.Require().NoError(err)
+	dir := s.T().TempDir()
+	root, err := os.OpenRoot(dir)
+	s.Require().NoError(err)
+	defer func() { _ = root.Close() }()
+	s.Require().NoError(root.WriteFile("samples.csv", append(sample, sample...), 0o600))
+	lines := filepath.Join(dir, "samples.csv")
+	sup := s.supervisor(fake{lines: lines})
+	out := make(chan []Flow, 1)
+	stop := s.startWith(sup, out)
+
+	s.Eventually(func() bool { return len(out) == 1 }, 5*time.Second, 10*time.Millisecond,
+		"the first sample fills the channel and the next one waits for room")
+	stop()
 }
 
 func (s *RunSuite) TestAMissingNettopIsRetriedWithoutPanicking() {
 	sup := New(Config{Path: filepath.Join(s.T().TempDir(), "absent"), Logger: slog.New(slog.DiscardHandler)})
-	sup.minDelay = 10 * time.Millisecond
+	sup.loop.Backoff.Min = 10 * time.Millisecond
 	_, stop := s.start(sup)
 
 	s.Eventually(func() bool { return sup.Restarts() >= 2 }, 5*time.Second, 10*time.Millisecond)
 	stop()
 }
 
-// fake configures testdata/fake-nettop.sh. Empty fields are left unset; lines names a file of
-// testdata.
+// fake configures testdata/fake-nettop.sh. Empty fields are left unset; lines is a file of
+// testdata or an absolute path.
 type fake struct {
 	lines, pgid, exit string
 }
 
 func (s *RunSuite) run(f fake) (*Supervisor, chan []Flow, func()) {
+	sup := s.supervisor(f)
+	out, stop := s.start(sup)
+	return sup, out, stop
+}
+
+// supervisor writes a wrapper that runs the fake with f's settings, and returns a Supervisor
+// that runs the wrapper and restarts it after 10 ms.
+func (s *RunSuite) supervisor(f fake) *Supervisor {
 	fakePath, err := filepath.Abs(filepath.Join("testdata", "fake-nettop.sh"))
 	s.Require().NoError(err)
-	if f.lines != "" {
+	if f.lines != "" && !filepath.IsAbs(f.lines) {
 		f.lines, err = filepath.Abs(filepath.Join("testdata", f.lines))
 		s.Require().NoError(err)
 	}
@@ -107,15 +114,19 @@ func (s *RunSuite) run(f fake) (*Supervisor, chan []Flow, func()) {
 	wrapper := filepath.Join(s.T().TempDir(), "nettop")
 	s.Require().NoError(os.WriteFile(wrapper, []byte(script), 0o700)) //nolint:gosec // the wrapper must be executable
 	sup := New(Config{Path: wrapper, Logger: slog.New(slog.DiscardHandler)})
-	sup.minDelay = 10 * time.Millisecond
-	out, stop := s.start(sup)
-	return sup, out, stop
+	sup.loop.Backoff.Min = 10 * time.Millisecond
+	return sup
 }
 
 // start runs sup until the test ends or stop is called. stop returns once Run has returned.
 func (s *RunSuite) start(sup *Supervisor) (chan []Flow, func()) {
-	ctx, cancel := context.WithCancel(context.Background())
 	out := make(chan []Flow, 1000)
+	return out, s.startWith(sup, out)
+}
+
+// startWith runs sup on out until the test ends or the returned stop is called.
+func (s *RunSuite) startWith(sup *Supervisor, out chan []Flow) func() {
+	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		sup.Run(ctx, out)
@@ -130,7 +141,7 @@ func (s *RunSuite) start(sup *Supervisor) (chan []Flow, func()) {
 		}
 	}
 	s.T().Cleanup(stop)
-	return out, stop
+	return stop
 }
 
 func (s *RunSuite) receive(out chan []Flow) []Flow {

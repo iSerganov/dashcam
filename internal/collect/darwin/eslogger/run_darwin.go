@@ -6,14 +6,14 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"log/slog"
 	"maps"
 	"os/exec"
 	"slices"
 	"strings"
 	"syscall"
-	"time"
+
+	"github.com/iSerganov/dashcam/internal/collect/darwin/supervise"
 )
 
 // DefaultPath is where macOS installs eslogger.
@@ -32,57 +32,31 @@ type Supervisor struct {
 
 	path   string
 	logger *slog.Logger
-
-	minDelay, maxDelay, resetAfter, stopGrace time.Duration
+	loop   supervise.Loop
 }
 
 // New returns a Supervisor that waits 1 s before the first restart, doubling up to 30 s, and
 // starts over at 1 s once eslogger has run for 60 s.
 func New(cfg Config) *Supervisor {
 	return &Supervisor{
-		path:       cmp.Or(cfg.Path, DefaultPath),
-		logger:     cfg.Logger,
-		minDelay:   time.Second,
-		maxDelay:   30 * time.Second,
-		resetAfter: time.Minute,
-		stopGrace:  5 * time.Second,
-		reader:     &reader{maxLine: 4 << 20, stats: Stats{State: StateStarting}},
+		path:   cmp.Or(cfg.Path, DefaultPath),
+		logger: cfg.Logger,
+		loop:   supervise.Loop{Name: "eslogger", Logger: cfg.Logger, Backoff: supervise.DefaultBackoff},
+		reader: &reader{maxLine: 4 << 20, stats: Stats{State: StateStarting}},
 	}
 }
 
 // Run sends every stored event to out until ctx ends. A slow reader of out slows eslogger down
 // instead of losing events in Go. Run returns once eslogger has stopped.
 func (s *Supervisor) Run(ctx context.Context, out chan<- Record) {
-	var delay time.Duration
-	for {
-		started := time.Now()
-		if err := s.runOnce(ctx, out); err != nil && ctx.Err() == nil {
-			s.logger.WarnContext(ctx, "eslogger stopped", "err", err)
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		delay = s.backoff(delay, time.Since(started))
+	s.loop.Run(ctx, func(ctx context.Context) error { return s.runOnce(ctx, out) }, func() {
 		s.update(func(st *Stats) {
 			st.Restarts++
 			if st.State != StateNoFullDiskAccess {
 				st.State = StateRestarting
 			}
 		})
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(delay):
-		}
-	}
-}
-
-// backoff returns the wait before the next start, from the last wait and how long eslogger ran.
-func (s *Supervisor) backoff(last, ran time.Duration) time.Duration {
-	if last == 0 || ran >= s.resetAfter {
-		return s.minDelay
-	}
-	return min(2*last, s.maxDelay)
+	})
 }
 
 func (s *Supervisor) runOnce(ctx context.Context, out chan<- Record) error {
@@ -93,8 +67,7 @@ func (s *Supervisor) runOnce(ctx context.Context, out chan<- Record) error {
 	cmd := exec.CommandContext(ctx, s.path, events...) //nolint:gosec // the path is dashcamd's own setting, the events come from --list-events
 	// Its own session and process group: eslogger reports nothing from its own group.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = s.stopGrace
+	supervise.StopGroup(cmd)
 	cmd.Stderr = stderrWatch{s}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -109,13 +82,7 @@ func (s *Supervisor) runOnce(ctx context.Context, out chan<- Record) error {
 			st.State = StateRunning
 		}
 	})
-	readErr := s.read(ctx, stdout, out)
-	waitErr := cmd.Wait()
-	if ctx.Err() != nil {
-		// WaitDelay kills only the group leader; kill what else ignored SIGTERM.
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
-	return errors.Join(readErr, waitErr)
+	return supervise.Wait(ctx, cmd, s.read(ctx, stdout, out))
 }
 
 // subscribe asks eslogger which events it offers, all of its output, and returns the wanted ones.

@@ -11,9 +11,10 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/iSerganov/dashcam/internal/collect/darwin/supervise"
 )
 
 // DefaultPath is where macOS installs nettop.
@@ -35,10 +36,8 @@ type Config struct {
 // Supervisor runs nettop on a pseudo-terminal and starts it again when it exits. nettop writes
 // nothing until it exits when its output is a pipe, so it gets a terminal.
 type Supervisor struct {
-	path   string
-	logger *slog.Logger
-
-	minDelay, maxDelay, resetAfter, stopGrace time.Duration
+	path string
+	loop supervise.Loop
 
 	mu       sync.Mutex
 	restarts int
@@ -49,12 +48,8 @@ type Supervisor struct {
 // starts over at 1 s once nettop has run for 60 s.
 func New(cfg Config) *Supervisor {
 	return &Supervisor{
-		path:       cmp.Or(cfg.Path, DefaultPath),
-		logger:     cfg.Logger,
-		minDelay:   time.Second,
-		maxDelay:   30 * time.Second,
-		resetAfter: time.Minute,
-		stopGrace:  5 * time.Second,
+		path: cmp.Or(cfg.Path, DefaultPath),
+		loop: supervise.Loop{Name: "nettop", Logger: cfg.Logger, Backoff: supervise.DefaultBackoff},
 	}
 }
 
@@ -72,57 +67,32 @@ func (s *Supervisor) Restarts() int {
 	return s.restarts
 }
 
-// Run sends the flows of every sample to out until ctx ends. A slow reader of out slows nettop
-// down. Run returns once nettop has stopped.
+// Run sends the flows of every sample to out until ctx ends. A sample is sent when the header of
+// the next one arrives, so about a second late, and the last sample before nettop exits is lost.
+// A slow reader of out slows nettop down. Run returns once nettop has stopped.
 func (s *Supervisor) Run(ctx context.Context, out chan<- []Flow) {
-	var delay time.Duration
-	for {
-		started := time.Now()
-		if err := s.runOnce(ctx, out); err != nil && ctx.Err() == nil {
-			s.logger.WarnContext(ctx, "nettop stopped", "err", err)
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		delay = s.backoff(delay, time.Since(started))
+	s.loop.Run(ctx, func(ctx context.Context) error { return s.runOnce(ctx, out) }, func() {
 		s.mu.Lock()
 		s.restarts++
 		s.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(delay):
-		}
-	}
-}
-
-func (s *Supervisor) backoff(last, ran time.Duration) time.Duration {
-	if last == 0 || ran >= s.resetAfter {
-		return s.minDelay
-	}
-	return min(2*last, s.maxDelay)
+	})
 }
 
 func (s *Supervisor) runOnce(ctx context.Context, out chan<- []Flow) error {
 	// One run for every process, a sample a second, until stopped, with exact numeric output.
 	cmd := exec.CommandContext(ctx, s.path, "-L", "0", "-s", "1", "-n", "-x", "-m", "tcp") //nolint:gosec // the path is dashcamd's own setting
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = s.stopGrace
+	// pty starts nettop in its own session, so it leads its own process group.
+	supervise.StopGroup(cmd)
 	master, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 50, Cols: ptyCols})
 	if err != nil {
 		return err
 	}
-	defer func() { _ = master.Close() }()
 	s.setRunning(true)
 	defer s.setRunning(false)
 	readErr := s.read(ctx, bufio.NewScanner(master), out)
 	// Closing the terminal ends a nettop that ignored the signal.
 	_ = master.Close()
-	waitErr := cmd.Wait()
-	if ctx.Err() != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
-	return errors.Join(readErr, waitErr)
+	return supervise.Wait(ctx, cmd, readErr)
 }
 
 func (s *Supervisor) read(ctx context.Context, sc *bufio.Scanner, out chan<- []Flow) error {

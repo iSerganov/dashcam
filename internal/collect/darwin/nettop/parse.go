@@ -1,8 +1,7 @@
 // Package nettop reads the per-flow byte counts that macOS's nettop prints as CSV.
 //
-// In nettop's output a flow's row comes before the row of the process that owns it, and the
-// process row carries the PID. The parser holds flow rows until that row arrives. Each sample
-// starts with a header row, which ends the sample before it.
+// In nettop's output each process row, which carries the PID, comes before the rows of the flows
+// it owns. Each sample starts with a header row, which ends the sample before it.
 package nettop
 
 import (
@@ -18,8 +17,8 @@ const (
 	minFields = 6
 	bytesIn   = 4
 	bytesOut  = 5
-	// maxPending is the most flow rows held while waiting for a process row.
-	maxPending = 50_000
+	// maxSample is the most flows one sample holds.
+	maxSample = 50_000
 )
 
 // Flow is one flow's byte counts as of one sample. The counts are totals since the flow began,
@@ -33,7 +32,9 @@ type Flow struct {
 
 // Parser turns nettop's lines into the flows of each sample. The zero value is ready to use.
 type Parser struct {
-	pending, sample []Flow
+	// pid is the PID of the last process row, 0 before one or after one that did not parse.
+	pid    int
+	sample []Flow
 }
 
 // Line reads one line of output. When the line starts a new sample, it returns the flows of the
@@ -47,26 +48,20 @@ func (p *Parser) Line(line string) []Flow {
 		return nil
 	}
 	if strings.Contains(fields[1], flowArrow) {
-		if f, ok := flowRow(fields); ok && len(p.pending) < maxPending {
-			p.pending = append(p.pending, f)
+		if f, ok := flowRow(fields); ok && p.pid > 0 && len(p.sample) < maxSample {
+			f.PID = p.pid
+			p.sample = append(p.sample, f)
 		}
 		return nil
 	}
-	if pid, ok := processPID(fields[1]); ok {
-		for i := range p.pending {
-			p.pending[i].PID = pid
-		}
-		p.sample = append(p.sample, p.pending...)
-	}
-	p.pending = p.pending[:0]
+	p.pid, _ = processPID(fields[1])
 	return nil
 }
 
-// Flush returns the flows read since the last sample ended, and starts a new sample. Flow rows
-// that never got a process row are dropped.
+// Flush returns the flows read since the last sample ended, and starts a new sample.
 func (p *Parser) Flush() []Flow {
 	out := p.sample
-	p.sample, p.pending = nil, p.pending[:0]
+	p.sample, p.pid = nil, 0
 	return out
 }
 

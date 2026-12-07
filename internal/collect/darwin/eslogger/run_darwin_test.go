@@ -62,25 +62,6 @@ func (s *RunSuite) TestAnExitedEsloggerIsStartedAgain() {
 	s.receive(out)
 }
 
-func (s *RunSuite) TestRestartsBackOffAndStartOverAfterALongRun() {
-	sup := New(Config{})
-	cases := []struct {
-		name      string
-		last, ran time.Duration
-		want      time.Duration
-	}{
-		{"the first restart waits a second", 0, time.Millisecond, time.Second},
-		{"a quick exit doubles the wait", 4 * time.Second, time.Millisecond, 8 * time.Second},
-		{"the wait stops at 30 seconds", 16 * time.Second, time.Millisecond, 30 * time.Second},
-		{"a run of a minute starts the wait over", 30 * time.Second, time.Minute, time.Second},
-	}
-	for _, c := range cases {
-		s.Run(c.name, func() {
-			s.Equal(c.want, sup.backoff(c.last, c.ran))
-		})
-	}
-}
-
 func (s *RunSuite) TestARefusalForFullDiskAccessIsReported() {
 	sup, _, _ := s.run(fake{stderr: "ERROR: ES_NEW_CLIENT_RESULT_ERR_NOT_PERMITTED: grant Full Disk Access", exit: "1"})
 
@@ -112,7 +93,7 @@ func (s *RunSuite) supervisor(f fake) *Supervisor {
 	wrapper := filepath.Join(s.T().TempDir(), "eslogger")
 	s.Require().NoError(os.WriteFile(wrapper, []byte(script), 0o700)) //nolint:gosec // the wrapper must be executable
 	sup := New(Config{Path: wrapper, Logger: slog.New(slog.DiscardHandler)})
-	sup.minDelay = 10 * time.Millisecond
+	sup.loop.Backoff.Min = 10 * time.Millisecond
 	return sup
 }
 
