@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/termcolor"
 )
 
 // minIDSuffix is the fewest last characters of an event ID that explain takes in place of it.
@@ -65,12 +66,13 @@ func (a *app) explain(ctx context.Context, id string, format output) (err error)
 	if _, err := fmt.Fprintln(a.stdout, a.explainHeader(ev)); err != nil {
 		return err
 	}
-	return writeFields(a.stdout, a.explainFields(ev, related))
+	return writeFields(a.stdout, a.explainFields(ev, related), a.color)
 }
 
 func (a *app) explainHeader(ev *event.Event) string {
-	level := colorize(ev.Level.String(), levelColor[ev.Level], a.color)
-	return fmt.Sprintf("%s %d  %s  %s", level, ev.Score, ev.Kind, a.what(ev))
+	level := termcolor.Paint(ev.Level.String(), levelColor[ev.Level], a.color)
+	kind := termcolor.Paint(string(ev.Kind), termcolor.Cyan, a.color)
+	return fmt.Sprintf("%s %d  %s  %s", level, ev.Score, kind, a.what(ev))
 }
 
 func (a *app) explainFields(ev *event.Event, related []*event.Event) []field {

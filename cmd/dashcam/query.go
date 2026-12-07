@@ -13,6 +13,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/index"
+	"github.com/iSerganov/dashcam/internal/termcolor"
 )
 
 var errNoHome = errors.New("no home folder to expand ~/ in")
@@ -199,7 +200,7 @@ func (a *app) eventTimeLayout(events []*event.Event) string {
 
 func (a *app) eventRow(ev *event.Event, layout string, spans bool) []cell {
 	row := []cell{
-		{text: ev.Time.In(a.loc).Format(layout)},
+		{text: ev.Time.In(a.loc).Format(layout), color: termcolor.Dim},
 		{text: ev.ID[max(0, len(ev.ID)-8):]},
 		{text: ev.Level.String(), color: levelColor[ev.Level]},
 		{text: strconv.Itoa(ev.Score)},
@@ -207,7 +208,7 @@ func (a *app) eventRow(ev *event.Event, layout string, spans bool) []cell {
 	if spans {
 		row = append(row, cell{text: agentName(ev)}, cell{text: eventModel(ev)})
 	}
-	return append(row, cell{text: string(ev.Kind)}, cell{text: a.what(ev)}, cell{text: toolCall(ev)})
+	return append(row, cell{text: string(ev.Kind), color: termcolor.Cyan}, cell{text: a.what(ev)}, cell{text: toolCall(ev)})
 }
 
 func sessionOf(ev *event.Event) string {

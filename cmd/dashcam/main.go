@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/iSerganov/dashcam/internal/store"
+	"github.com/iSerganov/dashcam/internal/termcolor"
 )
 
 func main() {
@@ -59,7 +60,7 @@ func processEnv() env {
 		now:       time.Now,
 		loc:       time.Local, //nolint:gosmopolitan // tables show times in the viewer's own zone on purpose
 		home:      home,
-		color:     colorOn(isatty.IsTerminal(os.Stdout.Fd()), os.Getenv),
+		color:     termcolor.Enabled(isatty.IsTerminal(os.Stdout.Fd()), os.Getenv),
 		batch:     2000,
 		retention: store.DefaultRetention,
 		poll:      time.Second,

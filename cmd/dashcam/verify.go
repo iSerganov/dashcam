@@ -10,6 +10,7 @@ import (
 
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
+	"github.com/iSerganov/dashcam/internal/termcolor"
 )
 
 func newVerifyCmd(a *app) *cobra.Command {
@@ -21,21 +22,22 @@ func newVerifyCmd(a *app) *cobra.Command {
 			"and checks that it reaches the head recorded in the index. It exits 1 on the first break.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return verify(cmd.Context(), cmd.OutOrStdout(), a.dataDir)
+			return verify(cmd.Context(), cmd.OutOrStdout(), a.dataDir, a.color)
 		},
 	}
 }
 
-func verify(ctx context.Context, out io.Writer, dataDir string) error {
+func verify(ctx context.Context, out io.Writer, dataDir string, color bool) error {
 	res, err := store.Verify(ctx, dataDir)
 	if err != nil {
 		return err
 	}
+	intact := termcolor.Paint("chain intact", termcolor.Green, color)
 	if res.Records == 0 {
-		_, err = fmt.Fprintln(out, "chain intact: the store holds no records yet")
+		_, err = fmt.Fprintln(out, intact+": the store holds no records yet")
 		return err
 	}
-	lines := []string{fmt.Sprintf("chain intact: %d records in %d segments, ending at head %s", res.Records, res.Segments, res.Head)}
+	lines := []string{fmt.Sprintf("%s: %d records in %d segments, ending at head %s", intact, res.Records, res.Segments, res.Head)}
 	if res.Anchor != chain.Genesis {
 		lines = append(lines, fmt.Sprintf("chain starts at %s, where the last retention left it", res.Anchor))
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/store"
+	"github.com/iSerganov/dashcam/internal/termcolor"
 )
 
 // staleAfter is how old the health file may be before dashcamd counts as stopped: dashcamd
@@ -21,6 +22,13 @@ const (
 	stateDegraded  = "degraded"
 	stateStopped   = "stopped"
 )
+
+// stateColor is the colour of each recording state in a terminal.
+var stateColor = map[string]string{
+	stateRecording: termcolor.Green,
+	stateDegraded:  termcolor.Orange,
+	stateStopped:   termcolor.Red,
+}
 
 // recordingView is whether dashcamd records into the store, as status prints it in JSON.
 type recordingView struct {
@@ -55,7 +63,7 @@ func (a *app) recording() recordingView {
 }
 
 func (a *app) recordingFields(v recordingView) []field {
-	state := v.State
+	state := termcolor.Paint(v.State, stateColor[v.State], a.color)
 	if v.Reason != "" {
 		state += ": " + v.Reason
 	}
