@@ -8,8 +8,8 @@ require (
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/sys v0.49.0
-	modernc.org/sqlite v1.63.0
+	golang.org/x/sys v0.50.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
