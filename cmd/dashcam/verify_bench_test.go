@@ -27,7 +27,7 @@ func BenchmarkVerifyMillionEvents(b *testing.B) {
 	var out bytes.Buffer
 	for b.Loop() {
 		out.Reset()
-		if err := verify(b.Context(), &out, dir); err != nil {
+		if err := verify(b.Context(), &out, dir, false); err != nil {
 			b.Fatal(err)
 		}
 	}

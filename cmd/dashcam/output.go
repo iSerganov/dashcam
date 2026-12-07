@@ -12,9 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/termcolor"
 )
-
-const colorReset = "\x1b[0m"
 
 // The headings of the columns that the sessions, query and --group-by tables share.
 const (
@@ -22,20 +21,13 @@ const (
 	colModel = "MODEL"
 )
 
-// colorize wraps text in the ANSI colour when on is true and a colour is given.
-func colorize(text, ansi string, on bool) string {
-	if !on || ansi == "" {
-		return text
-	}
-	return ansi + text + colorReset
-}
-
-// levelColor is the colour of each level in a terminal; LOW stays plain.
+// levelColor is the colour of each level in a terminal: the worse the level, the redder.
 var levelColor = map[event.Level]string{
-	event.LevelCritical: "\x1b[1;31m",
-	event.LevelHigh:     "\x1b[1;33m",
-	event.LevelMedium:   "\x1b[33m",
-	event.LevelInfo:     "\x1b[2m",
+	event.LevelCritical: termcolor.Red,
+	event.LevelHigh:     termcolor.Orange,
+	event.LevelMedium:   termcolor.Yellow,
+	event.LevelLow:      termcolor.Lime,
+	event.LevelInfo:     termcolor.Green,
 }
 
 type column struct {
@@ -73,7 +65,7 @@ func (t *tableStream) write(rows [][]cell) error {
 	if !t.started {
 		header := make([]cell, len(t.cols))
 		for i, c := range t.cols {
-			header[i] = cell{text: c.name}
+			header[i] = cell{text: c.name, color: termcolor.Heading}
 		}
 		rows = append([][]cell{header}, rows...)
 		t.widths = make([]int, len(t.cols))
@@ -97,7 +89,7 @@ func (t *tableStream) writeRow(b *strings.Builder, row []cell) {
 	parts := make([]string, len(row))
 	for i, c := range row {
 		pad := strings.Repeat(" ", t.widths[i]-utf8.RuneCountInString(c.text))
-		text := colorize(c.text, c.color, t.color)
+		text := termcolor.Paint(c.text, c.color, t.color)
 		if t.cols[i].right {
 			parts[i] = pad + text
 		} else {
@@ -290,8 +282,9 @@ type field struct {
 	values []string
 }
 
-// writeFields writes each field's label and values, with the values lined up.
-func writeFields(w io.Writer, fields []field) error {
+// writeFields writes each field's label and values, with the values lined up, and the labels in
+// colour when color is true.
+func writeFields(w io.Writer, fields []field, color bool) error {
 	width := 0
 	for _, f := range fields {
 		width = max(width, utf8.RuneCountInString(f.label))
@@ -300,7 +293,8 @@ func writeFields(w io.Writer, fields []field) error {
 	for _, f := range fields {
 		label := f.label
 		for _, v := range f.values {
-			b.WriteString(label + strings.Repeat(" ", width+2-utf8.RuneCountInString(label)) + v + "\n")
+			pad := strings.Repeat(" ", width+2-utf8.RuneCountInString(label))
+			b.WriteString(termcolor.Paint(label, termcolor.Heading, color) + pad + v + "\n")
 			label = ""
 		}
 	}

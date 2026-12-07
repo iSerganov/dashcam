@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -17,7 +18,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mattn/go-isatty"
+
 	"github.com/iSerganov/dashcam/internal/store"
+	"github.com/iSerganov/dashcam/internal/termcolor"
 )
 
 // defaultAgents are the command names of the agents dashcamd follows unless --agents says otherwise.
@@ -34,10 +38,10 @@ type config struct {
 }
 
 func main() {
-	os.Exit(start(os.Args[1:], slog.New(slog.NewJSONHandler(os.Stderr, nil))))
+	os.Exit(start(os.Args[1:]))
 }
 
-func start(args []string, logger *slog.Logger) int {
+func start(args []string) int {
 	cfg, err := parseFlags(args)
 	if errors.Is(err, flag.ErrHelp) {
 		return 0
@@ -46,6 +50,7 @@ func start(args []string, logger *slog.Logger) int {
 		fmt.Fprintln(os.Stderr, "dashcamd:", err)
 		return 2
 	}
+	logger := newLogger(os.Stderr, isatty.IsTerminal(os.Stderr.Fd()))
 	src, running, err := collector(cfg, logger)
 	if err != nil {
 		logger.Error("dashcamd cannot record here", "err", err)
@@ -74,6 +79,14 @@ func start(args []string, logger *slog.Logger) int {
 	}
 	logger.InfoContext(ctx, "dashcamd stopped")
 	return 0
+}
+
+// newLogger logs to w in JSON, or in coloured lines when w is a terminal.
+func newLogger(w io.Writer, terminal bool) *slog.Logger {
+	if !terminal {
+		return slog.New(slog.NewJSONHandler(w, nil))
+	}
+	return slog.New(newColorHandler(w, termcolor.Enabled(terminal, os.Getenv)))
 }
 
 func parseFlags(args []string) (config, error) {

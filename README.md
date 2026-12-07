@@ -340,6 +340,9 @@ dashcam query --all --since 7d --output ndjson > week.ndjson
 ```
 
 Colour is on in a terminal and off in a pipe, when `NO_COLOR` is set, or when `TERM=dumb`.
+Levels run from green (INFO) through lime, yellow and orange to red (CRITICAL). dashcamd logs
+the same way: in a terminal it writes coloured lines (INFO green, WARN orange, ERROR red);
+anywhere else, such as a log file or launchd, it writes one JSON object per line.
 
 ## Severity levels
 

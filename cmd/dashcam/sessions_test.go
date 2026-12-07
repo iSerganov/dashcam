@@ -105,23 +105,3 @@ func (s *SessionsSuite) TestNoSessionsInTheWindowIsSaidOnStderr() {
 	s.Empty(out)
 	s.Equal("no sessions started in this window\n", errOut)
 }
-
-func (s *SessionsSuite) TestColorIsOnOnlyInATerminalWithoutNoColorOrADumbTerm() {
-	cases := []struct {
-		name     string
-		terminal bool
-		vars     map[string]string
-		want     bool
-	}{
-		{name: "terminal", terminal: true, want: true},
-		{name: "pipe", terminal: false},
-		{name: "terminal with NO_COLOR set", terminal: true, vars: map[string]string{"NO_COLOR": "1"}},
-		{name: "terminal with NO_COLOR empty", terminal: true, vars: map[string]string{"NO_COLOR": ""}, want: true},
-		{name: "dumb terminal", terminal: true, vars: map[string]string{"TERM": "dumb"}},
-	}
-	for _, c := range cases {
-		s.Run(c.name, func() {
-			s.Equal(c.want, colorOn(c.terminal, func(k string) string { return c.vars[k] }))
-		})
-	}
-}

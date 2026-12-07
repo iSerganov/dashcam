@@ -71,7 +71,7 @@ func (a *app) status(ctx context.Context, format output) (err error) {
 	if format != outputTable {
 		return writeObject(a.stdout, format, v)
 	}
-	return writeFields(a.stdout, a.statusFields(v))
+	return writeFields(a.stdout, a.statusFields(v), a.color)
 }
 
 func (a *app) statusFields(v statusView) []field {

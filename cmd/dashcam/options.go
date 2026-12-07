@@ -39,12 +39,6 @@ type env struct {
 	poll time.Duration
 }
 
-// colorOn reports whether output to a terminal or a pipe gets colour: only on a terminal, unless
-// NO_COLOR is set to anything (no-color.org) or TERM is dumb.
-func colorOn(terminal bool, getenv func(string) string) bool {
-	return terminal && getenv("NO_COLOR") == "" && getenv("TERM") != "dumb"
-}
-
 func (a *app) openReader(ctx context.Context) (*store.Reader, error) {
 	if _, err := os.Stat(store.IndexPath(a.dataDir)); errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w (looked in %s)", errNoStore, a.dataDir)
