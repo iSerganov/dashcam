@@ -34,8 +34,7 @@ type Query struct {
 	Agent        string
 	Provider     string
 	// Model, Kind, Path and Host are globs, such as "gpt-5*", "net.*", "/Users/dev/.aws/*" or
-	// "*.example.com". Host matches a network event's DNS name, else its TLS server name, else
-	// its remote address.
+	// "*.example.com". Host matches a network event's DNS name, else its remote address.
 	Model       string
 	Kind        string
 	Path        string

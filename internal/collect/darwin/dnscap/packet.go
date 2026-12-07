@@ -71,20 +71,30 @@ func Decode(link int, pkt []byte) []Observation {
 		return nil
 	}
 	switch {
-	case seg.srcPort == portDNS && seg.proto == protoUDP:
-		return answers(seg.payload)
 	case seg.srcPort == portDNS:
-		// DNS over TCP prefixes each message with its length; only a whole one in a segment is read.
-		if len(seg.payload) < 2 || int(binary.BigEndian.Uint16(seg.payload)) != len(seg.payload)-2 {
-			return nil
-		}
-		return answers(seg.payload[2:])
+		return dnsAnswers(seg)
 	case seg.proto == protoTCP && seg.dstPort == portHTTPS:
 		if name := serverName(seg.payload); name != "" {
 			return []Observation{{Addr: seg.dst, Name: name, SNI: true}}
 		}
 	}
 	return nil
+}
+
+// dnsAnswers returns the addresses of the DNS response in seg. One sent to a loopback address
+// yields nothing: any local process can bind port 53 and send one, while a real answer also
+// crosses the interface toward the resolver.
+func dnsAnswers(seg segment) []Observation {
+	switch {
+	case seg.dst.IsLoopback():
+		return nil
+	case seg.proto == protoUDP:
+		return answers(seg.payload)
+	case len(seg.payload) < 2 || int(binary.BigEndian.Uint16(seg.payload)) != len(seg.payload)-2:
+		// DNS over TCP prefixes each message with its length; only a whole one in a segment is read.
+		return nil
+	}
+	return answers(seg.payload[2:])
 }
 
 type segment struct {
@@ -134,14 +144,12 @@ func network(ip []byte) (proto byte, dst netip.Addr, body []byte, ok bool) {
 
 // transportHeader returns the length of the UDP or TCP header that opens body.
 func transportHeader(proto byte, body []byte) (int, bool) {
-	var hdr int
 	switch {
 	case proto == protoUDP:
-		hdr = udpHdr
+		return udpHdr, len(body) >= udpHdr
 	case proto == protoTCP && len(body) >= tcpMin:
-		hdr = int(body[12]>>4) * 4
-	default:
-		return 0, false
+		hdr := int(body[12]>>4) * 4
+		return hdr, hdr >= tcpMin && len(body) >= hdr
 	}
-	return hdr, hdr >= udpHdr && len(body) >= hdr
+	return 0, false
 }

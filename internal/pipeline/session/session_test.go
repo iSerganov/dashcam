@@ -132,6 +132,9 @@ var countCases = []struct {
 	{"active time adds the gaps shorter than a minute", 100, []*event.Event{
 		exec(0, 201, ""), exec(10, 202, ""), exec(40, 203, ""), exec(110, 204, ""), exec(120, 205, ""),
 	}, func(s *SessionSuite, r *event.SessionRecord) { s.EqualValues(50, r.ActiveS) }},
+	{"the totals an open flow reports do not count as activity", 100, []*event.Event{
+		exec(0, 201, ""), send(30, 50000, 0, 1, 1), send(59, 50001, 0, 1, 1), exec(80, 202, ""),
+	}, func(s *SessionSuite, r *event.SessionRecord) { s.Zero(r.ActiveS) }},
 	{"the duration runs from the start to the time of the record", 100, nil, func(s *SessionSuite, r *event.SessionRecord) {
 		s.EqualValues(90, r.DurationS)
 	}},
@@ -268,6 +271,16 @@ func send(sec, localPort, startedSec int, in, out int64) *event.Event {
 	}
 }
 
+func withSNI(ev *event.Event, name string) *event.Event {
+	ev.Net.TLSSNI = name
+	return ev
+}
+
+func withPID(ev *event.Event, pid int) *event.Event {
+	ev.Proc.PID = pid
+	return ev
+}
+
 func (s *SessionSuite) TestNetTotals() {
 	tests := []struct {
 		name     string
@@ -279,9 +292,16 @@ func (s *SessionSuite) TestNetTotals() {
 			connect(1, 50000, "api.example.com", "198.51.100.7"), connect(2, 50001, "api.example.com", "198.51.100.8"),
 			connect(3, 50002, "", "198.51.100.9"), connect(4, 50003, "", "198.51.100.9"),
 		}, event.NetTotals{Hosts: 2}},
+		{"a server name does not name a host", 100, []*event.Event{
+			withSNI(connect(1, 50000, "", "198.51.100.7"), "api.example.com"),
+			withSNI(connect(2, 50001, "", "198.51.100.8"), "api.example.com"),
+		}, event.NetTotals{Hosts: 2}},
 		{"a flow's repeated totals are added once", 100, []*event.Event{
 			send(60, 50000, 0, 100, 1000), send(120, 50000, 0, 300, 1500), send(130, 50000, 0, 300, 1600),
 		}, event.NetTotals{BytesIn: 300, BytesOut: 1600}},
+		{"a flow that moved to another process is added once", 100, []*event.Event{
+			send(60, 50000, 0, 100, 1000), withPID(send(120, 50000, 0, 300, 1500), agentPID+1),
+		}, event.NetTotals{BytesIn: 300, BytesOut: 1500}},
 		{"two flows to one host add up", 100, []*event.Event{
 			send(10, 50000, 0, 100, 200), send(10, 50001, 0, 10, 20),
 		}, event.NetTotals{BytesIn: 110, BytesOut: 220}},

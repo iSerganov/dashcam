@@ -6,7 +6,6 @@ package session
 import (
 	"cmp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -115,7 +114,11 @@ func (t *Tracker) Observe(sessionID string, ev *event.Event) {
 	st.changed = true
 	st.events.Add(ev.Level, 1)
 	st.worst = max(st.worst, ev.Score)
-	st.touch(ev.Time)
+	if ev.Kind != event.KindNetSend {
+		// A net.send reports a flow's totals every minute while it stays open, so an idle agent
+		// holding a connection would count as working.
+		st.touch(ev.Time)
+	}
 	switch {
 	case ev.Kind == event.KindProcExec || ev.Kind == event.KindProcFork:
 		st.addProcess(ev.Proc.PID)
@@ -200,11 +203,12 @@ func (st *state) addPath(cat category, path string, limit int) {
 	}
 }
 
-// flowID names one flow among a session's net.send events.
+// flowID names one flow among a session's net.send events. It leaves out the PID: a flow
+// moves to another process that holds its socket, as a forked child does when its parent exits.
 type flowID struct {
-	pid, localPort int
-	proto, remote  string
-	started        time.Time
+	proto, remoteIP       string
+	localPort, remotePort int
+	started               time.Time
 }
 
 type flowTotals struct {
@@ -221,7 +225,7 @@ const staleFlow = 2 * flows.SummaryEvery
 func (st *state) addNet(ev *event.Event, limit int) {
 	n := ev.Net
 	if ev.Kind == event.KindNetConnect {
-		host := cmp.Or(n.DNSName, n.TLSSNI, n.RemoteIP)
+		host := n.Host()
 		if _, seen := st.hosts[host]; !seen && len(st.hosts) < limit {
 			st.hosts[host] = struct{}{}
 		}
@@ -229,7 +233,7 @@ func (st *state) addNet(ev *event.Event, limit int) {
 	if ev.Kind != event.KindNetSend {
 		return
 	}
-	id := flowID{pid: ev.Proc.PID, localPort: n.LocalPort, proto: n.Proto, remote: n.RemoteIP + "." + strconv.Itoa(n.RemotePort), started: n.Started}
+	id := flowID{proto: n.Proto, remoteIP: n.RemoteIP, localPort: n.LocalPort, remotePort: n.RemotePort, started: n.Started}
 	last, known := st.flows[id]
 	st.netIn += max(0, n.BytesIn-last.in)
 	st.netOut += max(0, n.BytesOut-last.out)

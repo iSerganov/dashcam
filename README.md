@@ -168,9 +168,11 @@ listed.
 
 Byte counts come from `nettop`. It samples once a second, so the counts of a connection shorter
 than a second can be low, and the event says so. The host of a connection is the name a DNS
-answer gave its address, else the server name the TLS handshake asked for, else the address.
-`dashcamd` reads both from the network through `/dev/bpf`, which needs root. Without it,
-recording goes on and names hosts only by address, and `status` reports it as `degraded`.
+answer gave its address, else the address. The event also keeps the server name the TLS
+handshake asked for, but never names the host by it, since the client chooses it and can claim
+any name. `dashcamd` reads both from the network through `/dev/bpf`, which needs root, and
+ignores DNS answers sent to a loopback address, which any local process can forge. Without
+root, recording goes on and names hosts only by address, and `status` reports it as `degraded`.
 `--no-network` turns network recording off.
 
 `dashcamd` runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
@@ -239,7 +241,7 @@ dashcam query --model 'gpt-5*' --unexplained         # events no tool call expla
 | `--since`, `--until` | A duration (`90m`, `2h`, `7d`), an RFC 3339 time or a date (`2026-11-27`) | Last 24 hours; with `--session`, no limit |
 | `--kind GLOB` | Event kinds, such as `'file.*'` or `net.send` | All |
 | `--path GLOB` | File paths; a leading `~/` is your home folder, and `/tmp`, `/var` and `/etc` mean `/private/tmp`, `/private/var` and `/private/etc`, where macOS stores them (the notice on stderr says when a glob was rewritten) | All |
-| `--host GLOB` | Hosts of network events: a DNS name, a TLS server name or an address, case ignored | All |
+| `--host GLOB` | Hosts of network events: a DNS name, else an address, case ignored | All |
 | `--unexplained` | Only events that no tool call explains | Off |
 | `--sort` | `time`, or `level` (then score, then time) | `time` |
 | `--order` | `desc` for newest or worst first, `asc` for the reverse | `desc` |

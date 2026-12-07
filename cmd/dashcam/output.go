@@ -222,7 +222,11 @@ func netDigest(kind event.Kind, n *event.Net) string {
 	if kind == event.KindNetListen {
 		return "listening on " + n.Proto + " port " + strconv.Itoa(n.LocalPort)
 	}
-	s := "→ " + cmp.Or(n.DNSName, n.TLSSNI, net.JoinHostPort(n.RemoteIP, strconv.Itoa(n.RemotePort)))
+	s := "→ " + cmp.Or(n.DNSName, net.JoinHostPort(n.RemoteIP, strconv.Itoa(n.RemotePort)))
+	if n.DNSName == "" && n.TLSSNI != "" {
+		// The client chose this name, so it is shown as a claim beside the address.
+		s += " (SNI " + n.TLSSNI + ")"
+	}
 	if kind != event.KindNetConnect {
 		s = "↑" + byteSize(n.BytesOut) + " ↓" + byteSize(n.BytesIn) + " " + s
 		if n.DurationMS > 0 {

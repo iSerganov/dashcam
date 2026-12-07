@@ -62,6 +62,34 @@ func (s *CaptureSuite) TestUnavailableWhenNoInterfaceCanBeCaptured() {
 	}
 }
 
+func (s *CaptureSuite) TestStateFollowsTheReaders() {
+	tests := []struct {
+		name       string
+		closes     []string
+		running    bool
+		want       string
+		wantReason string
+	}{
+		{"one reader of two stops", []string{"a"}, true, StateRunning, ""},
+		{"the last reader fails", []string{"a", "b"}, true, StateUnavailable, "reading /dev/bpf failed: invalid argument"},
+		{"every reader stops as the capture ends", []string{"a", "b"}, false, StateRunning, ""},
+	}
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			c := New(Config{})
+			c.setOpen("a")
+			c.setOpen("b")
+			for _, name := range tc.closes {
+				c.setClosed(name, tc.running, unix.EINVAL)
+			}
+			st := c.Stats()
+			s.Equal(tc.want, st.State)
+			s.Equal(tc.wantReason, st.Reason)
+			s.Equal(2-len(tc.closes), st.Interfaces)
+		})
+	}
+}
+
 func (s *CaptureSuite) TestReasonsNameTheCause() {
 	tests := []struct {
 		err  error

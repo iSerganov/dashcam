@@ -135,6 +135,15 @@ type Net struct {
 	BytesPartial bool `json:"bytes_partial,omitempty"`
 }
 
+// Host names the remote host of a flow: its DNS name, else its address. The TLS server name is
+// left out, since the client chooses it and could claim any host.
+func (n *Net) Host() string {
+	if n.DNSName != "" {
+		return n.DNSName
+	}
+	return n.RemoteIP
+}
+
 // Intent is the agent tool call that explains an event.
 type Intent struct {
 	Tool      string `json:"tool"`

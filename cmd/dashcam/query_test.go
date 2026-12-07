@@ -339,8 +339,13 @@ func (s *QuerySuite) TestWhatDigestsFlows() {
 		},
 		{
 			name: "a connect shows only where it goes",
-			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{TLSSNI: exampleHost, RemoteIP: "198.51.100.7", RemotePort: 443}},
+			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{DNSName: exampleHost, RemoteIP: "198.51.100.7", RemotePort: 443}},
 			want: "→ " + exampleHost,
+		},
+		{
+			name: "a server name alone is shown beside the address, not as the host",
+			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{TLSSNI: exampleHost, RemoteIP: "198.51.100.7", RemotePort: 443}},
+			want: "→ 198.51.100.7:443 (SNI " + exampleHost + ")",
 		},
 		{
 			name: "a flow of a whole number of gigabytes and a few seconds",

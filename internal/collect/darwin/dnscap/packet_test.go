@@ -98,6 +98,22 @@ func (s *DecodeSuite) TestDNSAnswers() {
 	}
 }
 
+func (s *DecodeSuite) TestDNSAnswersSentToLoopbackNameNothing() {
+	tests := []struct {
+		name string
+		pkt  []byte
+	}{
+		{"over UDP and IPv4", null(ipv4(udp(53, 50000, response(host, rr{name: host, typ: typeA, data: addr4.AsSlice()})), "127.0.0.1", "127.0.0.1"))},
+		{"over UDP and IPv6", null(ipv6(udp(53, 50000, response(host, rr{name: host, typ: typeAAAA, data: addr6.AsSlice()})), "::1", "::1"))},
+		{"over TCP", null(ipv4(tcp(53, 50000, 5, withLength(response(host, rr{name: host, typ: typeA, data: addr4.AsSlice()}))), "127.0.0.1", "127.0.0.1"))},
+	}
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			s.Empty(dnscap.Decode(dnscap.LinkNull, tc.pkt))
+		})
+	}
+}
+
 func (s *DecodeSuite) TestDNSMessagesThatNameNothing() {
 	good := rr{name: host, typ: typeA, data: addr4.AsSlice()}
 	query := response(host, good)
@@ -149,6 +165,7 @@ func (s *DecodeSuite) TestServerNames() {
 		{"a ClientHello with no server name", ether(ipv4(tcp(50000, 443, 5, clientHello("")), client4, server4)), nil},
 		{"application data", ether(ipv4(tcp(50000, 443, 5, []byte{0x17, 3, 3, 0, 4, 1, 2, 3, 4}), client4, server4)), nil},
 		{"a fragment", fragment(ether(ipv4(tcp(50000, 443, 5, hello), client4, server4))), nil},
+		{"a TCP header shorter than 20 bytes", shortTCP(ether(ipv4(tcp(50000, 443, 5, hello), client4, server4))), nil},
 		{"an IPv6 packet with an extension header", ipv6Ext(tcp(50000, 443, 5, hello)), nil},
 		{"a link type this package does not read", hello, nil},
 	}
@@ -324,6 +341,12 @@ func ether(ip []byte) []byte {
 
 func null(ip []byte) []byte {
 	return append([]byte{0xaa, 0, 0, 0}, ip...)
+}
+
+// shortTCP sets the data offset of the TCP segment in an IPv4 packet on Ethernet to 2 words.
+func shortTCP(pkt []byte) []byte {
+	pkt[14+20+12] = 2 << 4
+	return pkt
 }
 
 func fragment(pkt []byte) []byte {

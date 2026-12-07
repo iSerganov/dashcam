@@ -222,7 +222,7 @@ func eventRow(e Entry) []any {
 		path = ev.File.Path
 	}
 	if ev.Net != nil {
-		remoteHost = firstNonEmpty(ev.Net.DNSName, ev.Net.TLSSNI, ev.Net.RemoteIP)
+		remoteHost = ev.Net.Host()
 	}
 	return []any{
 		ev.ID, ev.Time.UnixNano(), nullable(sessionID), nullable(agent), nullable(provider),
@@ -253,13 +253,4 @@ func nullableTime(t time.Time) any {
 		return nil
 	}
 	return t.UnixNano()
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
