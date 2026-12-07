@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion is the index layout this package reads and writes.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 const headKey = "chain_head"
 
@@ -172,13 +172,17 @@ func (ix *Index) UpsertSession(ctx context.Context, rec *event.SessionRecord, se
 	if err != nil {
 		return fmt.Errorf("encode counts of session %s: %w", rec.ID, err)
 	}
+	net, err := json.Marshal(rec.Net)
+	if err != nil {
+		return fmt.Errorf("encode net totals of session %s: %w", rec.ID, err)
+	}
 	_, err = ix.db.ExecContext(ctx, `INSERT OR REPLACE INTO sessions
 		(id, agent, agent_version, agent_vendor, models, workspace,
-		 started_at, ended_at, worst_score, counts, segment)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 started_at, ended_at, worst_score, counts, net, segment)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.ID, rec.Agent.Name, nullable(rec.Agent.Version), nullable(rec.Agent.Vendor),
 		string(models), nullable(rec.Workspace), rec.Started.UnixNano(), nullableTime(rec.Ended),
-		rec.WorstScore, string(counts), segment)
+		rec.WorstScore, string(counts), string(net), segment)
 	if err != nil {
 		return fmt.Errorf("upsert session %s: %w", rec.ID, err)
 	}
@@ -218,7 +222,7 @@ func eventRow(e Entry) []any {
 		path = ev.File.Path
 	}
 	if ev.Net != nil {
-		remoteHost = firstNonEmpty(ev.Net.DNSName, ev.Net.TLSSNI, ev.Net.RemoteIP)
+		remoteHost = ev.Net.Host()
 	}
 	return []any{
 		ev.ID, ev.Time.UnixNano(), nullable(sessionID), nullable(agent), nullable(provider),
@@ -249,13 +253,4 @@ func nullableTime(t time.Time) any {
 		return nil
 	}
 	return t.UnixNano()
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

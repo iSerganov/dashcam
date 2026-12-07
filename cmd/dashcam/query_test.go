@@ -78,6 +78,8 @@ func (s *QuerySuite) TestQuerySelects() {
 		{name: "a model glob", args: "--model gpt-5*", want: []int{13, 12, 11, 9}},
 		{name: "a kind glob", args: "--kind file.*", want: []int{15, 14, 13, 12}},
 		{name: "a path glob under the home", args: "--path ~/.aws/*", want: []int{15}},
+		{name: "a host glob", args: "--host webhook-relay.*", want: []int{16}},
+		{name: "a host in capitals matches its lowercase name", args: "--host GITHUB.COM --since 400d --min-level info", want: []int{4}},
 		{name: "unexplained events", args: "--unexplained", want: []int{17, 15, 11, 7}},
 		{name: "worst first", args: argSortLevel, want: byLevel},
 		{name: "least severe first, over every page", args: "--sort level --order asc --all", want: reversed(byLevel)},
@@ -324,6 +326,56 @@ func (s *QuerySuite) TestWhatShowsTheCountOfAReadThatStandsForRepeats() {
 	}
 }
 
+func (s *QuerySuite) TestWhatDigestsFlows() {
+	cases := []struct {
+		name string
+		ev   event.Event
+		want string
+	}{
+		{
+			name: "a flow to a DNS name seen for the first time",
+			ev:   event.Event{Kind: event.KindNetSend, Net: &event.Net{DNSName: exampleHost, TLSSNI: "cdn." + exampleHost, BytesOut: 1342, BytesIn: 20, FirstSeen: true}},
+			want: "↑1.3 KiB ↓20 B → " + exampleHost + " · first seen",
+		},
+		{
+			name: "a connect shows only where it goes",
+			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{DNSName: exampleHost, RemoteIP: "198.51.100.7", RemotePort: 443}},
+			want: "→ " + exampleHost,
+		},
+		{
+			name: "a server name alone is shown beside the address, not as the host",
+			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{TLSSNI: exampleHost, RemoteIP: "198.51.100.7", RemotePort: 443}},
+			want: "→ 198.51.100.7:443 (SNI " + exampleHost + ")",
+		},
+		{
+			name: "a flow of a whole number of gigabytes and a few seconds",
+			ev:   event.Event{Kind: event.KindNetSend, Net: &event.Net{DNSName: exampleHost, BytesOut: 20 << 30, DurationMS: 3240}},
+			want: "↑20 GiB ↓0 B → " + exampleHost + " · 3.2 s",
+		},
+		{
+			name: "a flow longer than a minute is shown in minutes and seconds",
+			ev:   event.Event{Kind: event.KindNetSend, Net: &event.Net{DNSName: exampleHost, DurationMS: 125_400}},
+			want: "↑0 B ↓0 B → " + exampleHost + " · 2m5s",
+		},
+		{
+			name: "a flow with only an IPv6 address",
+			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{RemoteIP: "2001:db8::1", RemotePort: 443}},
+			want: "→ [2001:db8::1]:443",
+		},
+		{
+			name: "a listener shows its port",
+			ev:   event.Event{Kind: event.KindNetListen, Net: &event.Net{Proto: "tcp", LocalPort: 8080}},
+			want: "listening on tcp port 8080",
+		},
+	}
+	e := env{home: testHome}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, e.what(&c.ev))
+		})
+	}
+}
+
 func (s *QuerySuite) TestWhatDigestsEachKindFamily() {
 	long := "python3 -c " + strings.Repeat("x", 60)
 	cases := []struct {
@@ -340,26 +392,6 @@ func (s *QuerySuite) TestWhatDigestsEachKindFamily() {
 			name: "a rename shows both paths",
 			ev:   event.Event{Kind: event.KindFileRename, File: &event.File{OldPath: "/tmp/a", Path: testHome + "/b"}},
 			want: "/tmp/a → ~/b",
-		},
-		{
-			name: "a flow to a DNS name seen for the first time",
-			ev:   event.Event{Kind: event.KindNetSend, Net: &event.Net{DNSName: exampleHost, TLSSNI: "cdn." + exampleHost, BytesOut: 1342, FirstSeen: true}},
-			want: "1.3 KiB → " + exampleHost + " · first seen",
-		},
-		{
-			name: "a flow with only an SNI",
-			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{TLSSNI: exampleHost, BytesOut: 12}},
-			want: "12 B → " + exampleHost,
-		},
-		{
-			name: "a flow of a whole number of gigabytes",
-			ev:   event.Event{Kind: event.KindNetSend, Net: &event.Net{DNSName: exampleHost, BytesOut: 20 << 30}},
-			want: "20 GiB → " + exampleHost,
-		},
-		{
-			name: "a flow with only an IPv6 address",
-			ev:   event.Event{Kind: event.KindNetConnect, Net: &event.Net{RemoteIP: "2001:db8::1", RemotePort: 443, BytesOut: 5 << 19}},
-			want: "2.5 MiB → [2001:db8::1]:443",
 		},
 		{
 			name: "a process shows its command line",

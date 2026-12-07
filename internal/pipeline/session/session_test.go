@@ -132,6 +132,9 @@ var countCases = []struct {
 	{"active time adds the gaps shorter than a minute", 100, []*event.Event{
 		exec(0, 201, ""), exec(10, 202, ""), exec(40, 203, ""), exec(110, 204, ""), exec(120, 205, ""),
 	}, func(s *SessionSuite, r *event.SessionRecord) { s.EqualValues(50, r.ActiveS) }},
+	{"the totals an open flow reports do not count as activity", 100, []*event.Event{
+		exec(0, 201, ""), send(30, 50000, 0, 1, 1), send(59, 50001, 0, 1, 1), exec(80, 202, ""),
+	}, func(s *SessionSuite, r *event.SessionRecord) { s.Zero(r.ActiveS) }},
 	{"the duration runs from the start to the time of the record", 100, nil, func(s *SessionSuite, r *event.SessionRecord) {
 		s.EqualValues(90, r.DurationS)
 	}},
@@ -249,4 +252,75 @@ func (s *SessionSuite) TestFlushWritesEveryChangedSessionWithoutWaitingForTheMin
 	s.Equal(1, flushed[0].Files.Read)
 	s.True(flushed[0].Ended.IsZero(), "the session is still running")
 	s.Empty(tr.Flush(at(11)), "nothing changed since")
+}
+
+func connect(sec, localPort int, dns, ip string) *event.Event {
+	return &event.Event{
+		Time: at(sec), Kind: event.KindNetConnect, Proc: event.Proc{PID: agentPID},
+		Net: &event.Net{Proto: "tcp", RemoteIP: ip, RemotePort: 443, LocalPort: localPort, DNSName: dns, Started: at(sec)},
+	}
+}
+
+func send(sec, localPort, startedSec int, in, out int64) *event.Event {
+	return &event.Event{
+		Time: at(sec), Kind: event.KindNetSend, Proc: event.Proc{PID: agentPID},
+		Net: &event.Net{
+			Proto: "tcp", RemoteIP: "198.51.100.7", RemotePort: 443, LocalPort: localPort,
+			Started: at(startedSec), BytesIn: in, BytesOut: out, BytesPartial: true,
+		},
+	}
+}
+
+func withSNI(ev *event.Event, name string) *event.Event {
+	ev.Net.TLSSNI = name
+	return ev
+}
+
+func withPID(ev *event.Event, pid int) *event.Event {
+	ev.Proc.PID = pid
+	return ev
+}
+
+func (s *SessionSuite) TestNetTotals() {
+	tests := []struct {
+		name     string
+		maxPaths int
+		events   []*event.Event
+		want     event.NetTotals
+	}{
+		{"hosts are counted once each, by name or else address", 100, []*event.Event{
+			connect(1, 50000, "api.example.com", "198.51.100.7"), connect(2, 50001, "api.example.com", "198.51.100.8"),
+			connect(3, 50002, "", "198.51.100.9"), connect(4, 50003, "", "198.51.100.9"),
+		}, event.NetTotals{Hosts: 2}},
+		{"a server name does not name a host", 100, []*event.Event{
+			withSNI(connect(1, 50000, "", "198.51.100.7"), "api.example.com"),
+			withSNI(connect(2, 50001, "", "198.51.100.8"), "api.example.com"),
+		}, event.NetTotals{Hosts: 2}},
+		{"a flow's repeated totals are added once", 100, []*event.Event{
+			send(60, 50000, 0, 100, 1000), send(120, 50000, 0, 300, 1500), send(130, 50000, 0, 300, 1600),
+		}, event.NetTotals{BytesIn: 300, BytesOut: 1600}},
+		{"a flow that moved to another process is added once", 100, []*event.Event{
+			send(60, 50000, 0, 100, 1000), withPID(send(120, 50000, 0, 300, 1500), agentPID+1),
+		}, event.NetTotals{BytesIn: 300, BytesOut: 1500}},
+		{"two flows to one host add up", 100, []*event.Event{
+			send(10, 50000, 0, 100, 200), send(10, 50001, 0, 10, 20),
+		}, event.NetTotals{BytesIn: 110, BytesOut: 220}},
+		{"totals that went down add nothing", 100, []*event.Event{
+			send(60, 50000, 0, 100, 1000), send(120, 50000, 0, 50, 500),
+		}, event.NetTotals{BytesIn: 100, BytesOut: 1000}},
+		{"a full flow table forgets the flows that stopped reporting", 1, []*event.Event{
+			send(10, 50000, 0, 100, 100), send(200, 50001, 190, 5, 5), send(260, 50001, 190, 15, 15),
+		}, event.NetTotals{BytesIn: 115, BytesOut: 115}},
+		{"a full host set stops counting new hosts", 1, []*event.Event{
+			connect(1, 50000, "a.example.com", "198.51.100.7"), connect(2, 50001, "b.example.com", "198.51.100.8"),
+		}, event.NetTotals{Hosts: 1}},
+	}
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			rec := run(tc.maxPaths, at(300), tc.events...)
+			s.Require().NotNil(rec)
+			s.Equal(tc.want, rec.Net)
+			s.Equal(len(tc.events), rec.Events.Total, "network events count as events")
+		})
+	}
 }

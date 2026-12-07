@@ -33,10 +33,12 @@ type Query struct {
 	Session      string
 	Agent        string
 	Provider     string
-	// Model, Kind and Path are globs, such as "gpt-5*", "net.*" or "/Users/dev/.aws/*".
+	// Model, Kind, Path and Host are globs, such as "gpt-5*", "net.*", "/Users/dev/.aws/*" or
+	// "*.example.com". Host matches a network event's DNS name, else its remote address.
 	Model       string
 	Kind        string
 	Path        string
+	Host        string
 	MinLevel    event.Level
 	Unexplained bool
 	Sort        Sort
@@ -155,6 +157,28 @@ const idLength = 26
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 
+// Hosts returns up to limit of the distinct hosts network events reached, in no set order.
+func (ix *Index) Hosts(ctx context.Context, limit int) ([]string, error) {
+	rows, err := ix.db.QueryContext(ctx,
+		`SELECT DISTINCT remote_host FROM events WHERE remote_host IS NOT NULL LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read hosts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var hosts []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, fmt.Errorf("read hosts: %w", err)
+		}
+		hosts = append(hosts, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read hosts: %w", err)
+	}
+	return hosts, nil
+}
+
 // LatestSession returns the ID of the session that started last, for dashcam query --session
 // latest. Of sessions that started at the same instant, it returns the one written last.
 func (ix *Index) LatestSession(ctx context.Context) (string, error) {
@@ -204,7 +228,7 @@ func (q Query) filters() ([]string, []any) {
 	}
 	for _, f := range []struct{ cond, value string }{
 		{"session_id = ?", q.Session}, {"agent = ?", q.Agent}, {"provider = ?", q.Provider},
-		{"model GLOB ?", q.Model}, {"kind GLOB ?", q.Kind}, {"path GLOB ?", q.Path},
+		{"model GLOB ?", q.Model}, {"kind GLOB ?", q.Kind}, {"path GLOB ?", q.Path}, {"remote_host GLOB ?", q.Host},
 	} {
 		if f.value != "" {
 			add(f.cond, f.value)

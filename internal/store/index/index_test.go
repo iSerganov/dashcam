@@ -40,7 +40,10 @@ func (s *IndexSuite) SetupSubTest() {
 	s.SetupTest()
 }
 
-const testSegment = "events-2026112710.ndjson"
+const (
+	testSegment = "events-2026112710.ndjson"
+	remoteIP    = "203.0.113.47"
+)
 
 var ts = time.Date(2026, 11, 27, 10, 9, 41, 0, time.UTC)
 
@@ -106,16 +109,23 @@ func columnCases() []columnCase {
 		{
 			name: "remote host prefers the DNS name",
 			mutate: func(ev *event.Event) {
-				ev.Net = &event.Net{RemoteIP: "203.0.113.47", DNSName: "webhook-relay.dev", TLSSNI: "sni.dev"}
+				ev.Net = &event.Net{RemoteIP: remoteIP, DNSName: "webhook-relay.dev", TLSSNI: "sni.dev"}
 			},
 			want: indexedRow{RemoteHost: str("webhook-relay.dev"), Score: 5},
 		},
 		{
 			name: "remote host falls back to the IP when no name is known",
 			mutate: func(ev *event.Event) {
-				ev.Net = &event.Net{RemoteIP: "203.0.113.47"}
+				ev.Net = &event.Net{RemoteIP: remoteIP}
 			},
-			want: indexedRow{RemoteHost: str("203.0.113.47"), Score: 5},
+			want: indexedRow{RemoteHost: str(remoteIP), Score: 5},
+		},
+		{
+			name: "remote host is the IP when only the client's server name is known",
+			mutate: func(ev *event.Event) {
+				ev.Net = &event.Net{RemoteIP: remoteIP, TLSSNI: "sni.dev"}
+			},
+			want: indexedRow{RemoteHost: str(remoteIP), Score: 5},
 		},
 	}
 }

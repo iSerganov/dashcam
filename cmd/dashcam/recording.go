@@ -48,6 +48,8 @@ func (a *app) recording() recordingView {
 		v.State, v.Reason = stateDegraded, "eslogger has no Full Disk Access"
 	case f.Collector.State != string(eslogger.StateRunning):
 		v.State, v.Reason = stateDegraded, "eslogger is "+f.Collector.State
+	case f.Network != nil && f.Network.State == health.NetworkDegraded:
+		v.State, v.Reason = stateDegraded, "network: "+strings.Join(f.Network.Problems, "; ")
 	}
 	return v
 }
@@ -70,10 +72,23 @@ func (a *app) recordingFields(v recordingView) []field {
 		field{"Agent filter", []string{fmt.Sprintf("kept %s, dropped %s, tracking %d processes",
 			thousands64(f.Filter.Kept), thousands64(f.Filter.Dropped), f.Filter.Tracked)}},
 	)
+	if n := f.Network; n != nil {
+		fields = append(fields, field{"Network", []string{networkLine(n)}})
+	}
 	if len(c.Missing) > 0 {
 		fields = append(fields, field{"Not on this macOS", []string{strings.Join(c.Missing, ", ")}})
 	}
 	return fields
+}
+
+// networkLine sums up network recording: off, or the flows followed and the parts running.
+func networkLine(n *health.Network) string {
+	if n.State == health.NetworkOff {
+		return "off"
+	}
+	return fmt.Sprintf("%s: %d flows open, %s connects, %s over the cap, %s untracked, nettop restarts: %d, DNS on %d interfaces, %s names",
+		n.State, n.Flows, thousands64(n.Connects), thousands64(n.Dropped), thousands64(n.Untracked),
+		n.NettopRestarts, n.DNSInterfaces, thousands(n.Names))
 }
 
 // storeRetention is the retention dashcamd applies, from its health file, or the default when

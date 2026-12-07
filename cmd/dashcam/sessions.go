@@ -79,6 +79,7 @@ type sessionView struct {
 	Started    time.Time         `json:"started"`
 	Ended      time.Time         `json:"ended,omitzero"`
 	Events     event.LevelCounts `json:"events"`
+	Net        event.NetTotals   `json:"net"`
 	WorstScore int               `json:"worst_score"`
 	WorstLevel event.Level       `json:"worst_level"`
 }
@@ -86,7 +87,7 @@ type sessionView struct {
 func newSessionView(s event.SessionRecord) sessionView {
 	return sessionView{
 		ID: s.ID, Agent: s.Agent, Models: s.Models, Workspace: s.Workspace,
-		Started: s.Started, Ended: s.Ended, Events: s.Events,
+		Started: s.Started, Ended: s.Ended, Events: s.Events, Net: s.Net,
 		WorstScore: s.WorstScore, WorstLevel: event.LevelOf(s.WorstScore),
 	}
 }
@@ -99,7 +100,7 @@ func (a *app) sessionTable(list []event.SessionRecord) *table {
 	layout := a.timeLayout(starts, "15:04")
 	t := &table{cols: []column{
 		{name: "SESSION"}, {name: colAgent}, {name: colModel}, {name: "WORKSPACE"},
-		{name: "START"}, {name: "EVENTS", right: true}, {name: "WORST"},
+		{name: "START"}, {name: "EVENTS", right: true}, {name: "NET"}, {name: "WORST"},
 	}}
 	for _, s := range list {
 		level := event.LevelOf(s.WorstScore)
@@ -114,10 +115,23 @@ func (a *app) sessionTable(list []event.SessionRecord) *table {
 			{text: a.tilde(s.Workspace)},
 			{text: s.Started.In(a.loc).Format(layout)},
 			{text: thousands(s.Events.Total)},
+			{text: netTotals(s.Net)},
 			{text: worst, color: levelColor[level]},
 		})
 	}
 	return t
+}
+
+// netTotals sums up a session's network use, or "-" when it reached no host.
+func netTotals(n event.NetTotals) string {
+	if n.Hosts == 0 && n.BytesOut == 0 && n.BytesIn == 0 {
+		return "-"
+	}
+	hosts := "hosts"
+	if n.Hosts == 1 {
+		hosts = "host"
+	}
+	return fmt.Sprintf("%d %s ↑%s ↓%s", n.Hosts, hosts, byteSize(n.BytesOut), byteSize(n.BytesIn))
 }
 
 // modelName names the session's latest model, or only its provider in brackets when that is all

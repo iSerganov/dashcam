@@ -4,7 +4,9 @@ package proctree
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -225,14 +227,27 @@ func (t *Tree) Keep(rec *eslogger.Record) (Attribution, bool) {
 		return Attribution{}, false
 	}
 	t.kept++
-	attribution := Attribution{
-		SessionID: m.sess.id, Agent: m.sess.agent, AgentPID: m.sess.agentPID,
-		Lineage: append([]string{entry(m.name, p.PID)}, m.up...),
-	}
+	attribution := m.attribution(p.PID)
 	if rec.Event.Kind == event.KindProcExit {
 		t.forget(p.PID)
 	}
 	return attribution, true
+}
+
+// Lookup returns the attribution of the tracked process pid, created at start, and false when
+// the tree does not track it or tracks another process under that PID. It changes nothing, so the
+// network poller can ask about the processes it saw.
+func (t *Tree) Lookup(pid int, start time.Time) (Attribution, bool) {
+	m := t.members[pid]
+	if m == nil || !m.heldBy(start) {
+		return Attribution{}, false
+	}
+	return m.attribution(pid), true
+}
+
+// PIDs returns the PIDs of the tracked processes, in ascending order.
+func (t *Tree) PIDs() []int {
+	return slices.Sorted(maps.Keys(t.members))
 }
 
 // Changes returns the sessions opened and closed since the last call, in order, and forgets them.
@@ -339,6 +354,13 @@ func (m *member) heldBy(start time.Time) bool {
 		return start.Sub(m.start).Abs() < startTolerance
 	default:
 		return !start.After(m.since)
+	}
+}
+
+func (m *member) attribution(pid int) Attribution {
+	return Attribution{
+		SessionID: m.sess.id, Agent: m.sess.agent, AgentPID: m.sess.agentPID,
+		Lineage: append([]string{entry(m.name, pid)}, m.up...),
 	}
 }
 

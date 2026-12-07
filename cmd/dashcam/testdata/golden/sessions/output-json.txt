@@ -23,6 +23,11 @@
       "LOW": 40,
       "INFO": 269
     },
+    "net": {
+      "hosts": 3,
+      "bytes_out": 2700,
+      "bytes_in": 9000
+    },
     "worst_score": 97,
     "worst_level": "CRITICAL"
   },
@@ -51,6 +56,11 @@
       "LOW": 12,
       "INFO": 830
     },
+    "net": {
+      "hosts": 2,
+      "bytes_out": 8000,
+      "bytes_in": 60000
+    },
     "worst_score": 31,
     "worst_level": "LOW"
   },
@@ -78,6 +88,11 @@
       "MEDIUM": 2,
       "LOW": 30,
       "INFO": 1172
+    },
+    "net": {
+      "hosts": 6,
+      "bytes_out": 30000,
+      "bytes_in": 900000
     },
     "worst_score": 44,
     "worst_level": "MEDIUM"

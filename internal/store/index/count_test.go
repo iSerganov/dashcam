@@ -114,6 +114,7 @@ func sessionFixture() []event.SessionRecord {
 			Models:    []event.Model{{Provider: providerOpenAI, Name: modelCodex, Source: "session_file"}},
 			Workspace: "/Users/dev/work/app", Started: ts.Add(-time.Hour), Ended: ts.Add(-30 * time.Minute),
 			WorstScore: 65, Events: event.LevelCounts{Total: 4, High: 1, Info: 3},
+			Net: event.NetTotals{Hosts: 2, BytesOut: 1024, BytesIn: 4096},
 		},
 		{
 			RecordType: event.RecordTypeSession, ID: "s_running", Agent: event.Agent{Name: agentClaude},

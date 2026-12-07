@@ -56,6 +56,12 @@ func (w *Writer) Append(ctx context.Context, recs ...chain.Record) error {
 	return w.append(ctx, recs...)
 }
 
+// Hosts returns up to limit of the distinct hosts the stored network events reached, so that
+// dashcamd knows which hosts are not new.
+func (w *Writer) Hosts(ctx context.Context, limit int) ([]string, error) {
+	return w.ix.Hosts(ctx, limit)
+}
+
 // Close closes the index and the segments, and releases the store.
 func (w *Writer) Close() error {
 	return errors.Join(w.ix.Close(), w.segments.Close())

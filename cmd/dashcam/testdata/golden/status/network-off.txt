@@ -1,0 +1,12 @@
+Data folder        DATA
+Events             20, from 2026-11-25 08:31:10 UTC-8 to 2026-11-27 02:12:00 UTC-8
+Sessions           7
+Disk use           95.7 KiB
+Chain head         sha256:1544de2e65844758157f5eb9235e65a1e94905d133643f282181cfc2dba020a9
+Last retention     none yet
+Recording          recording
+dashcamd           pid 4242, started 2026-11-27 03:00:00 UTC-8
+eslogger           812.4 events/s, 200,000 events, 0 decode errors, 12 dropped by macOS, restarts: 1
+Agent filter       kept 70,000, dropped 130,000, tracking 9 processes
+Network            off
+Not on this macOS  kextload

@@ -1,7 +1,7 @@
 Data folder     DATA
 Events          20, from 2026-11-25 08:31:10 UTC-8 to 2026-11-27 02:12:00 UTC-8
 Sessions        7
-Disk use        90.9 KiB
+Disk use        94.9 KiB
 Chain head      sha256:1544de2e65844758157f5eb9235e65a1e94905d133643f282181cfc2dba020a9
 Last retention  none yet
 Recording       stopped: dashcamd has not run on this store

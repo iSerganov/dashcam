@@ -1,6 +1,6 @@
 // Command dashcamd is the Dashcam daemon: it records what AI coding agents do on this machine.
 // On macOS it runs eslogger, keeps the events of agent process trees and writes them to the
-// store, until it receives SIGINT or SIGTERM. Linux has no collector yet.
+// store, with the network flows of those trees, until it receives SIGINT or SIGTERM. Linux has no collector yet.
 package main
 
 import (
@@ -26,6 +26,8 @@ var defaultAgents = []string{"claude", "codex", "gemini", "cursor-agent", "grok"
 type config struct {
 	dataDir   string
 	eslogger  string
+	nettop    string
+	noNetwork bool
 	agents    []string
 	retention store.Retention
 	timing    timing
@@ -59,6 +61,7 @@ func start(args []string, logger *slog.Logger) int {
 	r := &recorder{
 		cfg:     cfg,
 		src:     src,
+		net:     networkSources(cfg, logger),
 		running: running,
 		logger:  logger,
 		now:     time.Now,
@@ -78,6 +81,8 @@ func parseFlags(args []string) (config, error) {
 	fs := flag.NewFlagSet("dashcamd", flag.ContinueOnError)
 	fs.StringVar(&cfg.dataDir, "data-dir", store.DefaultDataDir, "folder that holds the store")
 	fs.StringVar(&cfg.eslogger, "eslogger", "", "eslogger binary to run on macOS (default /usr/bin/eslogger)")
+	fs.StringVar(&cfg.nettop, "nettop", "", "nettop binary to run on macOS (default /usr/bin/nettop)")
+	fs.BoolVar(&cfg.noNetwork, "no-network", false, "do not record network flows")
 	agents := fs.String("agents", strings.Join(defaultAgents, ","), "comma-separated command names of the agents to record")
 	days := fs.Int("retention-days", 14, "days of events to keep")
 	fs.Func("retention-size", "most disk space the store may use, such as 500MiB (default 20GiB)", func(v string) error {

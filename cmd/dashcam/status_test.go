@@ -60,6 +60,10 @@ func (s *StatusSuite) TestStatusMatchesItsGoldens() {
 			golden: "status/degraded-while-eslogger-restarts",
 			health: dashcamdHealth(eslogger.StateRestarting, testNow.Add(-5*time.Second), time.Time{}),
 		},
+		{golden: "status/network-recording", health: withNetwork(health.NetworkRecording)},
+		{golden: "status/degraded-without-dns-capture", health: withNetwork(health.NetworkDegraded,
+			"DNS capture is unavailable (no permission to open /dev/bpf: dashcamd must run as root), so hosts are named only by address")},
+		{golden: "status/network-off", health: withNetwork(health.NetworkOff)},
 		{
 			golden: "status/stopped-when-the-health-file-is-stale",
 			health: dashcamdHealth(eslogger.StateRunning, testNow.Add(-2*time.Minute), time.Time{}),
@@ -162,6 +166,16 @@ func dashcamdHealth(state eslogger.State, written, stopped time.Time) *health.Fi
 		Filter:    health.Filter{Kept: 70000, Dropped: 130000, Tracked: 9},
 		Retention: health.RetentionOf(store.DefaultRetention),
 	}
+}
+
+// withNetwork is a running dashcamd's health file with network recording in state.
+func withNetwork(state string, problems ...string) *health.File {
+	f := dashcamdHealth(eslogger.StateRunning, testNow.Add(-5*time.Second), time.Time{})
+	f.Network = &health.Network{
+		State: state, Problems: problems, Flows: 3, Connects: 1250, Dropped: 40, NettopRestarts: 1,
+		DNSInterfaces: 2, Names: 310,
+	}
+	return f
 }
 
 func oneDayRetention() *health.File {

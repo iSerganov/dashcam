@@ -126,12 +126,22 @@ type Net struct {
 	DurationMS int64     `json:"duration_ms,omitempty"`
 	// FirstSeen is true when the remote host was never contacted before on this machine.
 	FirstSeen bool `json:"first_seen,omitempty"`
-	// LocalPort is the port a net.listen event listens on.
+	// LocalPort is the port a net.listen event listens on, or the local end of a flow. With the
+	// PID, the remote end and Started it tells two flows to one host apart.
 	LocalPort int `json:"local_port,omitempty"`
 	// BytesPartial is true when the byte counts are a lower bound: they come from sampling, which
 	// misses what a flow sent after its last sample, and counts nothing for UDP. Counts of a net.send
 	// are totals since the flow's net.connect, not since the previous net.send.
 	BytesPartial bool `json:"bytes_partial,omitempty"`
+}
+
+// Host names the remote host of a flow: its DNS name, else its address. The TLS server name is
+// left out, since the client chooses it and could claim any host.
+func (n *Net) Host() string {
+	if n.DNSName != "" {
+		return n.DNSName
+	}
+	return n.RemoteIP
 }
 
 // Intent is the agent tool call that explains an event.

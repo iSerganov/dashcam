@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   ended_at      INTEGER,
   worst_score   INTEGER,
   counts        TEXT,
+  net           TEXT,
   segment       TEXT NOT NULL
 );
 
@@ -50,3 +51,4 @@ CREATE INDEX IF NOT EXISTS events_by_agent         ON events(agent, level, ts);
 CREATE INDEX IF NOT EXISTS events_by_model         ON events(provider, model, level, ts);
 CREATE INDEX IF NOT EXISTS events_by_level         ON events(level, score, ts);
 CREATE INDEX IF NOT EXISTS events_by_path          ON events(path);
+CREATE INDEX IF NOT EXISTS events_by_host          ON events(remote_host) WHERE remote_host IS NOT NULL;

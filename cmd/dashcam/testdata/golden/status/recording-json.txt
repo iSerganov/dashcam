@@ -4,7 +4,7 @@
   "sessions": 7,
   "oldest": "2026-11-25T16:31:10Z",
   "newest": "2026-11-27T10:12:00Z",
-  "disk_bytes": 93689,
+  "disk_bytes": 97785,
   "chain_head": "sha256:1544de2e65844758157f5eb9235e65a1e94905d133643f282181cfc2dba020a9",
   "latest_retention": null,
   "recording": {

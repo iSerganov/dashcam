@@ -207,19 +207,46 @@ func (e env) what(ev *event.Event) string {
 		}
 		return e.tilde(ev.File.Path)
 	case ev.Net != nil && strings.HasPrefix(string(ev.Kind), "net."):
-		n := ev.Net
-		remote := cmp.Or(n.DNSName, n.TLSSNI, net.JoinHostPort(n.RemoteIP, strconv.Itoa(n.RemotePort)))
-		s := byteSize(n.BytesOut) + " → " + remote
-		if n.FirstSeen {
-			s += " · first seen"
-		}
-		return s
+		return netDigest(ev.Kind, ev.Net)
 	}
 	args := strings.Join(ev.Proc.Args, " ")
 	if args == "" {
 		args = e.tilde(ev.Proc.Exe)
 	}
 	return cutMiddle(args, maxArgsWidth)
+}
+
+// netDigest describes a flow: where it goes for a net.connect, with its bytes sent and received
+// and its duration for a net.send, and the port for a net.listen.
+func netDigest(kind event.Kind, n *event.Net) string {
+	if kind == event.KindNetListen {
+		return "listening on " + n.Proto + " port " + strconv.Itoa(n.LocalPort)
+	}
+	s := "→ " + cmp.Or(n.DNSName, net.JoinHostPort(n.RemoteIP, strconv.Itoa(n.RemotePort)))
+	if n.DNSName == "" && n.TLSSNI != "" {
+		// The client chose this name, so it is shown as a claim beside the address.
+		s += " (SNI " + n.TLSSNI + ")"
+	}
+	if kind != event.KindNetConnect {
+		s = "↑" + byteSize(n.BytesOut) + " ↓" + byteSize(n.BytesIn) + " " + s
+		if n.DurationMS > 0 {
+			s += " · " + flowDuration(n.DurationMS)
+		}
+	}
+	if n.FirstSeen {
+		s += " · first seen"
+	}
+	return s
+}
+
+// flowDuration writes a duration in seconds with one decimal under a minute, and in whole
+// seconds above, such as 3.2 s or 2m5s.
+func flowDuration(ms int64) string {
+	d := time.Duration(ms) * time.Millisecond
+	if d < time.Minute {
+		return strconv.FormatFloat(d.Seconds(), 'f', 1, 64) + " s"
+	}
+	return d.Round(time.Second).String()
 }
 
 // cutMiddle shortens s to width runes by putting … in place of its middle.

@@ -26,6 +26,8 @@ type File struct {
 	// Stopped is when dashcamd stopped cleanly; zero while it runs, or after it was killed.
 	Stopped   time.Time `json:"stopped,omitzero"`
 	Collector Collector `json:"collector"`
+	// Network is nil when dashcamd ran before network recording existed.
+	Network   *Network  `json:"network,omitempty"`
 	Filter    Filter    `json:"filter"`
 	Retention Retention `json:"retention"`
 	// LastBatch is when events were last written to the store.
@@ -48,6 +50,34 @@ type Collector struct {
 	LastLine time.Time `json:"last_line,omitzero"`
 	// Missing lists the wanted events this macOS does not offer.
 	Missing []string `json:"missing,omitempty"`
+}
+
+// Network states.
+const (
+	NetworkRecording = "recording"
+	NetworkDegraded  = "degraded"
+	// NetworkOff means dashcamd was started with --no-network, or cannot record the network on
+	// this system.
+	NetworkOff = "off"
+)
+
+// Network is the state and the counts of network recording. Nothing in it names a host, an
+// address or a port.
+type Network struct {
+	State string `json:"state"`
+	// Problems says what is missing when the state is degraded.
+	Problems []string `json:"problems,omitempty"`
+	// Flows is how many flows are followed now.
+	Flows    int   `json:"flows"`
+	Connects int64 `json:"connects"`
+	// Dropped counts the net.connect events left out over the per-process cap.
+	Dropped int64 `json:"dropped"`
+	// Untracked counts the sockets seen while the flow table was full.
+	Untracked      int64 `json:"untracked"`
+	NettopRestarts int64 `json:"nettop_restarts"`
+	DNSInterfaces  int   `json:"dns_interfaces"`
+	// Names is how many addresses have a name now.
+	Names int `json:"names"`
 }
 
 // Filter counts the events the agent process-tree filter kept and dropped.

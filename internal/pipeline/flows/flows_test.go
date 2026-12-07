@@ -265,7 +265,8 @@ func (s *FlowsSuite) TestFirstSeen() {
 		{"known address is not", []string{"93.184.216.34"}, flows.Names{}, false},
 		{"unknown DNS name is first seen", []string{"other.test"}, flows.Names{DNS: exampleHost}, true},
 		{"known DNS name is not", []string{exampleHost}, flows.Names{DNS: exampleHost}, false},
-		{"known server name is not", []string{sniHost}, flows.Names{SNI: sniHost}, false},
+		{"a known server name does not make its address known", []string{sniHost}, flows.Names{SNI: sniHost}, true},
+		{"an address with only a server name is known by the address", []string{addr.String()}, flows.Names{SNI: sniHost}, false},
 	}
 	for _, tc := range tests {
 		s.Run(tc.name, func() {

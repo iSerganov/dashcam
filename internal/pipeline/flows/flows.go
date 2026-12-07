@@ -327,7 +327,7 @@ func (t *Tracker) observeFlow(now time.Time, pid int, s Socket, res *Result) {
 		return
 	}
 	t.counts[ck]++
-	ev.Net.FirstSeen = t.firstSeen(f.names, k.remote.Addr())
+	ev.Net.FirstSeen = t.firstSeen(ev.Net.Host())
 	res.Events = append(res.Events, ev)
 }
 
@@ -359,7 +359,7 @@ func (t *Tracker) sendEvent(now time.Time, k flowKey, f *flow) *event.Event {
 func (t *Tracker) netOf(k flowKey, f *flow) *event.Net {
 	return &event.Net{
 		Proto: k.proto, RemoteIP: k.remote.Addr().String(), RemotePort: int(k.remote.Port()),
-		DNSName: f.names.DNS, TLSSNI: f.names.SNI,
+		LocalPort: int(k.local.Port()), DNSName: f.names.DNS, TLSSNI: f.names.SNI,
 	}
 }
 
@@ -370,10 +370,8 @@ func (t *Tracker) names(addr netip.Addr) Names {
 	return t.resolver.Resolve(addr)
 }
 
-// firstSeen reports whether the host behind a flow was never contacted before, and remembers it.
-// The host is named by its DNS name, else its server name, else its address.
-func (t *Tracker) firstSeen(n Names, addr netip.Addr) bool {
-	host := cmp.Or(n.DNS, n.SNI, addr.String())
+// firstSeen reports whether host was never contacted before, and remembers it.
+func (t *Tracker) firstSeen(host string) bool {
 	if _, known := t.hosts[host]; known {
 		return false
 	}
