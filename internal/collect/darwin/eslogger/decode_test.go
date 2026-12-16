@@ -264,11 +264,11 @@ func (s *DecodeSuite) TestFileEventsKeepTheStatOfWhatTheyLeft() {
 		{"a write keeps the stat of the file it wrote", "write", `{"target":` + file + `}`, path, stat},
 		{"a close of a modified file keeps the stat it closed with", esClose, `{"modified":true,"target":` + file + `}`, path, stat},
 		{
-			"a create onto an existing file keeps that file's stat", esCreate,
+			"a create keeps the stat of the file it made, which eslogger reports as existing", esCreate,
 			`{"destination_type":0,"destination":{"existing_file":` + file + `}}`, path, stat,
 		},
 		{
-			"a create of a new name has no stat, even with the folder's", esCreate,
+			"a create given as a new name has no stat, not the folder's", esCreate,
 			`{"destination_type":1,"destination":{"new_path":{"dir":` + file + `,"filename":"b.go"}}}`, path + "/b.go", nil,
 		},
 		{"a delete has no stat, since it is of the file before it went", "unlink", `{"target":` + file + `}`, path, nil},

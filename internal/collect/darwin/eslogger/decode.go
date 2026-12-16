@@ -94,13 +94,13 @@ var decoders = map[string]decodeFunc{
 
 	"open":     decodeOpen,
 	"close":    decodeClose,
-	"write":    decodeWrite,
+	"write":    fileAt(event.KindFileWrite, (*Record).setFileStat),
 	"create":   decodeCreate,
-	"unlink":   fileAt(event.KindFileDelete),
+	"unlink":   fileAt(event.KindFileDelete, (*Record).setFile),
 	"rename":   decodeRename,
-	"setmode":  fileAt(event.KindFileChmod),
-	"setowner": fileAt(event.KindFileChown),
-	"readdir":  fileAt(event.KindFileReaddir),
+	"setmode":  fileAt(event.KindFileChmod, (*Record).setFile),
+	"setowner": fileAt(event.KindFileChown, (*Record).setFile),
+	"readdir":  fileAt(event.KindFileReaddir, (*Record).setFile),
 
 	"sudo":                    userChange(event.KindPrivSudo),
 	"su":                      userChange(event.KindPrivSu),

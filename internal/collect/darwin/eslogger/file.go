@@ -14,8 +14,8 @@ const (
 	flagWrite = 0x2
 )
 
-// fileAt decodes the events whose payload names the file in "target".
-func fileAt(kind event.Kind) decodeFunc {
+// fileAt decodes the events whose payload names the file in "target", and stores it with set.
+func fileAt(kind event.Kind, set func(*Record, event.Kind, string, file) error) decodeFunc {
 	return func(raw json.RawMessage, rec *Record) (bool, error) {
 		p, err := payload[struct {
 			Target file `json:"target"`
@@ -23,7 +23,7 @@ func fileAt(kind event.Kind) decodeFunc {
 		if err != nil {
 			return false, err
 		}
-		return true, rec.setFile(kind, "target.path", p.Target)
+		return true, set(rec, kind, "target.path", p.Target)
 	}
 }
 
@@ -53,16 +53,6 @@ func decodeClose(raw json.RawMessage, rec *Record) (bool, error) {
 		Target   file `json:"target"`
 	}](raw)
 	if err != nil || !p.Modified {
-		return false, err
-	}
-	return true, rec.setFileStat(event.KindFileWrite, "target.path", p.Target)
-}
-
-func decodeWrite(raw json.RawMessage, rec *Record) (bool, error) {
-	p, err := payload[struct {
-		Target file `json:"target"`
-	}](raw)
-	if err != nil {
 		return false, err
 	}
 	return true, rec.setFileStat(event.KindFileWrite, "target.path", p.Target)
@@ -130,7 +120,8 @@ func (rec *Record) setFile(kind event.Kind, field string, f file) error {
 }
 
 // setFileStat is setFile plus the file's stat, for the events whose stat says what the action
-// left: the file opened, written or created.
+// left: the file opened, written or just created. eslogger reports a create after the file
+// exists, as an existing_file, so its stat is of the new file.
 func (rec *Record) setFileStat(kind event.Kind, field string, f file) error {
 	if err := rec.setFile(kind, field, f); err != nil {
 		return err

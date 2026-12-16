@@ -89,6 +89,8 @@ func (a *app) explainFields(ev *event.Event, related []*event.Event) []field {
 		{"Time", []string{ev.Time.In(a.loc).Format(fullTime)}},
 		{"Session", []string{a.sessionLine(ev.Session)}},
 		{"Process", []string{processChain(ev.Proc)}},
+		{"Exit", optional(exitLine(ev.Proc.Exit))},
+		{"File", optional(fileStatLine(ev.File))},
 		{"Intent", []string{a.intentLine(ev.Intent)}},
 		{"Rules", ev.Rules},
 		{"Reasons", ev.Reasons},
@@ -125,6 +127,45 @@ func processChain(p event.Proc) string {
 		links[i] = l
 	}
 	return strings.Join(links, " ← ")
+}
+
+// exitLine shows how a process ended and how long it ran, as "code 3, ran 4.1 s"; "" for none.
+func exitLine(e *event.Exit) string {
+	if e == nil {
+		return ""
+	}
+	var parts []string
+	switch {
+	case e.Code != nil:
+		parts = append(parts, fmt.Sprintf("code %d", *e.Code))
+	case e.Signal != 0:
+		parts = append(parts, fmt.Sprintf("killed by signal %d", e.Signal))
+	}
+	if e.RunMS > 0 {
+		parts = append(parts, "ran "+flowDuration(e.RunMS))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// fileStatLine shows a file's size, permission bits and owner, as "1.4 KiB, mode 0644, uid 501
+// gid 20"; "" when the event has no stat.
+func fileStatLine(f *event.File) string {
+	if f == nil || f.Stat == nil {
+		return ""
+	}
+	st := f.Stat
+	return fmt.Sprintf("%s, mode %04o, uid %d gid %d", byteSize(st.Size), st.Mode&permBits, st.UID, st.GID)
+}
+
+// permBits are the permission, setuid, setgid and sticky bits of st_mode.
+const permBits = 0o7777
+
+// optional is a field's values: none for "", so writeFields leaves the field out.
+func optional(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return []string{s}
 }
 
 func (a *app) intentLine(in *event.Intent) string {

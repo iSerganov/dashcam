@@ -288,6 +288,10 @@ Reasons  Sent 1,342 bytes to webhook-relay.dev, never seen on this Mac
 Related  file.read  ~/.aws/credentials, 3s earlier
 ```
 
+On a `proc.exit`, an `Exit` line shows the exit code, or the signal that killed the process, and
+how long it ran. On a file event that carries the file's stat, a `File` line shows its size,
+permission bits and owner, such as `1.4 KiB, mode 0644, uid 501 gid 20`.
+
 ### Check the store
 
 `dashcam status` reports what the store holds, and whether `dashcamd` is recording into it:
