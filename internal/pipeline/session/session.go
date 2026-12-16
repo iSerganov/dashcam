@@ -134,6 +134,15 @@ func (t *Tracker) Observe(sessionID string, ev *event.Event) {
 	}
 }
 
+// Workspace returns the workspace of the session id: empty when the session is not open, or its
+// workspace is not known yet.
+func (t *Tracker) Workspace(id string) string {
+	if st := t.sessions[id]; st != nil {
+		return st.workspace
+	}
+	return ""
+}
+
 // Due returns the records to write at now: the first of each new session, a fresh one for an open
 // session that changed and was last written a minute ago or more, and the last of each session
 // that ended. A session that ended is forgotten once its last record is returned. The records

@@ -17,6 +17,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/merge"
+	"github.com/iSerganov/dashcam/internal/pipeline/pathclass"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 	"github.com/iSerganov/dashcam/internal/pipeline/session"
 	"github.com/iSerganov/dashcam/internal/pipeline/summary"
@@ -96,6 +97,28 @@ func (s *RecordSuite) TestStoredEventsNameTheirSessionAndLineage() {
 		s.Equal(agent, ev.Session.AgentPID)
 	}
 	s.Equal([]string{"? 201", "claude 200"}, events[2].Proc.Lineage)
+}
+
+func (s *RecordSuite) TestFileEventsGetTheClassOfTheirPathInTheirSession() {
+	secret := rec(event.KindFileRead, event.Proc{PID: child})
+	secret.Event.File.Path = "/Users/dev/.ssh/id_ed25519"
+	r := s.recorder(&fakeSource{recs: []eslogger.Record{
+		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: "/Users/dev/work"}),
+		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
+		rec(event.KindFileWrite, event.Proc{PID: child}),
+		secret,
+	}})
+	r.running = func() ([]proctree.Proc, error) { return nil, nil }
+
+	s.Require().NoError(r.run(context.Background()))
+
+	var classes []event.PathClass
+	for _, ev := range s.stored(r.cfg.dataDir) {
+		if ev.File != nil {
+			classes = append(classes, ev.File.Class)
+		}
+	}
+	s.Equal([]event.PathClass{event.PathWorkspace, event.PathSecret}, classes)
 }
 
 func (s *RecordSuite) TestWritesASessionRecordPerSessionWhenItStops() {
@@ -202,6 +225,7 @@ func (s *RecordSuite) TestAClosingSessionReleasesItsHeldReadsBeforeTheClosingEve
 	r.sessions = session.New(maxSessionPaths)
 	r.merger = merge.New(merge.DefaultWindow)
 	r.summaries = summary.New()
+	r.classes = pathclass.New()
 	exec := rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe})
 	held := rec(event.KindFileRead, event.Proc{PID: agent})
 	exit := rec(event.KindProcExit, event.Proc{PID: agent})

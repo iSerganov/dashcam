@@ -14,6 +14,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/merge"
+	"github.com/iSerganov/dashcam/internal/pipeline/pathclass"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 	"github.com/iSerganov/dashcam/internal/pipeline/session"
 	"github.com/iSerganov/dashcam/internal/pipeline/summary"
@@ -62,6 +63,7 @@ type recorder struct {
 	sessions  *session.Tracker
 	merger    *merge.Merger
 	summaries *summary.Tracker
+	classes   *pathclass.Classifier
 	entropy   *ulid.MonotonicEntropy
 	restarts  int64
 	netState  netState
@@ -80,6 +82,7 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	r.sessions = session.New(maxSessionPaths)
 	r.merger = merge.New(merge.DefaultWindow)
 	r.summaries = summary.New()
+	r.classes = pathclass.New()
 	r.entropy = ulid.Monotonic(rand.Reader, 0)
 	r.started = r.now()
 	r.health(ctx, false)
@@ -163,6 +166,9 @@ func (r *recorder) attribute(rec *eslogger.Record) []*event.Event {
 		ev := &rec.Event
 		ev.Session = &event.Session{ID: att.SessionID, Agent: att.Agent, AgentPID: att.AgentPID}
 		ev.Proc.Lineage = att.Lineage
+		if ev.File != nil {
+			ev.File.Class = r.classes.Classify(ev.File.Path, r.sessions.Workspace(att.SessionID))
+		}
 		ready = r.store(rec, ev)
 	}
 	var closing, flowEvents []*event.Event
