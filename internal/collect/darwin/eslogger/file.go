@@ -42,7 +42,7 @@ func decodeOpen(raw json.RawMessage, rec *Record) (bool, error) {
 		kind = event.KindFileRead
 	}
 	rec.Directory = p.File.isDir()
-	return true, rec.setFile(kind, "file.path", p.File)
+	return true, rec.setFileStat(kind, "file.path", p.File)
 }
 
 // decodeClose stores only the close of a modified file. An unmodified close is most of
@@ -55,7 +55,17 @@ func decodeClose(raw json.RawMessage, rec *Record) (bool, error) {
 	if err != nil || !p.Modified {
 		return false, err
 	}
-	return true, rec.setFile(event.KindFileWrite, "target.path", p.Target)
+	return true, rec.setFileStat(event.KindFileWrite, "target.path", p.Target)
+}
+
+func decodeWrite(raw json.RawMessage, rec *Record) (bool, error) {
+	p, err := payload[struct {
+		Target file `json:"target"`
+	}](raw)
+	if err != nil {
+		return false, err
+	}
+	return true, rec.setFileStat(event.KindFileWrite, "target.path", p.Target)
 }
 
 func decodeCreate(raw json.RawMessage, rec *Record) (bool, error) {
@@ -65,7 +75,7 @@ func decodeCreate(raw json.RawMessage, rec *Record) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return true, rec.setFile(event.KindFileCreate, "destination", p.Destination.file())
+	return true, rec.setFileStat(event.KindFileCreate, "destination", p.Destination.file())
 }
 
 func decodeRename(raw json.RawMessage, rec *Record) (bool, error) {
@@ -116,5 +126,15 @@ func (rec *Record) setFile(kind event.Kind, field string, f file) error {
 	}
 	rec.Event.Kind = kind
 	rec.Event.File = &event.File{Path: f.Path, PathTruncated: f.Truncated}
+	return nil
+}
+
+// setFileStat is setFile plus the file's stat, for the events whose stat says what the action
+// left: the file opened, written or created.
+func (rec *Record) setFileStat(kind event.Kind, field string, f file) error {
+	if err := rec.setFile(kind, field, f); err != nil {
+		return err
+	}
+	rec.Event.File.Stat = f.stat()
 	return nil
 }

@@ -33,6 +33,9 @@ func (s *GoldenSuite) TestEventRecordsRoundTrip() {
 		{"sudo to root keeps who became whom and the command", "event_priv_sudo.json"},
 		{"task access keeps the target process apart from the actor", "event_os_task_access.json"},
 		{"write to a path the OS cut short keeps the truncation flag", "event_file_write_truncated.json"},
+		{"write keeps the file's size, mode and owner", "event_file_write_stat.json"},
+		{"exit of a process keeps its code and run time", "event_proc_exit.json"},
+		{"exit of a process a signal killed keeps the signal and no code", "event_proc_exit_signal.json"},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {

@@ -24,6 +24,13 @@ func TestDecodeSuite(t *testing.T) {
 const testProcess = `{"audit_token":{"pid":4100,"pidversion":77,"euid":501},"ppid":4000,` +
 	`"executable":{"path":"/Users/dev/.local/bin/claude"},"signing_id":"com.example.claude","team_id":"Q7X2ZK4M9P"}`
 
+// The eslogger event names the file cases use.
+const (
+	esOpen   = "open"
+	esClose  = "close"
+	esCreate = "create"
+)
+
 // testProc is testProcess as the decoder stores it.
 var testProc = event.Proc{
 	PID: 4100, PPID: 4000, Exe: "/Users/dev/.local/bin/claude",
@@ -47,12 +54,58 @@ func (s *DecodeSuite) TestEnvelopeFillsTheEventAndRecord() {
 			Time:       time.Date(2026, 11, 28, 19, 52, 18, 872082834, time.UTC),
 			Source:     Source,
 			Kind:       event.KindProcExit,
-			Proc:       testProc,
+			Proc:       procExited(0),
 			Level:      event.LevelInfo,
 		},
 		Seq:        1219,
 		PIDVersion: 77,
 	}, rec)
+}
+
+// procExited is testProc with an exit of the given code and no run time.
+func procExited(code int) event.Proc {
+	p := testProc
+	p.Exit = &event.Exit{Code: &code}
+	return p
+}
+
+func (s *DecodeSuite) TestExitStatusIsACodeOrASignal() {
+	withStart := func(payload string) []byte {
+		return bytes.Replace(line("exit", payload), []byte(`"ppid":4000,`),
+			[]byte(`"ppid":4000,"start_time":"2026-11-28T19:52:14.372082834Z",`), 1)
+	}
+	code := func(c int) *int { return &c }
+	cases := []struct {
+		name     string
+		line     []byte
+		wantExit *event.Exit
+	}{
+		{name: "exit 0 is code 0", line: line("exit", `{"stat":0}`), wantExit: &event.Exit{Code: code(0)}},
+		{name: "exit 3 is code 3", line: line("exit", `{"stat":768}`), wantExit: &event.Exit{Code: code(3)}},
+		{name: "exit 255 is code 255", line: line("exit", `{"stat":65280}`), wantExit: &event.Exit{Code: code(255)}},
+		{name: "killed by signal 9 has the signal and no code", line: line("exit", `{"stat":9}`), wantExit: &event.Exit{Signal: 9}},
+		{name: "killed by signal 6 with a core dump has the signal", line: line("exit", `{"stat":134}`), wantExit: &event.Exit{Signal: 6}},
+		{name: "no stat gives no exit", line: line("exit", `{}`)},
+		{
+			name:     "a known start gives the run time to the millisecond",
+			line:     withStart(`{"stat":0}`),
+			wantExit: &event.Exit{Code: code(0), RunMS: 4500},
+		},
+		{
+			name:     "a known start and no stat give the run time alone",
+			line:     withStart(`{}`),
+			wantExit: &event.Exit{RunMS: 4500},
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			rec, stored, err := Decode(c.line)
+			s.Require().NoError(err)
+			s.Require().True(stored)
+			s.Equal(event.KindProcExit, rec.Event.Kind)
+			s.Equal(c.wantExit, rec.Event.Proc.Exit)
+		})
+	}
 }
 
 func (s *DecodeSuite) TestTheStartTimeIsTheActingProcessesOwn() {
@@ -164,7 +217,7 @@ func (s *DecodeSuite) TestOpenAndCloseEvents() {
 	s.runFileCases([]fileCase{
 		{
 			name:       "open for reading only is a read",
-			event:      "open",
+			event:      esOpen,
 			payload:    `{"fflag":1048577,"file":{"path":"/Users/dev/.aws/credentials"}}`,
 			wantStored: true,
 			wantKind:   event.KindFileRead,
@@ -172,7 +225,7 @@ func (s *DecodeSuite) TestOpenAndCloseEvents() {
 		},
 		{
 			name:       "open for writing is an open",
-			event:      "open",
+			event:      esOpen,
 			payload:    `{"fflag":3,"file":{"path":"/Users/dev/work/main.go"}}`,
 			wantStored: true,
 			wantKind:   event.KindFileOpen,
@@ -180,7 +233,7 @@ func (s *DecodeSuite) TestOpenAndCloseEvents() {
 		},
 		{
 			name:       "close of a modified file is a write",
-			event:      "close",
+			event:      esClose,
 			payload:    `{"modified":true,"target":{"path":"/Users/dev/work/main.go"}}`,
 			wantStored: true,
 			wantKind:   event.KindFileWrite,
@@ -188,10 +241,51 @@ func (s *DecodeSuite) TestOpenAndCloseEvents() {
 		},
 		{
 			name:    "close of an unmodified file is not stored",
-			event:   "close",
+			event:   esClose,
 			payload: `{"modified":false,"target":{"path":"/Users/dev/work/main.go"}}`,
 		},
 	})
+}
+
+func (s *DecodeSuite) TestFileEventsKeepTheStatOfWhatTheyLeft() {
+	const (
+		path = "/Users/dev/work/a.go"
+		file = `{"path":"` + path + `","stat":{"st_size":1432,"st_mode":33188,"st_uid":501,"st_gid":20,"st_ino":0}}`
+	)
+	stat := &event.FileStat{Size: 1432, Mode: 33188, UID: 501, GID: 20}
+	cases := []struct {
+		name           string
+		event, payload string
+		wantPath       string
+		wantStat       *event.FileStat
+	}{
+		{"a read keeps the stat of the file it opened", esOpen, `{"fflag":1,"file":` + file + `}`, path, stat},
+		{"an open for writing keeps the stat of the file it opened", esOpen, `{"fflag":3,"file":` + file + `}`, path, stat},
+		{"a write keeps the stat of the file it wrote", "write", `{"target":` + file + `}`, path, stat},
+		{"a close of a modified file keeps the stat it closed with", esClose, `{"modified":true,"target":` + file + `}`, path, stat},
+		{
+			"a create onto an existing file keeps that file's stat", esCreate,
+			`{"destination_type":0,"destination":{"existing_file":` + file + `}}`, path, stat,
+		},
+		{
+			"a create of a new name has no stat, even with the folder's", esCreate,
+			`{"destination_type":1,"destination":{"new_path":{"dir":` + file + `,"filename":"b.go"}}}`, path + "/b.go", nil,
+		},
+		{"a delete has no stat, since it is of the file before it went", "unlink", `{"target":` + file + `}`, path, nil},
+		{
+			"a root-owned empty file keeps its zero size and owner", esOpen,
+			`{"fflag":1,"file":{"path":"/private/etc/hosts","stat":{"st_size":0,"st_mode":33188,"st_uid":0,"st_gid":0}}}`,
+			"/private/etc/hosts", &event.FileStat{Mode: 33188},
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			rec, stored, err := Decode(line(c.event, c.payload))
+			s.Require().NoError(err)
+			s.Require().True(stored)
+			s.Equal(&event.File{Path: c.wantPath, Stat: c.wantStat}, rec.Event.File)
+		})
+	}
 }
 
 func (s *DecodeSuite) TestOnlyAnOpenOfAFolderIsMarkedAsADirectory() {
@@ -207,7 +301,7 @@ func (s *DecodeSuite) TestOnlyAnOpenOfAFolderIsMarkedAsADirectory() {
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
-			rec, stored, err := Decode(line("open", c.payload))
+			rec, stored, err := Decode(line(esOpen, c.payload))
 			s.Require().NoError(err)
 			s.True(stored)
 			s.Equal(c.directory, rec.Directory)
@@ -219,7 +313,7 @@ func (s *DecodeSuite) TestEventsOntoANewName() {
 	s.runFileCases([]fileCase{
 		{
 			name:       "create of a new name joins the folder and the file name",
-			event:      "create",
+			event:      esCreate,
 			payload:    `{"destination_type":1,"destination":{"new_path":{"dir":{"path":"/Users/dev/work"},"filename":"new.go","mode":420}}}`,
 			wantStored: true,
 			wantKind:   event.KindFileCreate,
@@ -337,7 +431,7 @@ func (s *DecodeSuite) TestTruncatedPathsAreStoredAndFlagged() {
 		},
 		{
 			name:  "create in a truncated folder flags the joined path",
-			event: "create",
+			event: esCreate,
 			payload: `{"destination_type":1,"destination":{"new_path":` +
 				`{"dir":{"path":"/Users/dev/work/a","path_truncated":true},"filename":"new.go"}}}`,
 			wantStored: true,
@@ -381,11 +475,11 @@ func (s *DecodeSuite) TestFieldsThatDoNotFitAreFieldErrors() {
 	var typeErr *json.UnmarshalTypeError
 	var fieldErr *FieldError
 	s.runErrorCases([]errorCase{
-		{name: "a payload field of the wrong type", line: line("open", `{"fflag":"r","file":{"path":"/x"}}`), wantAs: &typeErr},
+		{name: "a payload field of the wrong type", line: line(esOpen, `{"fflag":"r","file":{"path":"/x"}}`), wantAs: &typeErr},
 		{name: "a process field of the wrong type", line: []byte(`{"time":"2026-11-28T19:52:18Z","process":{"audit_token":{"pid":"4100"}},"event":{"exit":{}}}`), wantAs: &fieldErr},
 		{name: "a time that does not parse", line: fmt.Appendf(nil, `{"time":"yesterday","process":%s,"event":{"exit":{}}}`, testProcess), wantAs: &fieldErr},
 		{name: "a file event with no path", line: line("unlink", `{"target":{}}`), wantAs: &fieldErr},
-		{name: "a create with no destination", line: line("create", `{"destination":{}}`), wantAs: &fieldErr},
+		{name: "a create with no destination", line: line(esCreate, `{"destination":{}}`), wantAs: &fieldErr},
 		{name: "an exec with no target", line: line("exec", `{"args":["git"]}`), wantAs: &fieldErr},
 		{name: "a setuid with no uid", line: line("setuid", `{}`), wantAs: &fieldErr},
 		{name: "a task access with no target", line: line("get_task", `{"type":1}`), wantAs: &fieldErr},

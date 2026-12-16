@@ -1,0 +1,21 @@
+{
+  "record_type": "event",
+  "id": "01JDX7QB4E6G8J0L2N4Q6S8U0W",
+  "time": "2026-11-27T10:07:46.5-08:00",
+  "host": "dev-mac",
+  "source": "darwin.eslogger",
+  "kind": "proc.exit",
+  "session": {"id": "s_01JDX7F2A0V2W4X6Y8Z0A2B4C6"},
+  "proc": {
+    "pid": 50162,
+    "ppid": 50140,
+    "exe": "/bin/sleep",
+    "uid": 501,
+    "exit": {"signal": 9, "run_ms": 30005}
+  },
+  "intent": null,
+  "score": 0,
+  "level": "INFO",
+  "prev_hash": "sha256:c7d3",
+  "hash": "sha256:d8e4"
+}

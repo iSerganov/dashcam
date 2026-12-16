@@ -89,6 +89,17 @@ type Proc struct {
 	UID  int      `json:"uid,omitempty"`
 	// Lineage lists the process and its ancestors up to the agent, as "name pid".
 	Lineage []string `json:"lineage,omitempty"`
+	// Exit is how the process ended, set on proc.exit only.
+	Exit *Exit `json:"exit,omitempty"`
+}
+
+// Exit is how a process ended: an exit code, or the signal that killed it.
+type Exit struct {
+	// Code is nil when a signal ended the process, or when the OS gave no status.
+	Code   *int `json:"code,omitempty"`
+	Signal int  `json:"signal,omitempty"`
+	// RunMS is how long the process ran, from its start to its exit; 0 when its start is unknown.
+	RunMS int64 `json:"run_ms,omitempty"`
 }
 
 // File is the file or folder an action touched.
@@ -100,6 +111,18 @@ type File struct {
 	// PathTruncated is true when the OS reported only the start of Path or OldPath, because
 	// the full path was longer than it reports.
 	PathTruncated bool `json:"path_truncated,omitempty"`
+	// Stat is the file's metadata as the OS reported it with the event; nil when it gave none.
+	Stat *FileStat `json:"stat,omitempty"`
+}
+
+// FileStat is a file's size, mode and owner at the time of an event. For a write, it is the
+// file after the write; for a read, the file when it was opened.
+type FileStat struct {
+	Size int64 `json:"size"`
+	// Mode is st_mode of stat(2): the file type and permission bits.
+	Mode uint32 `json:"mode"`
+	UID  int    `json:"uid"`
+	GID  int    `json:"gid"`
 }
 
 // Priv is a change of user by sudo, su or setuid. A UID is nil when the event did not carry
