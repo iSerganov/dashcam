@@ -117,3 +117,49 @@ func (s *ExplainSuite) TestProcessChainNamesEachAncestorWithItsPID() {
 		})
 	}
 }
+
+func (s *ExplainSuite) TestExitLineSaysTheCodeOrSignalAndRunTime() {
+	code := func(c int) *int { return &c }
+	cases := []struct {
+		name string
+		exit *event.Exit
+		want string
+	}{
+		{name: "no exit", want: ""},
+		{name: "a code and a run time", exit: &event.Exit{Code: code(3), RunMS: 4120}, want: "code 3, ran 4.1 s"},
+		{name: "code 0 is shown", exit: &event.Exit{Code: code(0)}, want: "code 0"},
+		{name: "a signal and a long run", exit: &event.Exit{Signal: 9, RunMS: 125000}, want: "killed by signal 9, ran 2m5s"},
+		{name: "a run time alone", exit: &event.Exit{RunMS: 500}, want: "ran 0.5 s"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, exitLine(c.exit))
+		})
+	}
+}
+
+func (s *ExplainSuite) TestFileStatLineSaysSizeModeAndOwner() {
+	cases := []struct {
+		name string
+		file *event.File
+		want string
+	}{
+		{name: "no file", want: ""},
+		{name: "a file with no stat", file: &event.File{Path: "/x"}, want: ""},
+		{
+			name: "a regular file drops the type bits from its mode",
+			file: &event.File{Stat: &event.FileStat{Size: 1432, Mode: 0o100644, UID: 501, GID: 20}},
+			want: "1.4 KiB, mode 0644, uid 501 gid 20",
+		},
+		{
+			name: "an empty root-owned setuid file keeps its zeros and the setuid bit",
+			file: &event.File{Stat: &event.FileStat{Mode: 0o104755}},
+			want: "0 B, mode 4755, uid 0 gid 0",
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, fileStatLine(c.file))
+		})
+	}
+}

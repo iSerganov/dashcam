@@ -90,17 +90,17 @@ type decodeFunc func(raw json.RawMessage, rec *Record) (bool, error)
 var decoders = map[string]decodeFunc{
 	"exec": decodeExec,
 	"fork": decodeFork,
-	"exit": procOnly(event.KindProcExit),
+	"exit": decodeExit,
 
 	"open":     decodeOpen,
 	"close":    decodeClose,
-	"write":    fileAt(event.KindFileWrite),
+	"write":    fileAt(event.KindFileWrite, (*Record).setFileStat),
 	"create":   decodeCreate,
-	"unlink":   fileAt(event.KindFileDelete),
+	"unlink":   fileAt(event.KindFileDelete, (*Record).setFile),
 	"rename":   decodeRename,
-	"setmode":  fileAt(event.KindFileChmod),
-	"setowner": fileAt(event.KindFileChown),
-	"readdir":  fileAt(event.KindFileReaddir),
+	"setmode":  fileAt(event.KindFileChmod, (*Record).setFile),
+	"setowner": fileAt(event.KindFileChown, (*Record).setFile),
+	"readdir":  fileAt(event.KindFileReaddir, (*Record).setFile),
 
 	"sudo":                    userChange(event.KindPrivSudo),
 	"su":                      userChange(event.KindPrivSu),
@@ -191,11 +191,16 @@ func (p *process) proc() event.Proc {
 }
 
 type file struct {
-	Path      string `json:"path"`
-	Truncated bool   `json:"path_truncated"`
-	Stat      struct {
-		Mode uint32 `json:"st_mode"`
-	} `json:"stat"`
+	Path      string    `json:"path"`
+	Truncated bool      `json:"path_truncated"`
+	Stat      *fileStat `json:"stat"`
+}
+
+type fileStat struct {
+	Size int64  `json:"st_size"`
+	Mode uint32 `json:"st_mode"`
+	UID  int    `json:"st_uid"`
+	GID  int    `json:"st_gid"`
 }
 
 // Mode bits of stat(2): the file-type field and its value for a folder.
@@ -205,7 +210,14 @@ const (
 )
 
 func (f file) isDir() bool {
-	return f.Stat.Mode&modeTypeMask == modeDir
+	return f.Stat != nil && f.Stat.Mode&modeTypeMask == modeDir
+}
+
+func (f file) stat() *event.FileStat {
+	if f.Stat == nil {
+		return nil
+	}
+	return &event.FileStat{Size: f.Stat.Size, Mode: f.Stat.Mode, UID: f.Stat.UID, GID: f.Stat.GID}
 }
 
 func errMissing(field string) error {
@@ -254,6 +266,45 @@ func decodeFork(raw json.RawMessage, rec *Record) (bool, error) {
 	}
 	rec.Event.Kind = event.KindProcFork
 	rec.setProc(&p.Child)
+	return true, nil
+}
+
+// Parts of a wait status, from sys/wait.h: the low 7 bits hold the signal that ended the
+// process, 0 when it exited, and the next 8 bits hold its exit code.
+const (
+	waitSignalMask = 0x7f
+	waitStopped    = 0x7f
+	waitCodeShift  = 8
+	waitCodeMask   = 0xff
+)
+
+// decodeExit reads the wait status in "stat" as an exit code or a signal, and the run time
+// from the process's start.
+func decodeExit(raw json.RawMessage, rec *Record) (bool, error) {
+	p, err := payload[struct {
+		Status *int `json:"stat"`
+	}](raw)
+	if err != nil {
+		return false, err
+	}
+	rec.Event.Kind = event.KindProcExit
+	exit := event.Exit{}
+	if p.Status != nil {
+		switch sig := *p.Status & waitSignalMask; sig {
+		case 0:
+			code := *p.Status >> waitCodeShift & waitCodeMask
+			exit.Code = &code
+		case waitStopped:
+		default:
+			exit.Signal = sig
+		}
+	}
+	if !rec.Start.IsZero() && rec.Event.Time.After(rec.Start) {
+		exit.RunMS = rec.Event.Time.Sub(rec.Start).Milliseconds()
+	}
+	if exit != (event.Exit{}) {
+		rec.Event.Proc.Exit = &exit
+	}
 	return true, nil
 }
 
