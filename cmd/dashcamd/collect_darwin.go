@@ -5,6 +5,7 @@ import (
 
 	"github.com/iSerganov/dashcam/internal/collect/darwin/dnscap"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/sockets"
 	"github.com/iSerganov/dashcam/internal/pipeline/flows"
@@ -39,4 +40,11 @@ func snapshot(pids []int) []flows.Process {
 		out[i] = flows.Process{PID: p.PID, Start: p.Start, Sockets: socks}
 	}
 	return out
+}
+
+// Hash workers and queue length: placeholders, to be set from a measured agent session.
+const hashWorkers, hashQueue = 2, 256
+
+func newHasher() hasher {
+	return filehash.New(hashWorkers, hashQueue, filehash.MaxSize)
 }

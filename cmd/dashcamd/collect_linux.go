@@ -16,3 +16,7 @@ func collector(config, *slog.Logger) (source, func() ([]proctree.Proc, error), e
 func networkSources(config, *slog.Logger) network {
 	return network{}
 }
+
+func newHasher() hasher {
+	return nil
+}

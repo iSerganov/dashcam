@@ -12,6 +12,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/merge"
@@ -64,6 +65,8 @@ type recorder struct {
 	sessions  *session.Tracker
 	merger    *merge.Merger
 	writes    *merge.Writes
+	hasher    hasher
+	pending   *pendingHashes
 	summaries *summary.Tracker
 	classes   *pathclass.Classifier
 	entropy   *ulid.MonotonicEntropy
@@ -84,6 +87,7 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	r.sessions = session.New(maxSessionPaths)
 	r.merger = merge.New(merge.DefaultWindow)
 	r.writes = merge.NewWrites(merge.WriteWindow, maxSessionPaths)
+	r.pending = newPendingHashes(r.hasher)
 	r.summaries = summary.New()
 	r.classes = pathclass.New()
 	r.entropy = ulid.Monotonic(rand.Reader, 0)
@@ -93,6 +97,9 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	r.retain(ctx, w)
 	net, stopNet := r.startNetwork(ctx, w)
 	defer stopNet()
+	hashCtx, stopHashing := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopHashing()
+	hashResults := r.startHashing(hashCtx)
 
 	recs := make(chan eslogger.Record, r.cfg.timing.batch)
 	srcCtx, stopSrc := context.WithCancel(context.WithoutCancel(ctx))
@@ -108,14 +115,16 @@ func (r *recorder) run(ctx context.Context) (err error) {
 		for range recs {
 		}
 	}()
-	err = r.loop(context.WithoutCancel(ctx), w, recs, net)
+	err = r.loop(context.WithoutCancel(ctx), w, recs, net, hashResults)
 	r.health(ctx, err == nil)
 	return err
 }
 
 // loop writes until recs is closed, which happens only after the source stopped, so every
 // record it sent is written.
-func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogger.Record, net netChans) error {
+func (r *recorder) loop(
+	ctx context.Context, w *store.Writer, recs <-chan eslogger.Record, net netChans, hashResults <-chan filehash.Result,
+) error {
 	flush := time.NewTicker(r.cfg.timing.flushEvery)
 	defer flush.Stop()
 	retain := time.NewTicker(r.cfg.timing.retainEvery)
@@ -128,12 +137,11 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 		select {
 		case rec, open := <-recs:
 			if !open {
-				return r.write(ctx, w, r.withDue(appendEvents(batch, r.closeNet()), true))
+				return r.finish(ctx, w, batch, hashResults)
 			}
-			batch = appendEvents(batch, r.attribute(&rec))
-			if len(batch) >= r.cfg.timing.batch {
-				err, batch = r.write(ctx, w, batch), nil
-			}
+			batch, err = r.add(ctx, w, batch, r.attribute(&rec))
+		case res := <-hashResults:
+			batch = appendEvents(batch, r.pending.done(res))
 		case sample := <-net.bytes:
 			r.onBytes(sample)
 		case obs := <-net.names:
@@ -152,6 +160,26 @@ func (r *recorder) loop(ctx context.Context, w *store.Writer, recs <-chan eslogg
 			return err
 		}
 	}
+}
+
+// add appends events to batch, and writes the batch once it is full.
+func (r *recorder) add(
+	ctx context.Context, w *store.Writer, batch []chain.Record, events []*event.Event,
+) ([]chain.Record, error) {
+	batch = appendEvents(batch, events)
+	if len(batch) < r.cfg.timing.batch {
+		return batch, nil
+	}
+	return nil, r.write(ctx, w, batch)
+}
+
+// finish writes batch with everything still held, as dashcamd stops: the flows open now, the
+// writes whose hashes have arrived, and the rest, which are released at once.
+func (r *recorder) finish(
+	ctx context.Context, w *store.Writer, batch []chain.Record, hashResults <-chan filehash.Result,
+) error {
+	batch = appendEvents(appendEvents(batch, r.closeNet()), r.readyHashes(hashResults))
+	return r.write(ctx, w, r.withDue(batch, true))
 }
 
 // attribute returns the events of rec that are ready to store: none when rec comes from no agent
@@ -223,7 +251,7 @@ func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
 	}
 	switch {
 	case ev.Kind == event.KindFileWrite && rec.FromClose:
-		return r.writes.Close(ev, rec.Start)
+		return r.pending.start(r.writes.Close(ev, rec.Start), rec.Version, r.now())
 	case ev.Kind == event.KindFileWrite:
 		r.writes.Add(ev, rec.Start)
 		return nil
@@ -302,7 +330,7 @@ func (r *recorder) applyChanges(changes []proctree.SessionChange, at time.Time, 
 const lateGrace = 2 * time.Second
 
 // withDue returns batch followed by what is ready to write now: the merged reads and the held
-// writes whose window ended, the summary records of the minutes that ended, and the session
+// writes whose window ended, the closed writes that waited too long for their hash, the summary records of the minutes that ended, and the session
 // records due. With final set, it returns all of them, as dashcamd stops.
 func (r *recorder) withDue(batch []chain.Record, final bool) []chain.Record {
 	now := r.now()
@@ -313,10 +341,10 @@ func (r *recorder) withDue(batch []chain.Record, final bool) []chain.Record {
 		sessions  []*event.SessionRecord
 	)
 	if final {
-		events = append(r.merger.Flush(), r.writes.Flush()...)
+		events = slices.Concat(r.merger.Flush(), r.writes.Flush(), r.pending.flush())
 		summaries, sessions = r.summaries.Flush(), r.sessions.Flush(now)
 	} else {
-		events = append(r.merger.Due(settled), r.writes.Due(settled)...)
+		events = slices.Concat(r.merger.Due(settled), r.writes.Due(settled), r.pending.due(now))
 		summaries, sessions = r.summaries.Due(settled), r.sessions.Due(now)
 	}
 	slices.SortStableFunc(events, merge.Compare)
@@ -402,6 +430,7 @@ func (r *recorder) health(ctx context.Context, stopped bool) {
 			Missing: st.Missing,
 		},
 		Network:   r.networkHealth(),
+		Hashes:    r.pending.health(),
 		Filter:    health.Filter(r.tree.Counts()),
 		Retention: health.RetentionOf(r.cfg.retention),
 	}

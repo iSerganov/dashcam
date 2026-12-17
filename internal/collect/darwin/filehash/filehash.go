@@ -1,8 +1,5 @@
 //go:build darwin
 
-// Package filehash hashes the files agents wrote, and reads their quarantine flag, on worker
-// goroutines so that a slow or hung read never stalls recording. It keeps no file content: only
-// the digest leaves a job.
 package filehash
 
 import (
@@ -25,23 +22,6 @@ import (
 const MaxSize = 64 << 20
 
 const quarantineAttr = "com.apple.quarantine"
-
-// Job is a written file to hash: Key is the caller's own name for it, and Want the version its
-// close reported. The file is hashed only while it is still that version: the same device and
-// inode, size and mtime.
-type Job struct {
-	Key  uint64
-	Path string
-	Want eslogger.FileVersion
-}
-
-// Result is what a Job found: SHA256 is set, or Skipped says why not.
-type Result struct {
-	Key         uint64
-	SHA256      string
-	Skipped     event.HashSkip
-	Quarantined bool
-}
 
 // Pool runs Jobs on a fixed number of workers, from a bounded queue.
 type Pool struct {
@@ -101,12 +81,16 @@ func (p *Pool) work(ctx context.Context) {
 	}
 }
 
-// Hash reads j's file and returns its digest and quarantine flag. It opens the path without
+// Hash reads j's file and returns its digest and quarantine flag, or busy past j.Deadline. It opens the path without
 // following a symlink in any part of it and without waiting on a FIFO. It reads only a regular
 // file on a local volume whose content is on disk, at most maxSize bytes long, that is still the
 // version in j.Want before and after the read.
 func Hash(j Job, maxSize int64) Result {
 	res := Result{Key: j.Key}
+	if !j.Deadline.IsZero() && time.Now().After(j.Deadline) {
+		res.Skipped = event.HashBusy
+		return res
+	}
 	fd, err := unix.Open(j.Path, unix.O_RDONLY|unix.O_NOFOLLOW_ANY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		res.Skipped = openSkip(err)

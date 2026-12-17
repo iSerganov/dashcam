@@ -158,7 +158,7 @@ func run(w *Writes, steps []step) []*event.Event {
 		switch {
 		case st.ev.Kind != event.KindFileWrite:
 		case st.closed:
-			out = append(out, w.Close(st.ev, start)...)
+			out = append(out, w.Close(st.ev, start))
 		default:
 			w.Add(st.ev, start)
 		}

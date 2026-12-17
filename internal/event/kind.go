@@ -60,4 +60,7 @@ const (
 	HashUnreadable HashSkip = "unreadable"
 	// HashBusy is a file the hash workers did not reach in time, or had no room for.
 	HashBusy HashSkip = "busy"
+	// HashSecret is a file in the secret path class: a digest of a short secret would let
+	// anyone who reads the store test guesses at it.
+	HashSecret HashSkip = "secret"
 )
