@@ -52,6 +52,10 @@ type Record struct {
 	// Directory is true for an open of a folder, which is the system walking a path, not a read
 	// of content. The recorder counts it and does not store it.
 	Directory bool
+	// Truncates is true for an open with O_TRUNC, which empties the file it opens.
+	Truncates bool
+	// FromClose is true for the file.write of a close, which ends the writes of one open.
+	FromClose bool
 }
 
 // Decode turns one eslogger line into a Record. It returns false, with no error, for a message

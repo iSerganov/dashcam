@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -62,6 +63,7 @@ type recorder struct {
 	tree      *proctree.Tree
 	sessions  *session.Tracker
 	merger    *merge.Merger
+	writes    *merge.Writes
 	summaries *summary.Tracker
 	classes   *pathclass.Classifier
 	entropy   *ulid.MonotonicEntropy
@@ -81,6 +83,7 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	r.tree = proctree.New(r.cfg.agents)
 	r.sessions = session.New(maxSessionPaths)
 	r.merger = merge.New(merge.DefaultWindow)
+	r.writes = merge.NewWrites(merge.WriteWindow, maxSessionPaths)
 	r.summaries = summary.New()
 	r.classes = pathclass.New()
 	r.entropy = ulid.Monotonic(rand.Reader, 0)
@@ -175,6 +178,7 @@ func (r *recorder) attribute(rec *eslogger.Record) []*event.Event {
 	for _, c := range changes {
 		if !c.Opened {
 			closing = append(closing, r.merger.ReleaseSession(c.ID)...)
+			closing = append(closing, r.writes.ReleaseSession(c.ID)...)
 		}
 	}
 	if closes(changes) {
@@ -213,30 +217,52 @@ func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
 	if isRead {
 		r.summaries.Read(ev)
 	}
-	if !r.storable(ev) {
+	noise := r.isNoise(ev)
+	if !noise {
+		r.writes.Observe(ev, rec.Start, rec.Truncates)
+	}
+	switch {
+	case ev.Kind == event.KindFileWrite && rec.FromClose:
+		return r.writes.Close(ev, rec.Start)
+	case ev.Kind == event.KindFileWrite:
+		r.writes.Add(ev, rec.Start)
 		return nil
 	}
-	ready, merged := r.merger.Add(ev)
+	var ready []*event.Event
+	if ev.Kind == event.KindProcExit {
+		ready = r.writes.ReleaseProcess(ev.Proc.PID)
+	}
+	if noise {
+		r.summaries.Noise(ev)
+		return ready
+	}
+	if !r.storable(ev) {
+		return ready
+	}
+	held, merged := r.merger.Add(ev)
 	if merged {
 		r.summaries.Merged(ev)
 	}
-	return ready
+	return append(ready, held...)
 }
 
 // maxInfoPerMinute is the most INFO events a process stores in a minute; the rest are counted in
 // the minute's summary. It is a placeholder, to be tuned from a measured agent session.
 const maxInfoPerMinute = 200
 
-// storable reports whether ev goes on to the store. A noise read, or an INFO event past the
-// process's cap for the minute, is counted in the summary instead. A repeat that the merger
-// folds is storable without using the cap, since it adds no event.
+// isNoise reports whether ev is a read of a path on the noise list, which is counted in the
+// summary and not stored, and whose size the writes do not need.
+func (r *recorder) isNoise(ev *event.Event) bool {
+	return ev.Kind == event.KindFileRead && cappable(ev) &&
+		pathclass.IsNoise(ev.File.Path, r.sessions.Workspace(ev.Session.ID))
+}
+
+// storable reports whether ev goes on to the store. An INFO event past the process's cap for
+// the minute is counted in the summary instead. A repeat that the merger folds is storable
+// without using the cap, since it adds no event.
 func (r *recorder) storable(ev *event.Event) bool {
 	if !cappable(ev) {
 		return true
-	}
-	if ev.Kind == event.KindFileRead && pathclass.IsNoise(ev.File.Path, r.sessions.Workspace(ev.Session.ID)) {
-		r.summaries.Noise(ev)
-		return false
 	}
 	return r.merger.Joins(ev) || r.summaries.Admit(ev, maxInfoPerMinute)
 }
@@ -275,9 +301,9 @@ func (r *recorder) applyChanges(changes []proctree.SessionChange, at time.Time, 
 // than this starts a new event, and a late event of a written minute adds a second summary record.
 const lateGrace = 2 * time.Second
 
-// withDue returns batch followed by what is ready to write now: the merged reads whose window
-// ended, the summary records of the minutes that ended, and the session records due. With final
-// set, it returns all of them, as dashcamd stops.
+// withDue returns batch followed by what is ready to write now: the merged reads and the held
+// writes whose window ended, the summary records of the minutes that ended, and the session
+// records due. With final set, it returns all of them, as dashcamd stops.
 func (r *recorder) withDue(batch []chain.Record, final bool) []chain.Record {
 	now := r.now()
 	settled := now.Add(-lateGrace)
@@ -287,10 +313,13 @@ func (r *recorder) withDue(batch []chain.Record, final bool) []chain.Record {
 		sessions  []*event.SessionRecord
 	)
 	if final {
-		events, summaries, sessions = r.merger.Flush(), r.summaries.Flush(), r.sessions.Flush(now)
+		events = append(r.merger.Flush(), r.writes.Flush()...)
+		summaries, sessions = r.summaries.Flush(), r.sessions.Flush(now)
 	} else {
-		events, summaries, sessions = r.merger.Due(settled), r.summaries.Due(settled), r.sessions.Due(now)
+		events = append(r.merger.Due(settled), r.writes.Due(settled)...)
+		summaries, sessions = r.summaries.Due(settled), r.sessions.Due(now)
 	}
+	slices.SortStableFunc(events, merge.Compare)
 	for _, ev := range events {
 		batch = append(batch, ev)
 	}

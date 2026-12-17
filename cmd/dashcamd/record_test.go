@@ -51,7 +51,7 @@ func (s *RecordSuite) TestStoresOnlyTheEventsOfAgentTreesAndReportsThem() {
 	src := &fakeSource{recs: []eslogger.Record{
 		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
-		rec(event.KindFileWrite, event.Proc{PID: child}),
+		closeOf(rec(event.KindFileWrite, event.Proc{PID: child})),
 		rec(event.KindFileWrite, event.Proc{PID: other}),
 		rec(event.KindFileRead, event.Proc{PID: seeded}),
 		rec(event.KindProcExit, event.Proc{PID: other}),
@@ -122,7 +122,56 @@ func (s *RecordSuite) TestFileEventsGetTheClassOfTheirPathInTheirSession() {
 			classes = append(classes, ev.File.Class)
 		}
 	}
-	s.Equal([]event.PathClass{event.PathWorkspace, event.PathSecret}, classes)
+	s.ElementsMatch([]event.PathClass{event.PathWorkspace, event.PathSecret}, classes)
+}
+
+func (s *RecordSuite) TestTheWritesOfOneOpenFileAreOneEventWithItsSizeBeforeAndAfter() {
+	withSize := func(kind event.Kind, size int64) eslogger.Record {
+		r := rec(kind, event.Proc{PID: child})
+		r.Event.File.Stat = &event.FileStat{Size: size}
+		return r
+	}
+	r := s.recorder(&fakeSource{recs: []eslogger.Record{
+		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
+		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
+		withSize(event.KindFileOpen, 100),
+		withSize(event.KindFileWrite, 120),
+		withSize(event.KindFileWrite, 140),
+		closeOf(withSize(event.KindFileWrite, 140)),
+	}})
+	r.running = func() ([]proctree.Proc, error) { return nil, nil }
+
+	s.Require().NoError(r.run(context.Background()))
+
+	var writes []*event.Event
+	for _, ev := range s.stored(r.cfg.dataDir) {
+		if ev.Kind == event.KindFileWrite {
+			writes = append(writes, ev)
+		}
+	}
+	s.Require().Len(writes, 1)
+	s.Equal(2, writes[0].Count)
+	s.Equal(new(int64(100)), writes[0].File.SizeBefore)
+	s.Equal(int64(140), writes[0].File.Stat.Size)
+}
+
+func (s *RecordSuite) TestAWriteWithNoCloseIsStoredBeforeTheExitOfItsProcess() {
+	r := s.recorder(&fakeSource{recs: []eslogger.Record{
+		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
+		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
+		rec(event.KindFileWrite, event.Proc{PID: child}),
+		rec(event.KindProcExit, event.Proc{PID: child}),
+	}})
+	r.running = func() ([]proctree.Proc, error) { return nil, nil }
+
+	s.Require().NoError(r.run(context.Background()))
+
+	events := s.stored(r.cfg.dataDir)
+	got := make([]event.Kind, 0, len(events))
+	for _, ev := range events {
+		got = append(got, ev.Kind)
+	}
+	s.Equal([]event.Kind{event.KindProcExec, event.KindProcFork, event.KindFileWrite, event.KindProcExit}, got)
 }
 
 func (s *RecordSuite) TestWritesASessionRecordPerSessionWhenItStops() {
@@ -270,6 +319,7 @@ func (s *RecordSuite) TestAClosingSessionReleasesItsHeldReadsBeforeTheClosingEve
 	r.tree = proctree.New(r.cfg.agents)
 	r.sessions = session.New(maxSessionPaths)
 	r.merger = merge.New(merge.DefaultWindow)
+	r.writes = merge.NewWrites(merge.WriteWindow, maxSessionPaths)
 	r.summaries = summary.New()
 	r.classes = pathclass.New()
 	exec := rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe})
@@ -433,6 +483,12 @@ func (f *fakeSource) Run(ctx context.Context, out chan<- eslogger.Record) {
 
 func (f *fakeSource) Stats() eslogger.Stats {
 	return eslogger.Stats{Restarts: f.restarts.Load()}
+}
+
+// closeOf is r marked as the file.write of a close.
+func closeOf(r eslogger.Record) eslogger.Record {
+	r.FromClose = true
+	return r
 }
 
 func rec(kind event.Kind, p event.Proc) eslogger.Record {
