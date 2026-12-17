@@ -90,7 +90,10 @@ func (a *app) explainFields(ev *event.Event, related []*event.Event) []field {
 		{"Session", []string{a.sessionLine(ev.Session)}},
 		{"Process", []string{processChain(ev.Proc)}},
 		{"Exit", optional(exitLine(ev.Proc.Exit))},
+		{"Usage", optional(usageLine(ev.Proc.Exit, ev.Time))},
+		{"Script", optional(scriptLine(ev.Proc))},
 		{"File", optional(fileStatLine(ev.File))},
+		{"Content", optional(contentLine(ev.File))},
 		{"Intent", []string{a.intentLine(ev.Intent)}},
 		{"Rules", ev.Rules},
 		{"Reasons", ev.Reasons},
@@ -147,14 +150,80 @@ func exitLine(e *event.Exit) string {
 	return strings.Join(parts, ", ")
 }
 
-// fileStatLine shows a file's size, permission bits and owner, as "1.4 KiB, mode 0644, uid 501
-// gid 20"; "" when the event has no stat.
+// usageLine shows what a process used, as "cpu 1.2 s, peak memory 48 MiB, read 2 MiB, wrote 4 KiB",
+// and says how long before the exit at exited the usage was read when it was not read at the exit.
+func usageLine(e *event.Exit, exited time.Time) string {
+	if e == nil {
+		return ""
+	}
+	var parts []string
+	if e.CPUMS > 0 {
+		parts = append(parts, "cpu "+flowDuration(e.CPUMS))
+	}
+	for _, u := range []struct {
+		label string
+		n     int64
+	}{{"peak memory", e.PeakMem}, {"read", e.DiskRead}, {"wrote", e.DiskWritten}} {
+		if u.n > 0 {
+			parts = append(parts, u.label+" "+byteSize(u.n))
+		}
+	}
+	if len(parts) > 0 && !e.SampledAt.IsZero() {
+		parts = append(parts, "sampled "+relativeTime(e.SampledAt.Sub(exited)))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// scriptLine says the session wrote the file the process runs; "" when it did not.
+func scriptLine(p event.Proc) string {
+	if !p.WrittenInSession {
+		return ""
+	}
+	return "written in this session before it ran"
+}
+
+// fileStatLine shows a file's size, with its size before a write, permission bits and owner, as
+// "1.4 KiB (was 1.2 KiB), mode 0644, uid 501 gid 20"; "" when the event has no stat.
 func fileStatLine(f *event.File) string {
 	if f == nil || f.Stat == nil {
 		return ""
 	}
 	st := f.Stat
-	return fmt.Sprintf("%s, mode %04o, uid %d gid %d", byteSize(st.Size), st.Mode&permBits, st.UID, st.GID)
+	size := byteSize(st.Size)
+	if f.SizeBefore != nil {
+		size += " (was " + byteSize(*f.SizeBefore) + ")"
+	}
+	return fmt.Sprintf("%s, mode %04o, uid %d gid %d", size, st.Mode&permBits, st.UID, st.GID)
+}
+
+// contentLine shows what a write left in a file: its digest or why it has none, its quarantine
+// flag, and the lines by which the file differs from HEAD, as "sha256 9f86…, +12 −3 against HEAD".
+func contentLine(f *event.File) string {
+	if f == nil {
+		return ""
+	}
+	var parts []string
+	switch {
+	case f.SHA256 != "":
+		parts = append(parts, "sha256 "+f.SHA256)
+	case f.HashSkipped != "":
+		parts = append(parts, "not hashed: "+string(f.HashSkipped))
+	}
+	if f.Quarantined {
+		parts = append(parts, "quarantined")
+	}
+	if f.Diff != nil {
+		base := " against HEAD"
+		if f.Diff.Base == event.DiffUntracked {
+			base = ", not in git"
+		}
+		about := ""
+		if f.Diff.Approx {
+			about = "about "
+		}
+		parts = append(parts, fmt.Sprintf("%s+%d −%d%s", about, f.Diff.Added, f.Diff.Removed, base))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // permBits are the permission, setuid, setgid and sticky bits of st_mode.

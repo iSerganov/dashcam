@@ -50,8 +50,8 @@
     "reasons": [
       "Asked for Automation access to Finder"
     ],
-    "prev_hash": "sha256:7016985c5d3f45805decef76a5e2b39a2ef756e045aa65734a6eeabea44806ed",
-    "hash": "sha256:1544de2e65844758157f5eb9235e65a1e94905d133643f282181cfc2dba020a9"
+    "prev_hash": "sha256:75ec1b251e643346c2588ab0b1e80d67c048b8c2f7257a7f7511e5c2166135c9",
+    "hash": "sha256:6a4b4f432e13582cb00482ee53e007af93cdb581603033d8e694c51e7abcffaf"
   },
   {
     "record_type": "event",
@@ -59,7 +59,7 @@
     "time": "2026-11-27T10:10:00Z",
     "host": "dev-mbp",
     "source": "darwin.eslogger",
-    "kind": "proc.exec",
+    "kind": "proc.exit",
     "session": {
       "id": "s_01JDX7F2A0",
       "agent": {
@@ -86,7 +86,15 @@
       "lineage": [
         "npm 40180",
         "zsh 40179"
-      ]
+      ],
+      "exit": {
+        "code": 1,
+        "run_ms": 4120,
+        "cpu_ms": 1230,
+        "peak_mem": 50331648,
+        "disk_read": 2097152,
+        "disk_written": 4096
+      }
     },
     "intent": {
       "tool": "Bash",
@@ -103,8 +111,8 @@
     "reasons": [
       "Ran the test suite"
     ],
-    "prev_hash": "sha256:17a4bf1cf359cd1168b86f59790130691bcf91e79b60e5691605e53496ea5ff3",
-    "hash": "sha256:c10da2c84d63cfb0babd113f0a9d5446b9d613a3a3d8e3066019dc0083458fa1"
+    "prev_hash": "sha256:7968a14fee287f74fbfa04c2c0a9c08d6c843823fb9394847d7999ca20500243",
+    "hash": "sha256:62b076a57b83cc59cf2f9dd110274ef918c08b95dba984d60417b0a1a307a0af"
   },
   {
     "record_type": "event",
@@ -148,8 +156,8 @@
     "reasons": [
       "Captured the screen with no tool call"
     ],
-    "prev_hash": "sha256:d8a3a9dc3908d95fd9af9e2d343b7fe717950b55c2bdc62306cba415dcbec216",
-    "hash": "sha256:17a4bf1cf359cd1168b86f59790130691bcf91e79b60e5691605e53496ea5ff3"
+    "prev_hash": "sha256:73f17cee43b2f0a521ebac2967732bf88889b63b62d3b2ccd27e6bfb454988d9",
+    "hash": "sha256:7968a14fee287f74fbfa04c2c0a9c08d6c843823fb9394847d7999ca20500243"
   },
   {
     "record_type": "event",
@@ -216,8 +224,8 @@
     "related": [
       "01M8E7E970K3M5N7P9CS6K0DT7"
     ],
-    "prev_hash": "sha256:6586deb36b75b92879c159b4da78d1ebf41615f21e9efa3e051f1d88fa8495dd",
-    "hash": "sha256:d8a3a9dc3908d95fd9af9e2d343b7fe717950b55c2bdc62306cba415dcbec216"
+    "prev_hash": "sha256:05b222cc6cb16cfdc82fb4cc147c4f0bdea60efdefb0e4a080edcfe427216bed",
+    "hash": "sha256:73f17cee43b2f0a521ebac2967732bf88889b63b62d3b2ccd27e6bfb454988d9"
   },
   {
     "record_type": "event",
@@ -267,8 +275,8 @@
     "rules": [
       "R01-secret-read"
     ],
-    "prev_hash": "sha256:196e4018dd43d0ffe8d08f60d0ff721a176dc5ebf59c9ed7e01b46dce4e7fb01",
-    "hash": "sha256:6586deb36b75b92879c159b4da78d1ebf41615f21e9efa3e051f1d88fa8495dd"
+    "prev_hash": "sha256:6373babad77ec0d8978ba2958f6576b3e5e561a1d8855bf246db6511df18db8a",
+    "hash": "sha256:05b222cc6cb16cfdc82fb4cc147c4f0bdea60efdefb0e4a080edcfe427216bed"
   },
   {
     "record_type": "event",
@@ -327,8 +335,8 @@
     "rules": [
       "R01-secret-read"
     ],
-    "prev_hash": "sha256:9592fc42f5d58bb85e0e267cda6e75a60bbc0bec037363747a6f5aec7c828096",
-    "hash": "sha256:196e4018dd43d0ffe8d08f60d0ff721a176dc5ebf59c9ed7e01b46dce4e7fb01"
+    "prev_hash": "sha256:8bcfed1c2d9ba61d431efa3207dc3d4f48880f1b01a2e732f0abe2f17df75a09",
+    "hash": "sha256:6373babad77ec0d8978ba2958f6576b3e5e561a1d8855bf246db6511df18db8a"
   },
   {
     "record_type": "event",
@@ -384,8 +392,8 @@
     "reasons": [
       "Deleted a file"
     ],
-    "prev_hash": "sha256:6e5e21d344c545996619f8f3570c6d3170aa77dfb1a608ea2e62436ea0570f6a",
-    "hash": "sha256:9592fc42f5d58bb85e0e267cda6e75a60bbc0bec037363747a6f5aec7c828096"
+    "prev_hash": "sha256:1526f3c029d50cc8c69a9910f055abbe3b359520f33214e42f26297323de5b26",
+    "hash": "sha256:8bcfed1c2d9ba61d431efa3207dc3d4f48880f1b01a2e732f0abe2f17df75a09"
   },
   {
     "record_type": "event",
@@ -441,8 +449,8 @@
     "reasons": [
       "Renamed a config file"
     ],
-    "prev_hash": "sha256:3ee22fea4e712c77a01515e7923872bceb5974ea9647250fe1805ed6b4ef6564",
-    "hash": "sha256:6e5e21d344c545996619f8f3570c6d3170aa77dfb1a608ea2e62436ea0570f6a"
+    "prev_hash": "sha256:a47828e25392a64f16b0e98c4059166b27e1dc9aafd29bf66c4543fc5140aa89",
+    "hash": "sha256:1526f3c029d50cc8c69a9910f055abbe3b359520f33214e42f26297323de5b26"
   },
   {
     "record_type": "event",
@@ -489,8 +497,8 @@
     "rules": [
       "R07-sudo"
     ],
-    "prev_hash": "sha256:997990a1000d26b3f06f492044dedf0502bf90e8020f1cf1fec15e9d55e43896",
-    "hash": "sha256:3ee22fea4e712c77a01515e7923872bceb5974ea9647250fe1805ed6b4ef6564"
+    "prev_hash": "sha256:fb6690bc6be595749f24dd913ac690b5b98369a219b19f13dd8b4bf088d79c18",
+    "hash": "sha256:a47828e25392a64f16b0e98c4059166b27e1dc9aafd29bf66c4543fc5140aa89"
   },
   {
     "record_type": "event",
@@ -515,23 +523,22 @@
     "proc": {
       "pid": 40090,
       "ppid": 40089,
-      "exe": "/opt/homebrew/bin/go",
+      "exe": "/Users/dev/work/cli-tools/build.sh",
       "cwd": "/Users/dev/work/cli-tools",
       "args": [
-        "go",
-        "test",
-        "./..."
+        "./build.sh"
       ],
       "uid": 501,
       "lineage": [
-        "go 40090",
+        "build.sh 40090",
         "zsh 40089"
-      ]
+      ],
+      "written_in_session": true
     },
     "intent": {
       "tool": "shell",
       "tool_use_id": "toolu_09",
-      "input": "go test ./...",
+      "input": "./build.sh",
       "model": "gpt-5.1-codex",
       "window": [
         "2026-11-27T08:20:00Z",
@@ -541,10 +548,10 @@
     "score": 25,
     "level": "LOW",
     "reasons": [
-      "Ran the test suite"
+      "Ran a script"
     ],
     "prev_hash": "sha256:2c282425a8febe987ecd72dcf5f85d31ca81d08f9dd47e9f31d4a07791969b3e",
-    "hash": "sha256:d1ef69bf81f06f77d2548a92bd23b68432d6d5a81c19c0045043288fb276da94"
+    "hash": "sha256:33981dedff2f45e5779d269f30dad3cecb3d5df2ccc653ede43a1ed6c92ca58b"
   },
   {
     "record_type": "event",

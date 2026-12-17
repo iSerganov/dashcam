@@ -3,6 +3,7 @@
 package filehash
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -81,23 +82,74 @@ func (s *FilehashSuite) TestHashHashesOnlyARegularFileThatIsStillTheVersionItsCl
 		s.Run(c.name, func() {
 			path, want := c.prepare(s.tempDir())
 
-			got := Hash(Job{Key: 7, Path: path, Want: want}, c.maxSize)
+			got := Hash(s.T().Context(), Job{Key: 7, Path: path, Want: want}, c.maxSize, nil)
 
 			s.Equal(Result{Key: 7, SHA256: c.wantSHA256, Skipped: c.wantSkipped, Quarantined: c.wantQuarantined}, got)
 		})
 	}
 }
 
+func (s *FilehashSuite) TestHashPassesTheContentItReadToDiffUntilTheDeadline() {
+	counted := event.Diff{Added: 2, Base: event.DiffHead}
+	cases := []struct {
+		name        string
+		diff        bool
+		size        int
+		answer      string
+		wantContent bool
+		wantDiff    *event.Diff
+		wantSkipped string
+	}{
+		{"a job asking for a diff gives the content to diff", true, len(content), "", true, &counted, ""},
+		{"a job not asking for one does not", false, len(content), "", false, nil, ""},
+		{"a file over the diff bound is hashed and says why it has no count", true, maxDiffSize + 1, "", false, nil, DiffTooLarge},
+		{"a count the differ skips gives its reason", true, len(content), "no_repo", true, nil, "no_repo"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			path := filepath.Join(s.tempDir(), "main.go")
+			data := bytes.Repeat([]byte("x"), c.size)
+			s.Require().NoError(os.WriteFile(path, data, 0o600))
+			deadline := time.Now().Add(time.Minute)
+			var (
+				got         []byte
+				gotDeadline time.Time
+			)
+			diff := func(ctx context.Context, _ string, b []byte) (event.Diff, string) {
+				got, gotDeadline = b, deadlineOf(ctx)
+				return counted, c.answer
+			}
+
+			res := Hash(s.T().Context(), Job{Path: path, Want: s.version(path), Deadline: deadline, Diff: c.diff}, MaxSize, diff)
+
+			s.NotEmpty(res.SHA256)
+			s.Equal(c.wantDiff, res.Diff)
+			s.Equal(c.wantSkipped, res.DiffSkipped)
+			if !c.wantContent {
+				s.Nil(got)
+				return
+			}
+			s.Equal(data, got)
+			s.True(gotDeadline.Equal(deadline), "diff stops at the job's deadline")
+		})
+	}
+}
+
+func deadlineOf(ctx context.Context) time.Time {
+	d, _ := ctx.Deadline()
+	return d
+}
+
 func (s *FilehashSuite) TestAJobPastItsDeadlineIsBusyAndItsFileIsNotOpened() {
 	missing := filepath.Join(s.tempDir(), "gone.go")
 
-	got := Hash(Job{Key: 3, Path: missing, Deadline: time.Now().Add(-time.Second)}, MaxSize)
+	got := Hash(s.T().Context(), Job{Key: 3, Path: missing, Deadline: time.Now().Add(-time.Second)}, MaxSize, nil)
 
 	s.Equal(Result{Key: 3, Skipped: event.HashBusy}, got, "an open of the missing file would say changed")
 }
 
 func (s *FilehashSuite) TestSubmitRefusesAJobWhenTheQueueIsFull() {
-	p := New(1, 1, MaxSize)
+	p := New(1, 1, MaxSize, nil)
 
 	s.True(p.Submit(Job{Key: 1}))
 	s.False(p.Submit(Job{Key: 2}))
@@ -106,7 +158,7 @@ func (s *FilehashSuite) TestSubmitRefusesAJobWhenTheQueueIsFull() {
 func (s *FilehashSuite) TestRunDeliversAResultPerJobAndStopsWithItsContext() {
 	path := filepath.Join(s.tempDir(), "main.go")
 	want := s.written(path)
-	p := New(2, 4, MaxSize)
+	p := New(2, 4, MaxSize, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	go func() {
@@ -156,6 +208,11 @@ func (s *FilehashSuite) tempDir() string {
 // written writes content to path and returns the version a close of it would report.
 func (s *FilehashSuite) written(path string) eslogger.FileVersion {
 	s.Require().NoError(os.WriteFile(path, content, 0o600))
+	return s.version(path)
+}
+
+// version returns the version of the file at path, as a close of it would report it.
+func (s *FilehashSuite) version(path string) eslogger.FileVersion {
 	var st unix.Stat_t
 	s.Require().NoError(unix.Stat(path, &st))
 	return eslogger.FileVersion{

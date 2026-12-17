@@ -25,6 +25,9 @@ func TestExplainSuite(t *testing.T) {
 const (
 	uploadSuffix = "k0dt7m1e"
 	curlID       = "01M8BZ2040K3M5N7P9M1EV8N2F"
+	writeSuffix  = "8N2FW9P3"
+	exitSuffix   = "P91EV8N2FW"
+	scriptSuffix = "P92FW9P3GX"
 )
 
 func (s *ExplainSuite) TestExplainMatchesItsGoldens() {
@@ -37,6 +40,10 @@ func (s *ExplainSuite) TestExplainMatchesItsGoldens() {
 		{golden: "explain/unexplained-outside-a-session", args: curlID},
 		{golden: "explain/color", color: true, args: uploadSuffix},
 		{golden: "explain/output-json", args: uploadSuffix + " --output json"},
+		{golden: "explain/a-write-with-its-content", args: writeSuffix},
+		{golden: "explain/an-exit-with-its-usage", args: exitSuffix},
+		{golden: "explain/an-exit-with-its-usage-color", color: true, args: exitSuffix},
+		{golden: "explain/a-script-written-in-its-session", args: scriptSuffix},
 	}
 	for _, c := range cases {
 		s.Run(c.golden, func() {
@@ -156,10 +163,80 @@ func (s *ExplainSuite) TestFileStatLineSaysSizeModeAndOwner() {
 			file: &event.File{Stat: &event.FileStat{Mode: 0o104755}},
 			want: "0 B, mode 4755, uid 0 gid 0",
 		},
+		{
+			name: "a write that grew a new file says it was empty",
+			file: &event.File{Stat: &event.FileStat{Size: 2048, Mode: 0o100600, UID: 501, GID: 20}, SizeBefore: new(int64(0))},
+			want: "2 KiB (was 0 B), mode 0600, uid 501 gid 20",
+		},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			s.Equal(c.want, fileStatLine(c.file))
+		})
+	}
+}
+
+func (s *ExplainSuite) TestUsageLineSaysWhatTheProcessUsedAndWhenItWasRead() {
+	exited := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		exit *event.Exit
+		want string
+	}{
+		{name: "no exit", want: ""},
+		{name: "an exit with no usage", exit: &event.Exit{Code: new(0)}, want: ""},
+		{
+			name: "every figure read at the exit",
+			exit: &event.Exit{CPUMS: 1230, PeakMem: 48 << 20, DiskRead: 2 << 20, DiskWritten: 4096},
+			want: "cpu 1.2 s, peak memory 48 MiB, read 2 MiB, wrote 4 KiB",
+		},
+		{
+			name: "a usage sampled before the exit says how long before",
+			exit: &event.Exit{CPUMS: 500, SampledAt: exited.Add(-3 * time.Second)},
+			want: "cpu 0.5 s, sampled 3s earlier",
+		},
+		{name: "a sample time with no figures says nothing", exit: &event.Exit{SampledAt: exited}, want: ""},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, usageLine(c.exit, exited))
+		})
+	}
+}
+
+func (s *ExplainSuite) TestContentLineSaysTheDigestQuarantineAndLines() {
+	const digestHex = "ab12"
+	cases := []struct {
+		name string
+		file *event.File
+		want string
+	}{
+		{name: "no file", want: ""},
+		{name: "a file with nothing known of its content", file: &event.File{Path: "/x"}, want: ""},
+		{
+			name: "a hashed file changed against HEAD",
+			file: &event.File{SHA256: digestHex, Diff: &event.Diff{Added: 12, Removed: 3, Base: event.DiffHead}},
+			want: "sha256 " + digestHex + ", +12 −3 against HEAD",
+		},
+		{
+			name: "a file git does not track counts every line as added",
+			file: &event.File{SHA256: digestHex, Diff: &event.Diff{Added: 40, Base: event.DiffUntracked}},
+			want: "sha256 " + digestHex + ", +40 −0, not in git",
+		},
+		{
+			name: "a count past the edit bound says it is about that many",
+			file: &event.File{SHA256: digestHex, Diff: &event.Diff{Added: 4100, Removed: 4000, Base: event.DiffHead, Approx: true}},
+			want: "sha256 " + digestHex + ", about +4100 −4000 against HEAD",
+		},
+		{
+			name: "a skipped hash gives the reason, and a quarantined file says so",
+			file: &event.File{HashSkipped: event.HashTooLarge, Quarantined: true},
+			want: "not hashed: too_large, quarantined",
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, contentLine(c.file))
 		})
 	}
 }

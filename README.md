@@ -165,6 +165,26 @@ or because hashing took over 5 seconds, `hash_skipped` says why. A write that en
 close, such as a log still open after a minute, is not hashed. The health file counts the files
 hashed and those skipped.
 
+For a file in the session's workspace of at most 1 MiB, `dashcamd` also counts the lines by which
+the file, as the write left it, differs from the file in the git repository's `HEAD`. The count
+covers every change since `HEAD`, not only this write's, so two edits of one file each show the
+lines changed so far; it is taken when the file is hashed, so a commit made in between moves it.
+`dashcamd` reads the repository itself, without running `git`, and only a repository on a local
+disk that belongs to the owner of its work tree. A file that `HEAD` does not hold counts every
+line as added, with `base` set to `untracked`. A binary file, a file in no repository, and a file
+in `node_modules` or `.git` have no count, and the health file counts the files left without one,
+by reason. When more than 4,000 lines changed, the counts are the lines each version has more
+copies of than the other, a lower bound marked `approx`. `query` shows a write as
+`retry.go · 1.2 KiB → 1.4 KiB · +12 −3`.
+
+When a tracked process exits, `dashcamd` stores the CPU time, peak memory and disk bytes it used,
+read when it exits. When the process is gone by then, the usage comes from the last of the
+samples `dashcamd` takes every second, and `sampled_at` says when that sample was read. Each
+session record adds up the CPU time of its processes in `cpu_s`. An exec of a file that the same
+session wrote, such as a script the agent just made, carries `written_in_session`: the program
+itself, a script run by its `#!` line, or a script given to an interpreter, as in
+`python3 build.py`.
+
 #### Network
 
 `dashcamd` reads the sockets of agent processes four times a second, and writes:
@@ -298,8 +318,12 @@ Related  file.read  ~/.aws/credentials, 3s earlier
 ```
 
 On a `proc.exit`, an `Exit` line shows the exit code, or the signal that killed the process, and
-how long it ran. On a file event that carries the file's stat, a `File` line shows its size,
-permission bits and owner, such as `1.4 KiB, mode 0644, uid 501 gid 20`.
+how long it ran, and a `Usage` line the CPU time, peak memory and disk bytes it used. On an exec
+of a file the session wrote, a `Script` line says so. On a file event that carries the file's
+stat, a `File` line shows its size, with the size before a write, permission bits and owner, such
+as `1.4 KiB (was 1.2 KiB), mode 0644, uid 501 gid 20`. On a write, a `Content` line shows the
+file's SHA-256 or why it has none, the quarantine flag, and the lines by which the file differs
+from `HEAD`.
 
 ### Check the store
 

@@ -443,15 +443,21 @@ func (s *RecordSuite) sessions(dataDir string) []event.SessionRecord {
 
 // summaries returns the summary records in the store's segments, which no query reads.
 func (s *RecordSuite) summaries(dataDir string) []event.SummaryRecord {
+	return segmentRecords[event.SummaryRecord](s, dataDir, "summary")
+}
+
+// segmentRecords returns the records of recordType in the store's segments, in full: the index
+// keeps only some fields of a session record.
+func segmentRecords[T any](s *RecordSuite, dataDir, recordType string) []T {
 	files, err := filepath.Glob(filepath.Join(store.EventsDir(dataDir), "*.ndjson"))
 	s.Require().NoError(err)
-	var out []event.SummaryRecord
+	var out []T
 	for _, file := range files {
 		data, err := os.ReadFile(file) //nolint:gosec // the test's own temp folder
 		s.Require().NoError(err)
 		for line := range bytes.Lines(data) {
-			var rec event.SummaryRecord
-			if bytes.HasPrefix(line, []byte(`{"record_type":"summary"`)) {
+			var rec T
+			if bytes.HasPrefix(line, []byte(`{"record_type":"`+recordType+`"`)) {
 				s.Require().NoError(json.Unmarshal(line, &rec))
 				out = append(out, rec)
 			}

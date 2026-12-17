@@ -138,6 +138,16 @@ var countCases = []struct {
 	{"the duration runs from the start to the time of the record", 100, nil, func(s *SessionSuite, r *event.SessionRecord) {
 		s.EqualValues(90, r.DurationS)
 	}},
+	{"the CPU time of the processes that exited is summed", 100, []*event.Event{
+		exitAfter(4, 201, 1200), exitAfter(5, 202, 300), exit(6, 203),
+	}, func(s *SessionSuite, r *event.SessionRecord) { s.InDelta(1.5, r.CPUS, 1e-9) }},
+}
+
+// exitAfter is the exit of pid that used cpuMS of CPU time.
+func exitAfter(sec, pid int, cpuMS int64) *event.Event {
+	ev := exit(sec, pid)
+	ev.Proc.Exit = &event.Exit{CPUMS: cpuMS}
+	return ev
 }
 
 func (s *SessionSuite) TestRecordCountsWhatTheSessionDid() {
@@ -146,6 +156,34 @@ func (s *SessionSuite) TestRecordCountsWhatTheSessionDid() {
 			rec := run(c.maxPaths, at(90), c.events...)
 			s.Require().NotNil(rec)
 			c.check(s, rec)
+		})
+	}
+}
+
+func (s *SessionSuite) TestWrittenInKnowsThePathsTheSessionWrote() {
+	cases := []struct {
+		name    string
+		session string
+		events  []*event.Event
+		path    string
+		want    bool
+	}{
+		{"a written path", sid, []*event.Event{file(1, event.KindFileWrite, "/a")}, "/a", true},
+		{"a path renamed into place", sid, []*event.Event{file(1, event.KindFileRename, "/b")}, "/b", true},
+		{"a path made executable", sid, []*event.Event{file(1, event.KindFileChmod, "/c")}, "/c", true},
+		{"a path only read", sid, []*event.Event{file(1, event.KindFileRead, "/a")}, "/a", false},
+		{"a path written in another session", "s2", []*event.Event{file(1, event.KindFileWrite, "/a")}, "/a", false},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			tr := New(100)
+			tr.Apply(opened(sid, t0), t0)
+			tr.Apply(opened("s2", t0), t0)
+			for _, ev := range c.events {
+				tr.Observe(sid, ev)
+			}
+
+			s.Equal(c.want, tr.WrittenIn(c.session, c.path))
 		})
 	}
 }

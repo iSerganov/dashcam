@@ -4,4 +4,4 @@
 [2m02:03:00[0m  5JZCS6K0  [38;5;209mHIGH[0m         65  [38;5;80mfile.read[0m  ~/work/payments-api/.env                            ✓ Read
 [2m02:06:00[0m  T7M1EV8N  [38;5;221mMEDIUM[0m       50  [38;5;80mos.screen[0m  screencapture -x /tmp/s.png                         ✗ none
 [2m02:12:00[0m  FW9P3GXA  [38;5;150mLOW[0m          35  [38;5;80mpriv.tcc[0m   osascript -e tell app "Finder"                      ✓ Bash
-[2m02:10:00[0m  1EV8N2FW  [38;5;150mLOW[0m          24  [38;5;80mproc.exec[0m  npm test                                            ✓ Bash
+[2m02:10:00[0m  1EV8N2FW  [38;5;150mLOW[0m          24  [38;5;80mproc.exit[0m  npm test · exit 1 · 4.1 s · cpu 1.2 s               ✓ Bash

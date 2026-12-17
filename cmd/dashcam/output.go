@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -186,18 +187,12 @@ func (e env) timeLayout(times []time.Time, clock string) string {
 const maxArgsWidth = 60
 
 // what is the one-line digest of an event: the path a file event touched, with ×N after it when
-// the event stands for N repeats, the size and remote end of a flow, or the command line of the
-// other kinds.
+// the event stands for N repeats and a write's sizes and lines, the size and remote end of a
+// flow, or the command line of the other kinds, with how a process ended.
 func (e env) what(ev *event.Event) string {
 	switch {
 	case ev.File != nil && strings.HasPrefix(string(ev.Kind), "file."):
-		if ev.File.OldPath != "" {
-			return e.tilde(ev.File.OldPath) + " → " + e.tilde(ev.File.Path)
-		}
-		if ev.Count > 1 {
-			return e.tilde(ev.File.Path) + " ×" + strconv.Itoa(ev.Count)
-		}
-		return e.tilde(ev.File.Path)
+		return joinDetails(e.filePath(ev), writeDigest(ev))
 	case ev.Net != nil && strings.HasPrefix(string(ev.Kind), "net."):
 		return netDigest(ev.Kind, ev.Net)
 	}
@@ -205,7 +200,78 @@ func (e env) what(ev *event.Event) string {
 	if args == "" {
 		args = e.tilde(ev.Proc.Exe)
 	}
-	return cutMiddle(args, maxArgsWidth)
+	written := ""
+	if ev.Proc.WrittenInSession {
+		written = "written in session"
+	}
+	return joinDetails(cutMiddle(args, maxArgsWidth), exitDigest(ev.Proc.Exit), written)
+}
+
+func (e env) filePath(ev *event.Event) string {
+	switch {
+	case ev.File.OldPath != "":
+		return e.tilde(ev.File.OldPath) + " → " + e.tilde(ev.File.Path)
+	case ev.Count > 1:
+		return e.tilde(ev.File.Path) + " ×" + strconv.Itoa(ev.Count)
+	}
+	return e.tilde(ev.File.Path)
+}
+
+// writeDigest shows a write's size before and after, as "1.2 KiB → 1.4 KiB", and the lines it
+// added and removed; "" for other events.
+func writeDigest(ev *event.Event) string {
+	f := ev.File
+	if ev.Kind != event.KindFileWrite || f.Stat == nil {
+		return ""
+	}
+	size := byteSize(f.Stat.Size)
+	if f.SizeBefore != nil {
+		size = byteSize(*f.SizeBefore) + " → " + size
+	}
+	return joinDetails(size, diffText(f.Diff))
+}
+
+// diffText shows the lines the file has added and removed against HEAD, as "+12 −3", with
+// "about" before a lower bound, and marked when the file is new to git.
+func diffText(d *event.Diff) string {
+	if d == nil {
+		return ""
+	}
+	s := "+" + strconv.Itoa(d.Added) + " −" + strconv.Itoa(d.Removed)
+	if d.Approx {
+		s = "about " + s
+	}
+	if d.Base == event.DiffUntracked {
+		s += " untracked"
+	}
+	return s
+}
+
+// exitDigest shows how a process ended, as "exit 3 · 4.1 s · cpu 1.2 s"; "" when it has not.
+func exitDigest(x *event.Exit) string {
+	if x == nil {
+		return ""
+	}
+	ended := ""
+	switch {
+	case x.Code != nil:
+		ended = "exit " + strconv.Itoa(*x.Code)
+	case x.Signal != 0:
+		ended = "signal " + strconv.Itoa(x.Signal)
+	}
+	run, cpu := "", ""
+	if x.RunMS > 0 {
+		run = flowDuration(x.RunMS)
+	}
+	if x.CPUMS > 0 {
+		cpu = "cpu " + flowDuration(x.CPUMS)
+	}
+	return joinDetails(ended, run, cpu)
+}
+
+// joinDetails joins the parts that are not empty with " · ".
+func joinDetails(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), " · ")
 }
 
 // netDigest describes a flow: where it goes for a net.connect, with its bytes sent and received

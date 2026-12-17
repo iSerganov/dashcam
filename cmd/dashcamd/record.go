@@ -75,6 +75,11 @@ type recorder struct {
 
 	started, lastBatch, lastHealth time.Time
 	lastEvents                     int64
+
+	// readUsage reads a process's usage; nil where it cannot be read.
+	readUsage func(pid int) (procUsage, bool)
+	usage     map[int]usageSample
+	lastUsage time.Time
 }
 
 func (r *recorder) run(ctx context.Context) (err error) {
@@ -88,6 +93,7 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	r.merger = merge.New(merge.DefaultWindow)
 	r.writes = merge.NewWrites(merge.WriteWindow, maxSessionPaths)
 	r.pending = newPendingHashes(r.hasher)
+	r.usage = map[int]usageSample{}
 	r.summaries = summary.New()
 	r.classes = pathclass.New()
 	r.entropy = ulid.Monotonic(rand.Reader, 0)
@@ -151,6 +157,7 @@ func (r *recorder) loop(
 		case <-flush.C:
 			err, batch = r.write(ctx, w, r.withDue(batch, false)), nil
 			r.seedAfterRestart(ctx)
+			r.sampleUsage()
 		case <-retain.C:
 			r.retain(ctx, w)
 		case <-healthTick.C:
@@ -241,6 +248,7 @@ func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
 		r.summaries.Directory(ev)
 		return nil
 	}
+	r.addDetail(rec, ev)
 	r.sessions.Observe(ev.Session.ID, ev)
 	if isRead {
 		r.summaries.Read(ev)
