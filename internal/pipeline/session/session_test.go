@@ -226,6 +226,16 @@ func (s *SessionSuite) TestApplyAndObserveIgnoreWhatTheyDoNotKnow() {
 	s.Equal(t0, due[0].Started, "opening twice keeps the first start")
 }
 
+func (s *SessionSuite) TestWorkspaceIsKnownFromTheFirstExecWithAFolder() {
+	tr := New(100)
+	s.Empty(tr.Workspace(sid), "a session that is not open has none")
+	tr.Apply(opened(sid, t0), t0)
+	s.Empty(tr.Workspace(sid), "an open session has none before its first exec")
+	tr.Observe(sid, exec(1, 201, "/Users/dev/work"))
+	tr.Observe(sid, exec(2, 202, "/Users/dev/elsewhere"))
+	s.Equal("/Users/dev/work", tr.Workspace(sid))
+}
+
 func (s *SessionSuite) TestDueOrdersRecordsByStartThenID() {
 	tr := New(100)
 	tr.Apply(opened("b", at(10)), at(10))
