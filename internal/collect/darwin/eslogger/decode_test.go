@@ -288,6 +288,16 @@ func (s *DecodeSuite) TestFileEventsKeepTheStatOfWhatTheyLeft() {
 	}
 }
 
+func (s *DecodeSuite) TestACloseKeepsTheVersionOfTheFileItClosed() {
+	rec, stored, err := Decode(line(esClose, `{"modified":true,"target":{"path":"/Users/dev/work/a.go","stat":`+
+		`{"st_size":1432,"st_dev":16777232,"st_ino":4242,"st_mtimespec":"2026-11-27T18:07:41.250000000Z"}}}`))
+
+	s.Require().NoError(err)
+	s.Require().True(stored)
+	mtime := time.Date(2026, 11, 27, 18, 7, 41, 250_000_000, time.UTC)
+	s.Equal(&FileVersion{Size: 1432, Dev: 16777232, Ino: 4242, Mtime: mtime}, rec.Version)
+}
+
 func (s *DecodeSuite) TestTruncatingOpensAndClosesAreMarked() {
 	cases := []struct {
 		name          string

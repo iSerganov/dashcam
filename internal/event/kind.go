@@ -44,3 +44,20 @@ const (
 	PathTemp         PathClass = "temp"
 	PathOther        PathClass = "other"
 )
+
+// HashSkip says why a written file has no SHA-256.
+type HashSkip string
+
+// Reasons a written file has no hash, in schema v1.
+const (
+	// HashTooLarge is a file over the size cap.
+	HashTooLarge HashSkip = "too_large"
+	// HashChanged is a file whose size or mtime differs from its close's stat, or that is gone.
+	HashChanged HashSkip = "changed"
+	// HashNotRegular is a symlink, a folder, a FIFO or a device.
+	HashNotRegular HashSkip = "not_regular"
+	// HashUnreadable is a file that could not be opened or read for another reason.
+	HashUnreadable HashSkip = "unreadable"
+	// HashBusy is a file the hash workers did not reach in time, or had no room for.
+	HashBusy HashSkip = "busy"
+)
