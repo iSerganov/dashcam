@@ -64,3 +64,12 @@ const (
 	// anyone who reads the store test guesses at it.
 	HashSecret HashSkip = "secret"
 )
+
+// DiffBase is what a Diff counts lines against.
+type DiffBase string
+
+// The bases of a Diff in schema v1.
+const (
+	DiffHead      DiffBase = "head"
+	DiffUntracked DiffBase = "untracked"
+)

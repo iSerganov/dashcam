@@ -86,6 +86,10 @@ type Network struct {
 type Hashes struct {
 	Hashed  int64            `json:"hashed"`
 	Skipped map[string]int64 `json:"skipped,omitempty"`
+	// Diffed counts the written workspace files whose lines were counted, and DiffSkipped those
+	// left without a count, by reason, such as "no_repo".
+	Diffed      int64            `json:"diffed,omitempty"`
+	DiffSkipped map[string]int64 `json:"diff_skipped,omitempty"`
 }
 
 // Filter counts the events the agent process-tree filter kept and dropped.

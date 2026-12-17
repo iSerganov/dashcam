@@ -72,6 +72,8 @@ type state struct {
 	hosts         map[string]struct{}
 	flows         map[flowID]flowTotals
 	netIn, netOut int64
+	// cpu is the CPU time of the session's processes that exited.
+	cpu time.Duration
 	// changed is true when the session has something its last record lacks.
 	changed bool
 	// handedOut is when the last record was returned, zero before the first.
@@ -127,11 +129,26 @@ func (t *Tracker) Observe(sessionID string, ev *event.Event) {
 		}
 	case ev.Kind == event.KindProcExit:
 		delete(st.live, ev.Proc.PID)
+		if ev.Proc.Exit != nil {
+			st.cpu += time.Duration(ev.Proc.Exit.CPUMS) * time.Millisecond
+		}
 	case ev.File != nil:
 		st.addPath(fileCategory[ev.Kind], ev.File.Path, t.maxPaths)
 	case ev.Net != nil:
 		st.addNet(ev, t.maxPaths)
 	}
+}
+
+// WrittenIn reports whether the session id wrote, created, renamed to, or changed the mode or
+// owner of path. It forgets nothing, but stops learning paths once the session has
+// written as many as the tracker counts.
+func (t *Tracker) WrittenIn(id, path string) bool {
+	st := t.sessions[id]
+	if st == nil {
+		return false
+	}
+	_, written := st.paths[written][path]
+	return written
 }
 
 // Workspace returns the workspace of the session id: empty when the session is not open, or its
@@ -282,6 +299,7 @@ func (st *state) record(id string, now time.Time) *event.SessionRecord {
 			OutsideWorkspace: len(st.outside),
 		},
 		Net:        event.NetTotals{Hosts: len(st.hosts), BytesOut: st.netOut, BytesIn: st.netIn},
+		CPUS:       st.cpu.Seconds(),
 		Events:     st.events,
 		WorstScore: st.worst,
 	}

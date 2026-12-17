@@ -9,6 +9,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/sockets"
 	"github.com/iSerganov/dashcam/internal/pipeline/flows"
+	"github.com/iSerganov/dashcam/internal/pipeline/gitdiff"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 )
 
@@ -46,5 +47,19 @@ func snapshot(pids []int) []flows.Process {
 const hashWorkers, hashQueue = 2, 256
 
 func newHasher() hasher {
-	return filehash.New(hashWorkers, hashQueue, filehash.MaxSize)
+	return filehash.New(hashWorkers, hashQueue, filehash.MaxSize, gitdiff.Count)
+}
+
+// usageReader returns sockets.UsageOf as the recorder takes it, or nil in a build that cannot
+// read libproc.
+func usageReader() func(pid int) (procUsage, bool) {
+	if !sockets.Available() {
+		return nil
+	}
+	return func(pid int) (procUsage, bool) {
+		u, read := sockets.UsageOf(pid)
+		return procUsage{
+			cpu: u.CPU, diskRead: u.DiskRead, diskWritten: u.DiskWritten, peakMem: u.PeakMem, born: u.Born,
+		}, read
+	}
 }

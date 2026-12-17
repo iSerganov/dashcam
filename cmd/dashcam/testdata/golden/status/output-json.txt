@@ -4,8 +4,8 @@
   "sessions": 7,
   "oldest": "2026-11-25T16:31:10Z",
   "newest": "2026-11-27T10:12:00Z",
-  "disk_bytes": 97698,
-  "chain_head": "sha256:cec6170879d38d1b74b6ac2c29d45f8b2875cf218765d14469606278c3e4a129",
+  "disk_bytes": 98028,
+  "chain_head": "sha256:e7641d3b9ac73f8cdf53d2f45e6f142e954ce0ea01c476d9e52948b45246a439",
   "latest_retention": {
     "record_type": "retention",
     "time": "2026-11-27T12:00:00Z",
@@ -15,8 +15,8 @@
     "history_from": "2026-11-25T13:00:00Z",
     "anchor": "sha256:d8a309b40c4ac4501b0f38c62562a0dd0adcea63bb4708cea76e398fa058c235",
     "by_size": true,
-    "prev_hash": "sha256:afc21e67109c8d20f6d18b39a557b0127c89dc154cb4038bbcef30f121390f85",
-    "hash": "sha256:cec6170879d38d1b74b6ac2c29d45f8b2875cf218765d14469606278c3e4a129"
+    "prev_hash": "sha256:0a0905bdaff50dc3fb482b1c6ff336e78564394a81a5c6ed0c84aa87c28dd9cc",
+    "hash": "sha256:e7641d3b9ac73f8cdf53d2f45e6f142e954ce0ea01c476d9e52948b45246a439"
   },
   "notice": "history starts 2026-11-25: the 20 GiB size cap removed older events (retention is 14 days)",
   "recording": {

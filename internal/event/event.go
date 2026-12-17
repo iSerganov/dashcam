@@ -90,6 +90,9 @@ type Proc struct {
 	UID  int      `json:"uid,omitempty"`
 	// Lineage lists the process and its ancestors up to the agent, as "name pid".
 	Lineage []string `json:"lineage,omitempty"`
+	// WrittenInSession is true on a proc.exec of a program or script the same session wrote,
+	// created, renamed into place, or changed the mode of before running it.
+	WrittenInSession bool `json:"written_in_session,omitempty"`
 	// Exit is how the process ended, set on proc.exit only.
 	Exit *Exit `json:"exit,omitempty"`
 }
@@ -132,6 +135,20 @@ type File struct {
 	HashSkipped HashSkip `json:"hash_skipped,omitempty"`
 	// Quarantined is true when the file carries the com.apple.quarantine attribute.
 	Quarantined bool `json:"quarantined,omitempty"`
+	// Diff counts the lines by which a workspace text file, as a write left it, differs from the
+	// file in its git repository's HEAD. It covers every change since HEAD, not this write's alone.
+	Diff *Diff `json:"diff,omitempty"`
+}
+
+// Diff counts the lines a file has added and removed against Base: the file in HEAD, or nothing
+// for a file HEAD does not hold, whose lines are all added.
+type Diff struct {
+	Added   int      `json:"added"`
+	Removed int      `json:"removed"`
+	Base    DiffBase `json:"base"`
+	// Approx is true when so many lines changed that the counts are a lower bound: the lines
+	// each version has more copies of than the other.
+	Approx bool `json:"approx,omitempty"`
 }
 
 // FileStat is a file's size, mode and owner at the time of an event. For a write, it is the

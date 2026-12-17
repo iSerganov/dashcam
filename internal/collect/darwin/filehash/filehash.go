@@ -3,6 +3,7 @@
 package filehash
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -27,14 +28,17 @@ const quarantineAttr = "com.apple.quarantine"
 type Pool struct {
 	workers int
 	maxSize int64
+	diff    Differ
 	jobs    chan Job
 	results chan Result
 }
 
-// New returns a Pool of workers that queues at most queue jobs and hashes files of at most
-// maxSize bytes.
-func New(workers, queue int, maxSize int64) *Pool {
-	return &Pool{workers: workers, maxSize: maxSize, jobs: make(chan Job, queue), results: make(chan Result)}
+// New returns a Pool of workers that queues at most queue jobs, hashes files of at most maxSize
+// bytes, and counts lines with diff, which may be nil.
+func New(workers, queue int, maxSize int64, diff Differ) *Pool {
+	return &Pool{
+		workers: workers, maxSize: maxSize, diff: diff, jobs: make(chan Job, queue), results: make(chan Result),
+	}
 }
 
 // Submit queues j without waiting. It returns false when the queue is full, and the caller then
@@ -71,7 +75,7 @@ func (p *Pool) work(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case j := <-p.jobs:
-			res := Hash(j, p.maxSize)
+			res := Hash(ctx, j, p.maxSize, p.diff)
 			select {
 			case p.results <- res:
 			case <-ctx.Done():
@@ -81,11 +85,17 @@ func (p *Pool) work(ctx context.Context) {
 	}
 }
 
-// Hash reads j's file and returns its digest and quarantine flag, or busy past j.Deadline. It opens the path without
+// maxDiffSize is the largest file kept in memory for diff to count its lines.
+const maxDiffSize = 1 << 20
+
+// Hash reads j's file and returns its digest and quarantine flag, or busy past j.Deadline. When
+// j.Diff is set and the file is at most maxDiffSize, it also passes the content it read to diff,
+// so the file is read once for both, and stops diff at j.Deadline or when ctx is done. It opens
+// the path without
 // following a symlink in any part of it and without waiting on a FIFO. It reads only a regular
 // file on a local volume whose content is on disk, at most maxSize bytes long, that is still the
 // version in j.Want before and after the read.
-func Hash(j Job, maxSize int64) Result {
+func Hash(ctx context.Context, j Job, maxSize int64, diff Differ) Result {
 	res := Result{Key: j.Key}
 	if !j.Deadline.IsZero() && time.Now().After(j.Deadline) {
 		res.Skipped = event.HashBusy
@@ -102,20 +112,62 @@ func Hash(j Job, maxSize int64) Result {
 	if res.Skipped = check(fd, j.Want, maxSize); res.Skipped != "" {
 		return res
 	}
+	keep := j.Diff && diff != nil && j.Want.Size <= maxDiffSize
+	sum, content, skipped := digest(f, j.Want.Size, keep)
+	if skipped == "" {
+		skipped = check(fd, j.Want, maxSize)
+	}
+	if res.Skipped = skipped; skipped != "" {
+		return res
+	}
+	res.SHA256 = sum
+	res.Diff, res.DiffSkipped = countLines(ctx, j, diff, content)
+	return res
+}
+
+// countLines runs diff on content, which Hash read from j's file, until j.Deadline, when j asks
+// for its lines to be counted.
+func countLines(ctx context.Context, j Job, diff Differ, content []byte) (*event.Diff, string) {
+	switch {
+	case !j.Diff || diff == nil:
+		return nil, ""
+	case j.Want.Size > maxDiffSize:
+		return nil, DiffTooLarge
+	}
+	if !j.Deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, j.Deadline)
+		defer cancel()
+	}
+	d, skipped := diff(ctx, j.Path, content)
+	if skipped != "" {
+		return nil, skipped
+	}
+	return &d, ""
+}
+
+// digest reads size bytes of f and returns their SHA-256, with the bytes themselves when keep is
+// set, or changed when the file is shorter than size.
+func digest(f io.Reader, size int64, keep bool) (sum string, content []byte, skipped event.HashSkip) {
 	h := sha256.New()
-	_, err = io.CopyN(h, f, j.Want.Size)
+	var buf *bytes.Buffer
+	dst := io.Writer(h)
+	if keep {
+		// The size is known, so the buffer is made once rather than grown by doubling.
+		buf = bytes.NewBuffer(make([]byte, 0, size))
+		dst = io.MultiWriter(h, buf)
+	}
+	_, err := io.CopyN(dst, f, size)
 	switch {
 	case errors.Is(err, io.EOF):
-		res.Skipped = event.HashChanged
+		return "", nil, event.HashChanged
 	case err != nil:
-		res.Skipped = event.HashUnreadable
-	default:
-		res.Skipped = check(fd, j.Want, maxSize)
+		return "", nil, event.HashUnreadable
 	}
-	if res.Skipped == "" {
-		res.SHA256 = hex.EncodeToString(h.Sum(nil))
+	if buf == nil {
+		return hex.EncodeToString(h.Sum(nil)), nil, ""
 	}
-	return res
+	return hex.EncodeToString(h.Sum(nil)), buf.Bytes(), ""
 }
 
 func openSkip(err error) event.HashSkip {

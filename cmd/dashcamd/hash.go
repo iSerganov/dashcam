@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"maps"
+	"strings"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
@@ -60,10 +62,15 @@ type pendingHashes struct {
 	pending map[uint64]waitingWrite
 	hashed  int64
 	skipped map[event.HashSkip]int64
+	// diffed and diffSkipped count the line counts of workspace files, done and left out.
+	diffed      int64
+	diffSkipped map[string]int64
 }
 
 func newPendingHashes(pool hasher) *pendingHashes {
-	return &pendingHashes{pool: pool, pending: map[uint64]waitingWrite{}, skipped: map[event.HashSkip]int64{}}
+	return &pendingHashes{
+		pool: pool, pending: map[uint64]waitingWrite{}, skipped: map[event.HashSkip]int64{}, diffSkipped: map[string]int64{},
+	}
 }
 
 // start sends the file of ev, a closed write of version v, to be hashed, and returns the events
@@ -78,7 +85,9 @@ func (h *pendingHashes) start(ev *event.Event, v *eslogger.FileVersion, now time
 		return h.skip(ev, event.HashSecret)
 	}
 	h.last++
-	job := filehash.Job{Key: h.last, Path: ev.File.Path, Want: *v, Deadline: now.Add(hashWait)}
+	job := filehash.Job{
+		Key: h.last, Path: ev.File.Path, Want: *v, Deadline: now.Add(hashWait), Diff: countsLines(ev.File),
+	}
 	if !h.pool.Submit(job) {
 		return h.skip(ev, event.HashBusy)
 	}
@@ -94,7 +103,13 @@ func (h *pendingHashes) done(res filehash.Result) []*event.Event {
 		return nil
 	}
 	delete(h.pending, res.Key)
-	p.ev.File.Quarantined = res.Quarantined
+	p.ev.File.Quarantined, p.ev.File.Diff = res.Quarantined, res.Diff
+	switch {
+	case res.Diff != nil:
+		h.diffed++
+	case res.DiffSkipped != "":
+		h.diffSkipped[res.DiffSkipped]++
+	}
 	if res.Skipped != "" {
 		return h.skip(p.ev, res.Skipped)
 	}
@@ -118,11 +133,21 @@ func (h *pendingHashes) health() *health.Hashes {
 	if h.pool == nil {
 		return nil
 	}
-	out := &health.Hashes{Hashed: h.hashed, Skipped: make(map[string]int64, len(h.skipped))}
+	out := &health.Hashes{Hashed: h.hashed, Skipped: make(map[string]int64, len(h.skipped)), Diffed: h.diffed}
 	for reason, n := range h.skipped {
 		out.Skipped[string(reason)] = n
 	}
+	if len(h.diffSkipped) > 0 {
+		out.DiffSkipped = maps.Clone(h.diffSkipped)
+	}
 	return out
+}
+
+// countsLines reports whether the lines of a write to f are counted: f is in the workspace, and
+// not in a folder of installed packages or in git's own folder, whose files git does not track
+// and whose writes come by the thousand.
+func countsLines(f *event.File) bool {
+	return f.Class == event.PathWorkspace && !strings.Contains(f.Path, "/node_modules/") && !strings.Contains(f.Path, "/.git/")
 }
 
 func (h *pendingHashes) giveUp(ends func(waitingWrite) bool) []*event.Event {

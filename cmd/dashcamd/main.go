@@ -64,14 +64,15 @@ func start(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	r := &recorder{
-		cfg:     cfg,
-		src:     src,
-		net:     networkSources(cfg, logger),
-		hasher:  newHasher(),
-		running: running,
-		logger:  logger,
-		now:     time.Now,
-		host:    host,
+		cfg:       cfg,
+		src:       src,
+		net:       networkSources(cfg, logger),
+		hasher:    newHasher(),
+		readUsage: usageReader(),
+		running:   running,
+		logger:    logger,
+		now:       time.Now,
+		host:      host,
 	}
 	logger.InfoContext(ctx, "dashcamd started", "pid", os.Getpid())
 	if err := r.run(ctx); err != nil {

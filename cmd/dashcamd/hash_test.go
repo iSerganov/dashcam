@@ -57,8 +57,10 @@ func closedWrite() *event.Event {
 	return &event.Event{Time: t0, Kind: event.KindFileWrite, File: &event.File{Path: workDir + "/a.go"}}
 }
 
+func truncated(f *event.File) { f.PathTruncated = true }
+
 func (s *HashSuite) TestAClosedWriteIsStoredWithItsHashOrWhyItHasNone() {
-	version := &eslogger.FileVersion{Size: 140}
+	version, lines := &eslogger.FileVersion{Size: 140}, &event.Diff{Added: 3, Base: event.DiffHead}
 	cases := []struct {
 		name            string
 		room            int
@@ -68,10 +70,16 @@ func (s *HashSuite) TestAClosedWriteIsStoredWithItsHashOrWhyItHasNone() {
 		wantSHA256      string
 		wantSkipped     event.HashSkip
 		wantQuarantined bool
+		wantDiff        *event.Diff
 	}{
 		{
 			name: "a hashed file gives its digest and quarantine flag", room: 1, version: version,
 			answer: &filehash.Result{SHA256: digest, Quarantined: true}, wantSHA256: digest, wantQuarantined: true,
+		},
+		{
+			name: "a workspace file asks for its line counts and gets them", room: 1, version: version,
+			file:   func(f *event.File) { f.Class = event.PathWorkspace },
+			answer: &filehash.Result{SHA256: digest, Diff: lines}, wantSHA256: digest, wantDiff: lines,
 		},
 		{
 			name: "a skipped file gives the reason", room: 1, version: version,
@@ -83,10 +91,7 @@ func (s *HashSuite) TestAClosedWriteIsStoredWithItsHashOrWhyItHasNone() {
 			file: func(f *event.File) { f.Class = event.PathSecret }, wantSkipped: event.HashSecret,
 		},
 		{name: "a close with no stat is stored at once with no hash", room: 1},
-		{
-			name: "a path the OS cut short is stored at once with no hash", room: 1, version: version,
-			file: func(f *event.File) { f.PathTruncated = true },
-		},
+		{name: "a path the OS cut short is stored at once with no hash", room: 1, version: version, file: truncated},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
@@ -101,6 +106,7 @@ func (s *HashSuite) TestAClosedWriteIsStoredWithItsHashOrWhyItHasNone() {
 			if c.answer != nil {
 				s.Require().Empty(got, "the write waits for its hash")
 				s.Equal(t0.Add(hashWait), pool.jobs[0].Deadline)
+				s.Equal(countsLines(ev.File), pool.jobs[0].Diff)
 				res := *c.answer
 				res.Key = pool.jobs[0].Key
 				got = h.done(res)
@@ -110,6 +116,7 @@ func (s *HashSuite) TestAClosedWriteIsStoredWithItsHashOrWhyItHasNone() {
 			s.Equal(c.wantSHA256, ev.File.SHA256)
 			s.Equal(c.wantSkipped, ev.File.HashSkipped)
 			s.Equal(c.wantQuarantined, ev.File.Quarantined)
+			s.Equal(c.wantDiff, ev.File.Diff)
 		})
 	}
 }
@@ -127,6 +134,43 @@ func (s *HashSuite) TestAWriteWithNoResultIsBusyAfterTheWaitAndItsLateResultIsDr
 	s.Equal([]*event.Event{stopping}, h.flush())
 	s.Equal(event.HashBusy, stopping.File.HashSkipped)
 	s.Equal(&health.Hashes{Skipped: map[string]int64{"busy": 2}}, h.health())
+}
+
+func (s *HashSuite) TestOnlyAWorkspaceFileOutsidePackageAndGitFoldersHasItsLinesCounted() {
+	cases := []struct {
+		name string
+		file event.File
+		want bool
+	}{
+		{"a workspace file", event.File{Path: workDir + "/main.go", Class: event.PathWorkspace}, true},
+		{"an installed package's file", event.File{Path: workDir + "/node_modules/a/index.js", Class: event.PathWorkspace}, false},
+		{"a file in git's own folder", event.File{Path: workDir + "/.git/config", Class: event.PathWorkspace}, false},
+		{"a file outside the workspace", event.File{Path: "/tmp/a.go", Class: event.PathOther}, false},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, countsLines(&c.file))
+		})
+	}
+}
+
+func (s *HashSuite) TestTheHealthFileCountsLineCountsDoneAndSkippedByReason() {
+	pool := newFakeHasher(3, nil)
+	h := newPendingHashes(pool)
+	results := []filehash.Result{
+		{SHA256: digest, Diff: &event.Diff{Added: 1, Base: event.DiffHead}},
+		{SHA256: digest, DiffSkipped: "no_repo"},
+		{SHA256: digest},
+	}
+	for i, res := range results {
+		s.Require().Empty(h.start(closedWrite(), &eslogger.FileVersion{Size: 1}, t0))
+		res.Key = pool.jobs[i].Key
+		s.Require().Len(h.done(res), 1)
+	}
+
+	s.Equal(&health.Hashes{
+		Hashed: 3, Skipped: map[string]int64{}, Diffed: 1, DiffSkipped: map[string]int64{"no_repo": 1},
+	}, h.health())
 }
 
 func (s *HashSuite) TestTheHealthFileHasNoHashCountsWithoutAPool() {

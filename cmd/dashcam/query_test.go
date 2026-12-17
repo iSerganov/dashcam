@@ -417,6 +417,65 @@ func (s *QuerySuite) TestWhatDigestsEachKindFamily() {
 	}
 }
 
+func (s *QuerySuite) TestWhatDigestsWritesAndExits() {
+	cases := []struct {
+		name string
+		ev   event.Event
+		want string
+	}{
+		{
+			name: "an exit shows its code, run time and CPU time",
+			ev: event.Event{Kind: event.KindProcExit, Proc: event.Proc{
+				Args: []string{"go", "test"}, Exit: &event.Exit{Code: new(3), RunMS: 4120, CPUMS: 1230},
+			}},
+			want: "go test · exit 3 · 4.1 s · cpu 1.2 s",
+		},
+		{
+			name: "an exit by a signal with no run time shows the signal",
+			ev:   event.Event{Kind: event.KindProcExit, Proc: event.Proc{Args: []string{"sleep", "9"}, Exit: &event.Exit{Signal: 9}}},
+			want: "sleep 9 · signal 9",
+		},
+		{
+			name: "a run of a file the session wrote says so",
+			ev:   event.Event{Kind: event.KindProcExec, Proc: event.Proc{Args: []string{"./build.sh"}, WrittenInSession: true}},
+			want: "./build.sh · written in session",
+		},
+		{
+			name: "a write shows its sizes and the lines it changed",
+			ev: event.Event{Kind: event.KindFileWrite, File: &event.File{
+				Path: testHome + "/r/retry.go", Stat: &event.FileStat{Size: 1434}, SizeBefore: new(int64(1229)),
+				Diff: &event.Diff{Added: 12, Removed: 3, Base: event.DiffHead},
+			}},
+			want: "~/r/retry.go · 1.2 KiB → 1.4 KiB · +12 −3",
+		},
+		{
+			name: "a write of a new file git does not track shows one size and says untracked",
+			ev: event.Event{Kind: event.KindFileWrite, File: &event.File{
+				Path: testHome + "/r/new.go", Stat: &event.FileStat{Size: 300}, Diff: &event.Diff{Added: 20, Base: event.DiffUntracked},
+			}},
+			want: "~/r/new.go · 300 B · +20 −0 untracked",
+		},
+		{
+			name: "a write past the edit bound says its counts are about that many",
+			ev: event.Event{Kind: event.KindFileWrite, File: &event.File{
+				Path: testHome + "/r/big.go", Stat: &event.FileStat{Size: 300}, Diff: &event.Diff{Added: 4100, Removed: 4000, Approx: true},
+			}},
+			want: "~/r/big.go · 300 B · about +4100 −4000",
+		},
+		{
+			name: "a write with no stat shows only its path",
+			ev:   event.Event{Kind: event.KindFileWrite, File: &event.File{Path: testHome + "/r/a.go"}},
+			want: "~/r/a.go",
+		},
+	}
+	e := env{home: testHome}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, e.what(&c.ev))
+		})
+	}
+}
+
 func (s *QuerySuite) TestParseTimeReadsDurationsDaysTimesAndDates() {
 	cases := []struct {
 		name    string
