@@ -21,4 +21,6 @@ func TestNoCgoSuite(t *testing.T) {
 func (s *NoCgoSuite) TestNothingIsAvailableAndNothingIsReturned() {
 	s.False(Available())
 	s.Empty(Snapshot([]int{os.Getpid()}))
+	_, read := UsageOf(os.Getpid())
+	s.False(read)
 }

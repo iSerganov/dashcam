@@ -1,9 +1,9 @@
 //go:build darwin
 
-// Package sockets lists the TCP and UDP sockets that processes hold open, by reading libproc.
-// Endpoint Security has no network events, so dashcamd polls this for the processes of agent
-// trees (decision D12). The reading is done by one cgo file; a build without cgo compiles and
-// reports no sockets.
+// Package sockets reads libproc: the TCP and UDP sockets that processes hold open, and the CPU
+// time, disk bytes and peak memory each has used. Endpoint Security reports neither, so dashcamd
+// polls this for the processes of agent trees (decision D12). The reading is done by one cgo file;
+// a build without cgo compiles and reports nothing.
 package sockets
 
 import (
@@ -45,4 +45,18 @@ type Process struct {
 	// before, since it differs for each.
 	Start   time.Time
 	Sockets []Socket
+}
+
+// Usage is what a process used from its start to the time it was read.
+type Usage struct {
+	// CPU is the user and system time it ran.
+	CPU time.Duration
+	// DiskRead and DiskWritten are the bytes of its disk I/O, as the kernel counts them.
+	DiskRead, DiskWritten int64
+	// PeakMem is the largest physical memory footprint it reached, in bytes.
+	PeakMem int64
+	// Born is the kernel's stamp of the process's start, in a clock of its own. Two reads of one
+	// process give the same Born, and a later process with the same PID gives another, even after
+	// the process exited, when its start time can no longer be read.
+	Born uint64
 }

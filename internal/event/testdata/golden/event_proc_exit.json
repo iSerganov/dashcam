@@ -11,7 +11,10 @@
     "ppid": 50140,
     "exe": "/usr/bin/git",
     "uid": 501,
-    "exit": {"code": 3, "run_ms": 4120}
+    "exit": {
+      "code": 3, "run_ms": 4120, "cpu_ms": 870, "peak_mem": 41943040,
+      "disk_read": 1048576, "disk_written": 65536
+    }
   },
   "intent": null,
   "score": 0,
