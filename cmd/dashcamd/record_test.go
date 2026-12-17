@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -40,6 +41,9 @@ const (
 )
 
 const shell, agent, child, other, seeded = 100, 200, 201, 300, 400
+
+// workDir is the folder the agent starts in, its session's workspace.
+const workDir = "/Users/dev/work"
 
 var t0 = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
@@ -103,7 +107,7 @@ func (s *RecordSuite) TestFileEventsGetTheClassOfTheirPathInTheirSession() {
 	secret := rec(event.KindFileRead, event.Proc{PID: child})
 	secret.Event.File.Path = "/Users/dev/.ssh/id_ed25519"
 	r := s.recorder(&fakeSource{recs: []eslogger.Record{
-		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: "/Users/dev/work"}),
+		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 		rec(event.KindFileWrite, event.Proc{PID: child}),
 		secret,
@@ -128,13 +132,13 @@ func (s *RecordSuite) TestWritesASessionRecordPerSessionWhenItStops() {
 		want func(r event.SessionRecord)
 	}{
 		{"an agent still running is written open with every event counted", []eslogger.Record{
-			rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: "/Users/dev/work"}),
+			rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 			rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 			rec(event.KindFileWrite, event.Proc{PID: child}),
 		}, func(r event.SessionRecord) {
 			s.True(r.Ended.IsZero())
 			s.Equal(3, r.Events.Total)
-			s.Equal("/Users/dev/work", r.Workspace)
+			s.Equal(workDir, r.Workspace)
 		}},
 		{"an agent that exited is written ended, with its exit counted", []eslogger.Record{
 			rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe}),
@@ -164,7 +168,7 @@ func (s *RecordSuite) TestQuietReadsAreMergedOrLeftOutAndCountedInASummary() {
 		r.Event.File.Path = path
 		return r
 	}
-	folder := readOf("/Users/dev/work")
+	folder := readOf(workDir)
 	folder.Directory = true
 	cases := []struct {
 		name        string
@@ -205,6 +209,48 @@ func (s *RecordSuite) TestQuietReadsAreMergedOrLeftOutAndCountedInASummary() {
 			s.Equal(t0, got.Start)
 		})
 	}
+}
+
+func (s *RecordSuite) TestABurstOfReadsIsCappedButNoiseSecretsAndListingsAreHandledApart() {
+	const burst = 2000
+	withPath := func(kind event.Kind, path string) eslogger.Record {
+		r := rec(kind, event.Proc{PID: child})
+		r.Event.File.Path = path
+		return r
+	}
+	recs := make([]eslogger.Record, 0, burst+5)
+	recs = append(recs,
+		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
+		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
+	)
+	for i := range burst {
+		recs = append(recs, withPath(event.KindFileRead, fmt.Sprintf("/Users/dev/work/gen/f%d.txt", i)))
+	}
+	recs = append(recs,
+		withPath(event.KindFileRead, "/Users/dev/.ssh/id_ed25519"),
+		withPath(event.KindFileReaddir, "/Users/dev/work/gen"),
+		withPath(event.KindFileRead, "/usr/lib/libSystem.B.dylib"),
+	)
+	r := s.recorder(&fakeSource{recs: recs})
+	r.running = func() ([]proctree.Proc, error) { return nil, nil }
+
+	s.Require().NoError(r.run(context.Background()))
+
+	stored := map[string]int{}
+	for _, ev := range s.stored(r.cfg.dataDir) {
+		if ev.File != nil && ev.Proc.PID == child {
+			stored[string(ev.Kind)+" "+string(ev.File.Class)]++
+		}
+	}
+	summaries := s.summaries(r.cfg.dataDir)
+	s.Require().Len(summaries, 1)
+	sum := summaries[0]
+	s.Equal(1, stored["file.read secret"], "a secret read in the burst is stored")
+	s.Equal(1, stored["file.readdir workspace"], "a folder listing in the burst is stored")
+	s.LessOrEqual(stored["file.read workspace"], maxInfoPerMinute)
+	s.Equal(burst, stored["file.read workspace"]+sum.Capped, "every read past the cap is counted")
+	s.Equal(1, sum.Noise, "the library read is counted as noise, not stored")
+	s.Equal(burst+2, sum.Reads)
 }
 
 func (s *RecordSuite) TestAFolderOpenIsNotCountedAsAnEventOfTheSession() {

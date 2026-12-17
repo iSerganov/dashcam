@@ -50,12 +50,12 @@ func New(window time.Duration) *Merger {
 // holds only while scoring runs before Add: until it does, every event is at INFO. The held event
 // keeps the time of the first read.
 func (m *Merger) Add(ev *event.Event) (ready []*event.Event, merged bool) {
-	if ev.Kind != event.KindFileRead || ev.Level != event.LevelInfo || ev.File == nil {
+	if !mergeable(ev) {
 		return []*event.Event{ev}, false
 	}
 	k := keyOf(ev)
 	if first := m.held[k]; first != nil {
-		if ev.Time.Before(first.Time.Add(m.window)) {
+		if m.Joins(ev) {
 			first.Count = max(first.Count, 1) + 1
 			return nil, true
 		}
@@ -63,6 +63,19 @@ func (m *Merger) Add(ev *event.Event) (ready []*event.Event, merged bool) {
 	}
 	m.held[k] = ev
 	return ready, false
+}
+
+// Joins reports whether Add would fold ev into an event it holds, without changing anything.
+func (m *Merger) Joins(ev *event.Event) bool {
+	if !mergeable(ev) {
+		return false
+	}
+	first := m.held[keyOf(ev)]
+	return first != nil && ev.Time.Before(first.Time.Add(m.window))
+}
+
+func mergeable(ev *event.Event) bool {
+	return ev.Kind == event.KindFileRead && ev.Level == event.LevelInfo && ev.File != nil
 }
 
 // Due releases the held events whose window has ended by now, oldest first.

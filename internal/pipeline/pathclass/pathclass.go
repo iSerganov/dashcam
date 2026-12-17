@@ -256,3 +256,34 @@ var places = []rule{
 	{class: event.PathSystem, match: under("/private/etc")},
 	{class: event.PathSystem, match: under("/Applications")},
 }
+
+// IsNoise reports whether a read of p is runtime noise: a library, locale or runtime file
+// that every process loads, a dependency in the workspace's node_modules, or an agent's own
+// install folder. The caller keeps a read of a secret, an agent's config or a persistence item,
+// whatever its folder.
+func IsNoise(p, workspace string) bool {
+	p, workspace = withoutDataVolume(p), withoutDataVolume(workspace)
+	parts := split(p)
+	if workspace != "" && strings.HasPrefix(p, workspace+"/") && inNodeModules(parts) {
+		return true
+	}
+	return slices.ContainsFunc(noise, func(m matcher) bool { return m(parts) })
+}
+
+var inNodeModules = within("node_modules")
+
+// noise holds the folders whose reads are counted, not stored. Each entry has a test.
+var noise = []matcher{
+	under("/System/Volumes/Preboot/Cryptexes/OS"),
+	under("/System/Library/Frameworks"),
+	under("/System/Library/PrivateFrameworks"),
+	under("/usr/lib"),
+	under("/usr/share/locale"),
+	under("/usr/share/zoneinfo"),
+	under("/opt/homebrew/Cellar/*/*/lib"),
+	under("/usr/local/Cellar/*/*/lib"),
+	// Agents installed with npm, such as Codex CLI and Gemini CLI, run from these folders.
+	under("/opt/homebrew/lib/node_modules"),
+	under("/usr/local/lib/node_modules"),
+	home(".local/share/claude"),
+}

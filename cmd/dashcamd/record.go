@@ -210,14 +210,55 @@ func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
 		return nil
 	}
 	r.sessions.Observe(ev.Session.ID, ev)
-	ready, merged := r.merger.Add(ev)
 	if isRead {
 		r.summaries.Read(ev)
 	}
+	if !r.storable(ev) {
+		return nil
+	}
+	ready, merged := r.merger.Add(ev)
 	if merged {
 		r.summaries.Merged(ev)
 	}
 	return ready
+}
+
+// maxInfoPerMinute is the most INFO events a process stores in a minute; the rest are counted in
+// the minute's summary. It is a placeholder, to be tuned from a measured agent session.
+const maxInfoPerMinute = 200
+
+// storable reports whether ev goes on to the store. A noise read, or an INFO event past the
+// process's cap for the minute, is counted in the summary instead. A repeat that the merger
+// folds is storable without using the cap, since it adds no event.
+func (r *recorder) storable(ev *event.Event) bool {
+	if !cappable(ev) {
+		return true
+	}
+	if ev.Kind == event.KindFileRead && pathclass.IsNoise(ev.File.Path, r.sessions.Workspace(ev.Session.ID)) {
+		r.summaries.Noise(ev)
+		return false
+	}
+	return r.merger.Joins(ev) || r.summaries.Admit(ev, maxInfoPerMinute)
+}
+
+// cappableKinds are the kinds a cap may leave out. Writes, creates, deletes, renames, mode and
+// owner changes, execs and folder listings are always stored.
+var cappableKinds = map[event.Kind]bool{
+	event.KindFileRead: true, event.KindFileOpen: true, event.KindProcFork: true, event.KindProcExit: true,
+}
+
+// protectedClasses are the paths whose events are always stored.
+var protectedClasses = map[event.PathClass]bool{
+	event.PathSecret: true, event.PathAgentConfig: true, event.PathPersistence: true,
+}
+
+// cappable reports whether the noise list and the cap may leave ev out: an INFO event of a
+// cappable kind, not about a protected path.
+func cappable(ev *event.Event) bool {
+	if ev.Level != event.LevelInfo || !cappableKinds[ev.Kind] {
+		return false
+	}
+	return ev.File == nil || !protectedClasses[ev.File.Class]
 }
 
 // applyChanges passes the opened or the closed sessions of changes to the tracker.

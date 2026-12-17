@@ -51,6 +51,22 @@ func (s *SummarySuite) TestDueWritesARecordPerProcessMinuteThatLeftSomethingOut(
 	s.Empty(tr.Due(t0.Add(time.Minute)), "a record is written once")
 }
 
+func (s *SummarySuite) TestAdmitStoresUpToTheCapPerMinuteThenCountsTheRest() {
+	tr := New()
+	admitted := make([]bool, 0, 4)
+	for _, sec := range []int{1, 2, 3, 61} {
+		admitted = append(admitted, tr.Admit(by(1, sec), 2))
+	}
+	tr.Noise(by(1, 4))
+
+	s.Equal([]bool{true, true, false, true}, admitted, "the third of a minute is past the cap, and the next minute starts again")
+	due := tr.Flush()
+	s.Require().Len(due, 1, "the second minute left nothing out")
+	s.Equal(1, due[0].Capped)
+	s.Equal(1, due[0].Noise)
+	s.Zero(due[0].Reads, "Admit and Noise do not count reads; Read does")
+}
+
 func (s *SummarySuite) TestFlushWritesTheMinuteThatHasNotEnded() {
 	tr := New()
 	tr.Directory(by(1, 3))
