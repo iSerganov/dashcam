@@ -11,7 +11,10 @@
     "ppid": 50140,
     "exe": "/bin/sleep",
     "uid": 501,
-    "exit": {"signal": 9, "run_ms": 30005}
+    "exit": {
+      "signal": 9, "run_ms": 30005, "cpu_ms": 12, "peak_mem": 1179648,
+      "sampled_at": "2026-11-27T10:08:15.25-08:00"
+    }
   },
   "intent": null,
   "score": 0,

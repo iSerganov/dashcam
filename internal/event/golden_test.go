@@ -35,8 +35,8 @@ func (s *GoldenSuite) TestEventRecordsRoundTrip() {
 		{"write to a path the OS cut short keeps the truncation flag", "event_file_write_truncated.json"},
 		{"write keeps the file's size before, its stat and hash after, and how many writes it joins", "event_file_write_stat.json"},
 		{"write of a file too large to hash keeps why it has no hash", "event_file_write_hash_skipped.json"},
-		{"exit of a process keeps its code and run time", "event_proc_exit.json"},
-		{"exit of a process a signal killed keeps the signal and no code", "event_proc_exit_signal.json"},
+		{"exit of a process keeps its code, run time and usage", "event_proc_exit.json"},
+		{"exit of a process a signal killed keeps the signal, no code, and when its usage was sampled", "event_proc_exit_signal.json"},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {

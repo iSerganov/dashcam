@@ -101,6 +101,16 @@ type Exit struct {
 	Signal int  `json:"signal,omitempty"`
 	// RunMS is how long the process ran, from its start to its exit; 0 when its start is unknown.
 	RunMS int64 `json:"run_ms,omitempty"`
+	// CPUMS is the user and system CPU time the process used, in milliseconds.
+	CPUMS int64 `json:"cpu_ms,omitempty"`
+	// PeakMem is the largest physical memory footprint the process reached, in bytes.
+	PeakMem int64 `json:"peak_mem,omitempty"`
+	// DiskRead and DiskWritten are the bytes of the process's disk I/O.
+	DiskRead    int64 `json:"disk_read,omitempty"`
+	DiskWritten int64 `json:"disk_written,omitempty"`
+	// SampledAt is when the usage above was read, when that was before the exit because the
+	// process could no longer be read at it; zero when it was read at the exit.
+	SampledAt time.Time `json:"sampled_at,omitzero"`
 }
 
 // File is the file or folder an action touched.

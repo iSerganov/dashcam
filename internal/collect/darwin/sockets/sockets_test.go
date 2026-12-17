@@ -3,9 +3,11 @@
 package sockets
 
 import (
+	"crypto/sha256"
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"syscall"
 	"testing"
 	"time"
@@ -113,6 +115,40 @@ func (s *SocketsSuite) TestLeavesOutAProcessThatCannotBeRead() {
 
 	s.Require().Len(procs, 1)
 	s.Equal(os.Getpid(), procs[0].PID)
+}
+
+func (s *SocketsSuite) TestUsageGrowsAsTheProcessRuns() {
+	before, read := UsageOf(os.Getpid())
+	s.Require().True(read)
+
+	for end := time.Now().Add(50 * time.Millisecond); time.Now().Before(end); {
+		_ = sha256.Sum256([]byte("spin"))
+	}
+	after, read := UsageOf(os.Getpid())
+
+	s.Require().True(read)
+	s.Greater(after.CPU, before.CPU)
+	s.Positive(after.PeakMem)
+	s.Equal(before.Born, after.Born)
+}
+
+func (s *SocketsSuite) TestUsageAnswersForAnExitedProcessUntilItIsReaped() {
+	child := exec.CommandContext(s.T().Context(), "/bin/sleep", "5")
+	s.Require().NoError(child.Start())
+	pid := child.Process.Pid
+	alive, read := UsageOf(pid)
+	s.Require().True(read)
+
+	s.Require().NoError(child.Process.Kill())
+	s.Require().Eventually(func() bool { _, running := startOf(pid); return !running }, 5*time.Second, 10*time.Millisecond)
+	exited, read := UsageOf(pid)
+	_ = child.Wait()
+	_, readReaped := UsageOf(pid)
+
+	s.Require().True(read, "a process not yet reaped still has its usage")
+	s.Equal(alive.Born, exited.Born)
+	s.GreaterOrEqual(exited.CPU, alive.CPU)
+	s.False(readReaped)
 }
 
 func (s *SocketsSuite) TestIsAvailableWithCgo() {

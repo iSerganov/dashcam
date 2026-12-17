@@ -4,7 +4,9 @@ package sockets
 
 /*
 #include <libproc.h>
+#include <mach/mach_time.h>
 #include <sys/proc_info.h>
+#include <sys/resource.h>
 #include <netinet/in.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -81,6 +83,31 @@ static int dc_sockets(int pid, dc_socket *out, int max) {
 	return n;
 }
 
+// dc_usage is the part of rusage_info_v4 Go needs, with the times in nanoseconds.
+typedef struct {
+	uint64_t cpu_ns;
+	uint64_t disk_read, disk_written;
+	uint64_t peak_mem;
+	uint64_t born;
+} dc_usage;
+
+// dc_rusage fills out with the usage of pid and returns 0, or returns -1 when the process cannot
+// be read. It answers for a process that exited and was not yet reaped. rusage counts time in
+// Mach absolute units, which are 1 ns on Intel and 125/3 ns on Apple silicon, so it converts them
+// with the timebase the kernel reports rather than with a constant.
+static int dc_rusage(int pid, dc_usage *out) {
+	struct rusage_info_v4 ri;
+	if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&ri) != 0) return -1;
+	mach_timebase_info_data_t tb;
+	if (mach_timebase_info(&tb) != KERN_SUCCESS || tb.denom == 0) return -1;
+	out->cpu_ns = (ri.ri_user_time + ri.ri_system_time) * tb.numer / tb.denom;
+	out->disk_read = ri.ri_diskio_bytesread;
+	out->disk_written = ri.ri_diskio_byteswritten;
+	out->peak_mem = ri.ri_lifetime_max_phys_footprint;
+	out->born = ri.ri_proc_start_abstime;
+	return 0;
+}
+
 // dc_start returns 0 and the creation time of pid, or -1 when the process cannot be read.
 static int dc_start(int pid, int64_t *sec, int64_t *usec) {
 	struct proc_bsdinfo info;
@@ -137,6 +164,23 @@ func Snapshot(pids []int) []Process {
 		out = append(out, p)
 	}
 	return out
+}
+
+// UsageOf returns what the process pid has used since it started, and false when it cannot be
+// read: it is gone, was reaped, or belongs to another user while dashcamd is not root. A process
+// that exited but was not yet reaped by its parent still answers.
+func UsageOf(pid int) (Usage, bool) {
+	var raw C.dc_usage
+	if C.dc_rusage(C.int(pid), &raw) != 0 {
+		return Usage{}, false
+	}
+	return Usage{
+		CPU:         time.Duration(raw.cpu_ns),
+		DiskRead:    int64(raw.disk_read),
+		DiskWritten: int64(raw.disk_written),
+		PeakMem:     int64(raw.peak_mem),
+		Born:        uint64(raw.born),
+	}, true
 }
 
 func startOf(pid int) (time.Time, bool) {
