@@ -230,3 +230,35 @@ func (s *ClassifySuite) TestTheDefaultCheckFindsAGitFolderOrFile() {
 	s.Require().NoError(os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: ../real\n"), 0o600))
 	s.True(hasGitEntry(dir))
 }
+
+func (s *ClassifySuite) TestNoise() {
+	cases := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"the dyld shared cache is noise", "/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e", true},
+		{"a system framework is noise", "/System/Library/Frameworks/Security.framework/Security", true},
+		{"a private framework is noise", "/System/Library/PrivateFrameworks/Example.framework/Example", true},
+		{"a system library is noise", "/usr/lib/libSystem.B.dylib", true},
+		{"a locale file is noise", "/usr/share/locale/en_US.UTF-8/LC_CTYPE", true},
+		{"a time zone file is noise", "/usr/share/zoneinfo/UTC", true},
+		{"a Homebrew library is noise", "/opt/homebrew/Cellar/openssl@3/3.4.0/lib/libssl.3.dylib", true},
+		{"an Intel Homebrew library is noise", "/usr/local/Cellar/openssl@3/3.4.0/lib/libssl.3.dylib", true},
+		{"an agent installed with npm is noise", "/opt/homebrew/lib/node_modules/@openai/codex/dist/cli.js", true},
+		{"an agent installed with npm on Intel is noise", "/usr/local/lib/node_modules/@google/gemini-cli/dist/index.js", true},
+		{"Claude Code's own install folder is noise", "/Users/dev/.local/share/claude/versions/2.1.0", true},
+		{"a dependency in the workspace is noise", workspace + "/node_modules/left-pad/index.js", true},
+		{"a case-changed framework path is noise", "/SYSTEM/Library/Frameworks/Security.framework/Security", true},
+		{"node_modules outside the workspace is not noise", "/Users/dev/other/node_modules/left-pad/index.js", false},
+		{"a Homebrew binary is not noise", "/opt/homebrew/Cellar/git/2.47.0/bin/git", false},
+		{"a workspace source file is not noise", workspace + "/retry.go", false},
+		{"/usr/libexec is not /usr/lib", "/usr/libexec/path_helper", false},
+		{"a system preference is not noise", "/Library/Preferences/com.apple.loginwindow.plist", false},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, IsNoise(c.path, workspace))
+		})
+	}
+}

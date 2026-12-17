@@ -83,6 +83,18 @@ func (s *MergeSuite) TestAddReportsWhichEventsWereFolded() {
 	s.True(second)
 }
 
+func (s *MergeSuite) TestJoinsSaysWhatAddWouldFoldWithoutChangingIt() {
+	m := New(DefaultWindow)
+	s.False(m.Joins(read(0, 1, pathA)), "nothing is held yet")
+	m.Add(read(0, 1, pathA))
+
+	s.True(m.Joins(read(500, 1, pathA)), "a repeat inside the window")
+	s.False(m.Joins(read(1000, 1, pathA)), "a repeat after the window")
+	s.False(m.Joins(read(500, 1, pathB)), "another path")
+	s.Require().Len(m.Flush(), 1)
+	s.Zero(m.Flush(), "Joins held nothing")
+}
+
 func (s *MergeSuite) TestNothingButAnInfoReadIsHeld() {
 	scored := read(0, 1, pathA)
 	scored.Level = event.LevelLow

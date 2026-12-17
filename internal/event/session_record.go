@@ -88,8 +88,8 @@ func (c *LevelCounts) Add(l Level, n int) {
 const WindowMinute = "minute"
 
 // SummaryRecord counts what one process did in one minute that the log leaves out: the repeats
-// of quiet file reads merged into a stored event's count, the folder opens that were not stored,
-// and the connections past the cap. It is written only for a minute in which something was left
+// of quiet file reads merged into a stored event's count, the folder opens and noise reads that
+// were not stored, and the events and connections past their caps. It is written only for a minute in which something was left
 // out, so a process that reads 40,000 files in a minute shows how many were dropped. When an event
 // reaches dashcamd after its minute was written, a second record covers the same minute, so a
 // reader adds the records of a minute.
@@ -102,8 +102,7 @@ type SummaryRecord struct {
 	PID       int       `json:"pid"`
 	// Process is the base name of the process's executable.
 	Process string `json:"process"`
-	// Reads counts every file read seen, stored or merged into another event, folder opens not
-	// included.
+	// Reads counts every file read seen, stored or not, folder opens not included.
 	Reads int `json:"reads"`
 	// Merged counts the reads that were folded into the count of an earlier stored event.
 	Merged int `json:"merged"`
@@ -112,6 +111,11 @@ type SummaryRecord struct {
 	// NetDropped counts the net.connect events left out because the process opened more flows
 	// in the minute than the cap allows.
 	NetDropped int `json:"net_dropped,omitempty"`
+	// Noise counts the reads of libraries, locales and runtimes that were not stored.
+	Noise int `json:"noise,omitempty"`
+	// Capped counts the INFO events left out because the process stored more in the minute than
+	// the cap allows.
+	Capped int `json:"capped,omitempty"`
 	// PrevHash and Hash must stay the last fields: package chain hashes the line up to them.
 	PrevHash string `json:"prev_hash,omitempty"`
 	Hash     string `json:"hash,omitempty"`

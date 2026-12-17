@@ -21,8 +21,10 @@ type key struct {
 }
 
 type counts struct {
-	process                                string
-	reads, merged, directories, netDropped int
+	process                                               string
+	reads, merged, directories, netDropped, noise, capped int
+	// stored counts the INFO events Admit let through.
+	stored int
 }
 
 // Tracker counts the quiet file reads of each process in the minute they happen. It is not safe
@@ -56,6 +58,23 @@ func (t *Tracker) NetDropped(ev *event.Event) {
 	t.of(ev).netDropped++
 }
 
+// Noise counts a read of a library, locale or runtime file that was not stored.
+func (t *Tracker) Noise(ev *event.Event) {
+	t.of(ev).noise++
+}
+
+// Admit reports whether ev may be stored under a cap of limit INFO events per process and
+// minute. It counts ev as stored when it may be, and as capped when it may not.
+func (t *Tracker) Admit(ev *event.Event, limit int) bool {
+	c := t.of(ev)
+	if c.stored >= limit {
+		c.capped++
+		return false
+	}
+	c.stored++
+	return true
+}
+
 // Due returns the records of the minutes that ended before now, and forgets those minutes. A
 // minute in which nothing was left out gets no record. The records come ordered by minute, then
 // PID.
@@ -76,11 +95,12 @@ func (t *Tracker) release(ended func(key) bool) []*event.SummaryRecord {
 			continue
 		}
 		delete(t.windows, k)
-		if c.merged+c.directories+c.netDropped > 0 {
+		if c.merged+c.directories+c.netDropped+c.noise+c.capped > 0 {
 			out = append(out, &event.SummaryRecord{
 				RecordType: event.RecordTypeSummary, Window: event.WindowMinute, Start: k.minute,
 				SessionID: k.sessionID, PID: k.pid, Process: c.process,
 				Reads: c.reads, Merged: c.merged, Directories: c.directories, NetDropped: c.netDropped,
+				Noise: c.noise, Capped: c.capped,
 			})
 		}
 	}
