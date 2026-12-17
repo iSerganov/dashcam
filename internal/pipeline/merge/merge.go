@@ -1,5 +1,6 @@
-// Package merge folds repeated file reads into one event with a count. An agent that runs
-// "git status" reads the same files again and again; storing each read fills the log with noise.
+// Package merge folds repeated file events into one event with a count. An agent that runs
+// "git status" reads the same files again and again, and an editor writes one file in many
+// calls; storing each event fills the log with noise.
 package merge
 
 import (
@@ -95,15 +96,24 @@ func (m *Merger) Flush() []*event.Event {
 }
 
 func (m *Merger) release(ends func(*event.Event) bool) []*event.Event {
+	return release(m.held, ends)
+}
+
+// release removes the held events that ends accepts and returns them, oldest first.
+func release[K comparable](held map[K]*event.Event, ends func(*event.Event) bool) []*event.Event {
 	var out []*event.Event
-	for k, ev := range m.held {
+	for k, ev := range held {
 		if ends(ev) {
 			out = append(out, ev)
-			delete(m.held, k)
+			delete(held, k)
 		}
 	}
-	slices.SortFunc(out, func(a, b *event.Event) int {
-		return cmp.Or(a.Time.Compare(b.Time), cmp.Compare(a.Proc.PID, b.Proc.PID), cmp.Compare(a.File.Path, b.File.Path))
-	})
+	slices.SortFunc(out, Compare)
 	return out
+}
+
+// Compare orders released file events by time, then PID, then path, so the events of two
+// releases can be put in one order.
+func Compare(a, b *event.Event) int {
+	return cmp.Or(a.Time.Compare(b.Time), cmp.Compare(a.Proc.PID, b.Proc.PID), cmp.Compare(a.File.Path, b.File.Path))
 }

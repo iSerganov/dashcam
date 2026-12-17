@@ -288,6 +288,29 @@ func (s *DecodeSuite) TestFileEventsKeepTheStatOfWhatTheyLeft() {
 	}
 }
 
+func (s *DecodeSuite) TestTruncatingOpensAndClosesAreMarked() {
+	cases := []struct {
+		name          string
+		event, body   string
+		wantTruncates bool
+		wantFromClose bool
+	}{
+		{"an open with O_TRUNC truncates", esOpen, `{"fflag":1538,"file":{"path":"/Users/dev/work/a.go"}}`, true, false},
+		{"an open for writing without O_TRUNC does not", esOpen, `{"fflag":2,"file":{"path":"/Users/dev/work/a.go"}}`, false, false},
+		{"the close of a modified file is marked from close", esClose, `{"modified":true,"target":{"path":"/Users/dev/work/a.go"}}`, false, true},
+		{"a write is not from a close", "write", `{"target":{"path":"/Users/dev/work/a.go"}}`, false, false},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			rec, stored, err := Decode(line(c.event, c.body))
+			s.Require().NoError(err)
+			s.Require().True(stored)
+			s.Equal(c.wantTruncates, rec.Truncates)
+			s.Equal(c.wantFromClose, rec.FromClose)
+		})
+	}
+}
+
 func (s *DecodeSuite) TestOnlyAnOpenOfAFolderIsMarkedAsADirectory() {
 	cases := []struct {
 		name      string

@@ -7,11 +7,12 @@ import (
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
-// Open flags as the kernel reports them in an open event's fflag (FREAD and FWRITE in
-// sys/fcntl.h), not the O_ flags passed to open(2).
+// Open flags as the kernel reports them in an open event's fflag (FREAD, FWRITE and O_TRUNC in
+// sys/fcntl.h): FREAD and FWRITE stand for the access mode passed to open(2).
 const (
-	flagRead  = 0x1
-	flagWrite = 0x2
+	flagRead     = 0x1
+	flagWrite    = 0x2
+	flagTruncate = 0x400
 )
 
 // fileAt decodes the events whose payload names the file in "target", and stores it with set.
@@ -42,6 +43,7 @@ func decodeOpen(raw json.RawMessage, rec *Record) (bool, error) {
 		kind = event.KindFileRead
 	}
 	rec.Directory = p.File.isDir()
+	rec.Truncates = p.Flags&flagTruncate != 0
 	return true, rec.setFileStat(kind, "file.path", p.File)
 }
 
@@ -55,6 +57,7 @@ func decodeClose(raw json.RawMessage, rec *Record) (bool, error) {
 	if err != nil || !p.Modified {
 		return false, err
 	}
+	rec.FromClose = true
 	return true, rec.setFileStat(event.KindFileWrite, "target.path", p.Target)
 }
 

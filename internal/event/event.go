@@ -36,8 +36,9 @@ type Event struct {
 	Reasons []string `json:"reasons,omitempty"`
 	Rules   []string `json:"rules,omitempty"`
 	Related []string `json:"related,omitempty"`
-	// Count is how many identical events this one stands for: the same process, kind and path
-	// inside one merge window. Absent means 1. The event keeps the time of the first.
+	// Count is how many events this one stands for: the reads of one path by one process inside
+	// one merge window, or the writes of one open file. Absent means 1. The event keeps the time
+	// of the first.
 	Count    int    `json:"count,omitempty"`
 	PrevHash string `json:"prev_hash"`
 	Hash     string `json:"hash"`
@@ -113,6 +114,8 @@ type File struct {
 	PathTruncated bool `json:"path_truncated,omitempty"`
 	// Stat is the file's metadata as the OS reported it with the event; nil when it gave none.
 	Stat *FileStat `json:"stat,omitempty"`
+	// SizeBefore is the file's size before a file.write, nil when it is not known.
+	SizeBefore *int64 `json:"size_before,omitempty"`
 }
 
 // FileStat is a file's size, mode and owner at the time of an event. For a write, it is the
