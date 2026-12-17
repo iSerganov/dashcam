@@ -67,6 +67,7 @@ func start(args []string) int {
 		cfg:     cfg,
 		src:     src,
 		net:     networkSources(cfg, logger),
+		hasher:  newHasher(),
 		running: running,
 		logger:  logger,
 		now:     time.Now,

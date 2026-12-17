@@ -88,6 +88,14 @@ func (s *FilehashSuite) TestHashHashesOnlyARegularFileThatIsStillTheVersionItsCl
 	}
 }
 
+func (s *FilehashSuite) TestAJobPastItsDeadlineIsBusyAndItsFileIsNotOpened() {
+	missing := filepath.Join(s.tempDir(), "gone.go")
+
+	got := Hash(Job{Key: 3, Path: missing, Deadline: time.Now().Add(-time.Second)}, MaxSize)
+
+	s.Equal(Result{Key: 3, Skipped: event.HashBusy}, got, "an open of the missing file would say changed")
+}
+
 func (s *FilehashSuite) TestSubmitRefusesAJobWhenTheQueueIsFull() {
 	p := New(1, 1, MaxSize)
 

@@ -27,7 +27,9 @@ type File struct {
 	Stopped   time.Time `json:"stopped,omitzero"`
 	Collector Collector `json:"collector"`
 	// Network is nil when dashcamd ran before network recording existed.
-	Network   *Network  `json:"network,omitempty"`
+	Network *Network `json:"network,omitempty"`
+	// Hashes is nil when dashcamd does not hash written files.
+	Hashes    *Hashes   `json:"hashes,omitempty"`
 	Filter    Filter    `json:"filter"`
 	Retention Retention `json:"retention"`
 	// LastBatch is when events were last written to the store.
@@ -78,6 +80,12 @@ type Network struct {
 	DNSInterfaces  int   `json:"dns_interfaces"`
 	// Names is how many addresses have a name now.
 	Names int `json:"names"`
+}
+
+// Hashes counts the written files hashed, and those left unhashed by reason, such as "busy".
+type Hashes struct {
+	Hashed  int64            `json:"hashed"`
+	Skipped map[string]int64 `json:"skipped,omitempty"`
 }
 
 // Filter counts the events the agent process-tree filter kept and dropped.

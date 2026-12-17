@@ -122,7 +122,7 @@ func (w *Writes) Add(ev *event.Event, start time.Time) {
 // Close takes the file.write of a close by a process created at start, and returns the event
 // ready to store: the held write, completed with the file's stat at the close, or the close
 // itself when no write is held.
-func (w *Writes) Close(ev *event.Event, start time.Time) []*event.Event {
+func (w *Writes) Close(ev *event.Event, start time.Time) *event.Event {
 	k := writeKeyOf(ev, start)
 	first, held := w.held[k]
 	if held {
@@ -132,7 +132,7 @@ func (w *Writes) Close(ev *event.Event, start time.Time) []*event.Event {
 	}
 	delete(w.held, k)
 	w.before.forget(k)
-	return []*event.Event{first}
+	return first
 }
 
 // Due releases the writes held for the window or longer by now, oldest first. A later write of

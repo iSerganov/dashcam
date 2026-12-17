@@ -26,6 +26,7 @@ func (s *HealthSuite) TestAWrittenFileReadsBackAndLeavesNoTempFile() {
 	want := File{
 		PID: 4242, Started: at, Written: at.Add(10 * time.Second),
 		Collector: Collector{State: "running", EventsPerSec: 12.5, Lines: 40, Events: 30, Missing: []string{"kextload"}},
+		Hashes:    &Hashes{Hashed: 5, Skipped: map[string]int64{"busy": 1}},
 		Filter:    Filter{Kept: 10, Dropped: 20, Tracked: 3},
 		Retention: RetentionOf(store.DefaultRetention),
 	}

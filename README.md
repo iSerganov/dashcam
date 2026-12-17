@@ -156,6 +156,15 @@ hash chain, and `dashcam verify` checks them, but no query shows them yet.
 A folder open leaves no event, only a count, so a rule cannot tell which folder a process
 listed.
 
+The writes of one open file are one `file.write`, with the file's size before them, when known,
+and its stat after. When the file is closed, `dashcamd` stores its SHA-256 and whether it carries
+the quarantine flag, and nothing of its content. It hashes only a regular file of at most 64 MiB on
+a local volume, reached without a symlink, that is still the file and content the close reported,
+and never a file in the `secret` class. When a closed file has no hash for one of these reasons,
+or because hashing took over 5 seconds, `hash_skipped` says why. A write that ends without a
+close, such as a log still open after a minute, is not hashed. The health file counts the files
+hashed and those skipped.
+
 #### Network
 
 `dashcamd` reads the sockets of agent processes four times a second, and writes:
