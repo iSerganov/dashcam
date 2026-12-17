@@ -116,6 +116,12 @@ type File struct {
 	Stat *FileStat `json:"stat,omitempty"`
 	// SizeBefore is the file's size before a file.write, nil when it is not known.
 	SizeBefore *int64 `json:"size_before,omitempty"`
+	// SHA256 is the hex digest of a written file's content at its close.
+	SHA256 string `json:"sha256,omitempty"`
+	// HashSkipped says why a written file has no SHA256.
+	HashSkipped HashSkip `json:"hash_skipped,omitempty"`
+	// Quarantined is true when the file carries the com.apple.quarantine attribute.
+	Quarantined bool `json:"quarantined,omitempty"`
 }
 
 // FileStat is a file's size, mode and owner at the time of an event. For a write, it is the

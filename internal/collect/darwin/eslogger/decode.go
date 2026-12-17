@@ -56,6 +56,18 @@ type Record struct {
 	Truncates bool
 	// FromClose is true for the file.write of a close, which ends the writes of one open.
 	FromClose bool
+	// Version is which file the event's stat describes, and which content of it; nil when the
+	// event had no stat. It is not stored.
+	Version *FileVersion
+}
+
+// FileVersion tells one file from another by its device and inode, and one content of it from
+// another by its size and mtime.
+type FileVersion struct {
+	Size  int64
+	Dev   int64
+	Ino   uint64
+	Mtime time.Time
 }
 
 // Decode turns one eslogger line into a Record. It returns false, with no error, for a message
@@ -201,10 +213,13 @@ type file struct {
 }
 
 type fileStat struct {
-	Size int64  `json:"st_size"`
-	Mode uint32 `json:"st_mode"`
-	UID  int    `json:"st_uid"`
-	GID  int    `json:"st_gid"`
+	Size  int64     `json:"st_size"`
+	Mode  uint32    `json:"st_mode"`
+	UID   int       `json:"st_uid"`
+	GID   int       `json:"st_gid"`
+	Dev   int64     `json:"st_dev"`
+	Ino   uint64    `json:"st_ino"`
+	Mtime time.Time `json:"st_mtimespec"`
 }
 
 // Mode bits of stat(2): the file-type field and its value for a folder.
@@ -222,6 +237,13 @@ func (f file) stat() *event.FileStat {
 		return nil
 	}
 	return &event.FileStat{Size: f.Stat.Size, Mode: f.Stat.Mode, UID: f.Stat.UID, GID: f.Stat.GID}
+}
+
+func (f file) version() *FileVersion {
+	if f.Stat == nil {
+		return nil
+	}
+	return &FileVersion{Size: f.Stat.Size, Dev: f.Stat.Dev, Ino: f.Stat.Ino, Mtime: f.Stat.Mtime}
 }
 
 func errMissing(field string) error {

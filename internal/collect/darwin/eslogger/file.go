@@ -130,5 +130,6 @@ func (rec *Record) setFileStat(kind event.Kind, field string, f file) error {
 		return err
 	}
 	rec.Event.File.Stat = f.stat()
+	rec.Version = f.version()
 	return nil
 }
