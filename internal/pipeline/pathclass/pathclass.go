@@ -1,6 +1,7 @@
 // Package pathclass sorts the paths of file events into the path classes of schema v1 (D8).
 // Paths are matched in the form eslogger reports them: /private/etc, /private/var and
-// /private/tmp, never their /etc, /var and /tmp aliases.
+// /private/tmp, never their /etc, /var and /tmp aliases. Rules match without regard to case,
+// as on the default macOS volume, so ~/.SSH/ID_RSA is the same secret as ~/.ssh/id_rsa.
 package pathclass
 
 import (
@@ -37,6 +38,8 @@ func hasGitEntry(dir string) bool {
 // secret, agent_config, persistence, workspace, other_project, temp, system, other, so a secret
 // or an agent's config inside the workspace keeps its own class.
 func (c *Classifier) Classify(p, workspace string) event.PathClass {
+	p, workspace = withoutDataVolume(p), withoutDataVolume(workspace)
+	c.learnWorkTree(p)
 	parts := split(p)
 	if class, ok := firstMatch(sensitive, parts); ok {
 		return class
@@ -44,7 +47,7 @@ func (c *Classifier) Classify(p, workspace string) event.PathClass {
 	if workspace != "" && (p == workspace || strings.HasPrefix(p, workspace+"/")) {
 		return event.PathWorkspace
 	}
-	if c.inGitWorkTree(p) {
+	if c.inOtherWorkTree(p, workspace) {
 		return event.PathOtherProject
 	}
 	if class, ok := firstMatch(places, parts); ok {
@@ -53,33 +56,70 @@ func (c *Classifier) Classify(p, workspace string) event.PathClass {
 	return event.PathOther
 }
 
-// inGitWorkTree reports whether a folder above p, below a home folder, holds .git. The home
-// folder itself is not looked at: a home kept in git would make every path in it a project.
-// Only paths under /Users are looked at, which are on the local disk, so a hung network mount
-// cannot stall the caller.
-func (c *Classifier) inGitWorkTree(p string) bool {
-	const homeDepth = 3 // "/Users/<name>/<folder>" is the first folder below a home
+// withoutDataVolume returns p without a leading /System/Volumes/Data, the data volume's own
+// path to /Users, /private and /Applications, so a path through it matches the same rules.
+func withoutDataVolume(p string) string {
+	const dataVolume = "/System/Volumes/Data"
+	if len(p) > len(dataVolume) && p[len(dataVolume)] == '/' && strings.EqualFold(p[:len(dataVolume)], dataVolume) {
+		return p[len(dataVolume):]
+	}
+	return p
+}
+
+// learnWorkTree remembers that the folder holding .git in p is a work tree, without asking the
+// disk. A delete processed after the work tree's .git is gone then still finds the work tree.
+func (c *Classifier) learnWorkTree(p string) {
 	if !strings.HasPrefix(p, usersRoot+"/") {
+		return
+	}
+	tree, rest, found := strings.Cut(p, "/.git")
+	if found && (rest == "" || rest[0] == '/') {
+		c.remember(tree, true)
+	}
+}
+
+// inOtherWorkTree reports whether p is in a git work tree, below a home folder, that does not
+// hold the workspace. With no workspace known it reports false, since the work tree could be
+// the agent's own.
+func (c *Classifier) inOtherWorkTree(p, workspace string) bool {
+	if workspace == "" {
 		return false
 	}
-	for dir := path.Dir(p); len(split(dir)) >= homeDepth; dir = path.Dir(dir) {
+	tree := c.workTree(path.Dir(p))
+	return tree != "" && tree != c.workTree(workspace)
+}
+
+// workTree returns the closest folder at or above dir, below a home folder, that holds .git, or
+// "" when there is none. The home folder itself is not looked at: a home kept in git would make
+// every path in it a project. Only paths under /Users are looked at, which are on the local
+// disk, so a hung network mount cannot stall the caller.
+func (c *Classifier) workTree(dir string) string {
+	const homeDepth = 3 // "/Users/<name>/<folder>" is the first folder below a home
+	if !strings.HasPrefix(dir, usersRoot+"/") {
+		return ""
+	}
+	for ; strings.Count(dir, "/") >= homeDepth; dir = path.Dir(dir) {
 		found, known := c.gitDirs[dir]
 		if !known {
-			if len(c.gitDirs) >= maxCachedFolders {
-				clear(c.gitDirs)
-			}
 			found = c.hasGit(dir)
-			c.gitDirs[dir] = found
+			c.remember(dir, found)
 		}
 		if found {
-			return true
+			return dir
 		}
 	}
-	return false
+	return ""
+}
+
+func (c *Classifier) remember(dir string, found bool) {
+	if len(c.gitDirs) >= maxCachedFolders {
+		clear(c.gitDirs)
+	}
+	c.gitDirs[dir] = found
 }
 
 func split(p string) []string {
-	return strings.Split(strings.Trim(p, "/"), "/")
+	return strings.Split(strings.Trim(strings.ToLower(p), "/"), "/")
 }
 
 // rule gives class to the paths match accepts, except those except accepts, when it is set.
@@ -126,6 +166,7 @@ func named(pattern string) matcher {
 
 // within matches a path with a folder or file called name anywhere in it.
 func within(name string) matcher {
+	name = strings.ToLower(name)
 	return func(parts []string) bool { return slices.Contains(parts, name) }
 }
 

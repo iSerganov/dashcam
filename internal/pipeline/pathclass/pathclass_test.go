@@ -145,6 +145,13 @@ func (s *ClassifySuite) TestPrecedenceAndEdges() {
 		{"the /etc alias is not matched, since eslogger reports /private/etc", "/etc/sudoers", workspace, event.PathOther},
 		{"a keychain in a home folder is a secret, not system", "/Users/dev/Library/Keychains/login.keychain-db", "", event.PathSecret},
 		{"the system keychain is a secret, not system", "/Library/Keychains/System.keychain", "", event.PathSecret},
+		{"a key named in upper case is a secret", "/Users/dev/.SSH/ID_ED25519", "", event.PathSecret},
+		{"an env file named in upper case is a secret", "/Users/dev/other/.ENV", "", event.PathSecret},
+		{"a home key through the data volume is a secret, not system", "/System/Volumes/Data/Users/dev/.ssh/id_rsa", "", event.PathSecret},
+		{"temp through the data volume is temp", "/System/Volumes/Data/private/tmp/a", "", event.PathTemp},
+		{"a data volume path in lower case is still stripped", "/system/volumes/data/Users/dev/.aws/credentials", "", event.PathSecret},
+		{"a folder that only starts with the data volume's name is system", "/System/Volumes/Database/a", "", event.PathSystem},
+		{"a workspace given through the data volume holds its files", workspace + "/retry.go", "/System/Volumes/Data" + workspace, event.PathWorkspace},
 	}
 	c := newClassifier()
 	for _, cs := range cases {
@@ -155,23 +162,50 @@ func (s *ClassifySuite) TestPrecedenceAndEdges() {
 }
 
 func (s *ClassifySuite) TestOtherProjects() {
+	const mono = "/Users/dev/mono"
 	cases := []struct {
-		name  string
-		repos []string
-		path  string
-		want  event.PathClass
+		name      string
+		repos     []string
+		path      string
+		workspace string
+		want      event.PathClass
 	}{
-		{"a file in another git work tree is other_project", []string{billing}, billing + "/api/hooks.go", event.PathOtherProject},
-		{"the .git folder of another work tree is other_project", []string{billing}, billing + "/.git/config", event.PathOtherProject},
-		{"a home folder kept in git does not make its files a project", []string{"/Users/dev"}, "/Users/dev/notes.txt", event.PathOther},
-		{"a folder with no .git above it is other", nil, "/Users/dev/Downloads/a.zip", event.PathOther},
-		{"a path outside /Users is never a project", []string{"/opt/src"}, "/opt/src/a.go", event.PathOther},
-		{"the workspace wins over the work tree it is in", []string{"/Users/dev/work/payments"}, workspace + "/retry.go", event.PathWorkspace},
-		{"a secret in another work tree stays a secret", []string{billing}, billing + "/.env", event.PathSecret},
+		{"a file in another git work tree is other_project", []string{billing}, billing + "/api/hooks.go", workspace, event.PathOtherProject},
+		{"the .git folder of another work tree is other_project", []string{billing}, billing + "/.git/config", workspace, event.PathOtherProject},
+		{"a home folder kept in git does not make its files a project", []string{"/Users/dev"}, "/Users/dev/notes.txt", workspace, event.PathOther},
+		{"a folder with no .git above it is other", nil, "/Users/dev/Downloads/a.zip", workspace, event.PathOther},
+		{"a path outside /Users is never a project", []string{"/opt/src"}, "/opt/src/a.go", workspace, event.PathOther},
+		{"the workspace wins over the work tree it is in", []string{workspace}, workspace + "/retry.go", workspace, event.PathWorkspace},
+		{"a secret in another work tree stays a secret", []string{billing}, billing + "/.env", workspace, event.PathSecret},
+		{"a file of the workspace's own work tree, outside the workspace, is not other_project", []string{mono}, mono + "/lib/a.go", mono + "/app", event.PathOther},
+		{"a work tree nested in the workspace's work tree is other_project", []string{mono, mono + "/vendor/x"}, mono + "/vendor/x/a.go", mono + "/app", event.PathOtherProject},
+		{"a work tree is other_project from a workspace in temp", []string{billing}, billing + "/a.go", "/private/tmp/w", event.PathOtherProject},
+		{"with no workspace known yet, a file in a work tree is other", []string{billing}, billing + "/a.go", "", event.PathOther},
 	}
 	for _, cs := range cases {
 		s.Run(cs.name, func() {
-			s.Equal(cs.want, newClassifier(cs.repos...).Classify(cs.path, workspace))
+			s.Equal(cs.want, newClassifier(cs.repos...).Classify(cs.path, cs.workspace))
+		})
+	}
+}
+
+func (s *ClassifySuite) TestAWorkTreeSeenInAnEventOutlivesItsGitFolder() {
+	cases := []struct {
+		name    string
+		earlier string
+		path    string
+		want    event.PathClass
+	}{
+		{"a delete after the .git folder is gone is other_project", billing + "/.git/index", billing + "/a.go", event.PathOtherProject},
+		{"the delete of the .git folder itself marks the work tree", billing + "/.git", billing + "/a.go", event.PathOtherProject},
+		{"a .github folder does not mark a work tree", billing + "/.github/ci.yml", billing + "/a.go", event.PathOther},
+		{"a .git folder outside /Users does not mark a work tree", "/opt/src/.git/index", "/opt/src/a.go", event.PathOther},
+	}
+	for _, cs := range cases {
+		s.Run(cs.name, func() {
+			c := newClassifier()
+			c.Classify(cs.earlier, workspace)
+			s.Equal(cs.want, c.Classify(cs.path, workspace))
 		})
 	}
 }
@@ -180,12 +214,12 @@ func (s *ClassifySuite) TestFoldersAreLookedAtOnceAndTheCacheIsBounded() {
 	looked := map[string]int{}
 	c := New()
 	c.hasGit = func(dir string) bool { looked[dir]++; return false }
-	c.Classify("/Users/dev/a/b/one.go", "")
-	c.Classify("/Users/dev/a/b/two.go", "")
+	c.Classify("/Users/dev/a/b/one.go", "/private/tmp/w")
+	c.Classify("/Users/dev/a/b/two.go", "/private/tmp/w")
 	s.Equal(map[string]int{"/Users/dev/a/b": 1, "/Users/dev/a": 1}, looked)
 
 	for i := range maxCachedFolders + 1 {
-		c.Classify(fmt.Sprintf("/Users/dev/many/d%d/f.go", i), "")
+		c.Classify(fmt.Sprintf("/Users/dev/many/d%d/f.go", i), "/private/tmp/w")
 	}
 	s.LessOrEqual(len(c.gitDirs), maxCachedFolders)
 }
