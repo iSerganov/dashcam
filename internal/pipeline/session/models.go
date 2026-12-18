@@ -20,8 +20,9 @@ var sourceRank = map[string]int{
 
 // SetModel records that the open session id used m. A model from a subagent's file is only
 // listed: the events do not say which subagent caused them, so it never becomes the model stamped
-// on them. A provider-only model is dropped from the list once a named model of its provider is
-// listed. A session that is not open ignores it.
+// on them. A listed model is dropped once one of its provider comes from a higher source, so a
+// session lists claude-opus-5-5 from its file, not also [anthropic] from the host or opus from the
+// flag. A session that is not open ignores it.
 func (t *Tracker) SetModel(id string, m event.Model, subagent bool) {
 	st := t.sessions[id]
 	if st == nil || !st.ended.IsZero() || m.Provider == "" && m.Name == "" {
@@ -50,23 +51,29 @@ func (st *state) replaces(m event.Model) bool {
 	return st.model == nil || *st.model != m && sourceRank[m.Source] >= sourceRank[st.model.Source]
 }
 
-// list adds m to the session's models, unless it is already listed or is a provider-only model
-// whose provider a named model already gives. It reports whether the list changed.
+// list adds m to the session's models, unless a listed model covers it, and drops the listed
+// models m covers. It reports whether the list changed.
 func (st *state) list(m event.Model) bool {
-	for _, have := range st.models {
-		if have.Provider == m.Provider && (have.Name == m.Name || m.Name == "") {
-			return false
-		}
+	if slices.ContainsFunc(st.models, func(have event.Model) bool { return covers(have, m) }) {
+		return false
 	}
-	before := len(st.models)
-	if m.Name != "" {
-		st.models = slices.DeleteFunc(st.models, func(have event.Model) bool {
-			return have.Name == "" && have.Provider == m.Provider
-		})
-	}
+	st.models = slices.DeleteFunc(st.models, func(have event.Model) bool { return covers(m, have) })
 	if len(st.models) < maxModels {
 		st.models = append(st.models, m)
 		return true
 	}
-	return len(st.models) != before
+	return false
+}
+
+// covers reports whether a makes b redundant in the list: it names the same model from a source no
+// lower, or comes from a higher source for the same known provider. Models of no known provider
+// are never taken for one another.
+func covers(a, b event.Model) bool {
+	if a.Provider != b.Provider {
+		return false
+	}
+	if a.Name == b.Name {
+		return sourceRank[a.Source] >= sourceRank[b.Source]
+	}
+	return a.Provider != "" && sourceRank[a.Source] > sourceRank[b.Source]
 }

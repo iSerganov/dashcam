@@ -119,18 +119,11 @@ func (r *recorder) followSessionFile(ev *event.Event) {
 	ms.submit(f, r.now())
 }
 
-// updateModels passes the results already delivered to the session tracker, without waiting for
-// more, then queues a read of each session file written since its last read, once modelReadEvery
-// has passed. It runs at each flush, so a model reaches the session within a flush of its read.
+// updateModels takes the results already delivered, then queues a read of each session file
+// written since its last read, once modelReadEvery has passed. It runs at each flush, so a model
+// reaches the session within a flush of its read.
 func (r *recorder) updateModels(results <-chan sessionfile.Result) {
-	for done := false; !done; {
-		select {
-		case res := <-results:
-			r.onModels(res)
-		default:
-			done = true
-		}
-	}
+	r.takeModels(results)
 	now := r.now()
 	for _, f := range r.models.files {
 		r.models.submit(f, now)
@@ -150,6 +143,19 @@ func (r *recorder) forgetModels(id string) {
 	}
 	if !ms.reader.Forget(id) {
 		ms.skipped["busy"]++
+	}
+}
+
+// takeModels passes the results already delivered to the session tracker, without waiting for
+// more.
+func (r *recorder) takeModels(results <-chan sessionfile.Result) {
+	for {
+		select {
+		case res := <-results:
+			r.onModels(res)
+		default:
+			return
+		}
 	}
 }
 

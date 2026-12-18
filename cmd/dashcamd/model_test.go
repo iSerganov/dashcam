@@ -26,11 +26,13 @@ const (
 	openaiAPI   = "api.openai.com"
 )
 
-// fakeModelReader queues jobs and records forgotten sessions; full refuses both.
+// fakeModelReader queues jobs and records forgotten sessions; full refuses both. With results
+// set, each job delivers a Result naming opus.
 type fakeModelReader struct {
-	jobs   []sessionfile.Job
-	forgot []string
-	full   bool
+	jobs    []sessionfile.Job
+	forgot  []string
+	full    bool
+	results chan sessionfile.Result
 }
 
 func (f *fakeModelReader) Submit(j sessionfile.Job) bool {
@@ -38,6 +40,9 @@ func (f *fakeModelReader) Submit(j sessionfile.Job) bool {
 		return false
 	}
 	f.jobs = append(f.jobs, j)
+	if f.results != nil {
+		f.results <- sessionfile.Result{Session: j.Session, Agent: j.Agent, Models: []string{opus}}
+	}
 	return true
 }
 
@@ -49,7 +54,7 @@ func (f *fakeModelReader) Forget(session string) bool {
 	return true
 }
 
-func (*fakeModelReader) Results() <-chan sessionfile.Result { return nil }
+func (f *fakeModelReader) Results() <-chan sessionfile.Result { return f.results }
 
 func (*fakeModelReader) Run(context.Context) {}
 
@@ -193,6 +198,28 @@ func (s *RecordSuite) TestEventsAfterTheAgentsExecCarryItsFlagModel() {
 			s.Empty(rec.Models, "the seeded session has no model")
 		}
 	}
+}
+
+func (s *RecordSuite) TestAModelReadBeforeTheStopIsListedInTheLastSessionRecord() {
+	exec := rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe})
+	write := rec(event.KindFileWrite, event.Proc{PID: agent, UID: uid})
+	write.Event.File.Path = sessionPath
+	r := s.recorder(&fakeSource{recs: []eslogger.Record{exec, write}})
+	r.cfg.timing.flushEvery = time.Hour
+	r.files = &fakeModelReader{results: make(chan sessionfile.Result, 1)}
+
+	s.Require().NoError(r.run(context.Background()))
+
+	events := s.stored(r.cfg.dataDir)
+	s.Require().NotEmpty(events)
+	want := []event.Model{{Provider: anthropic, Name: opus, Source: event.SourceSessionFile}}
+	for _, rec := range s.sessions(r.cfg.dataDir) {
+		if rec.ID == events[0].Session.ID {
+			s.Equal(want, rec.Models)
+			return
+		}
+	}
+	s.Fail("no record of the agent's session")
 }
 
 // modelRecorder returns a recorder with everything attribute needs and reader, and the

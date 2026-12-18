@@ -21,14 +21,6 @@ const Tail = 1 << 20
 // read starts again from its tail.
 const maxFiles = 1024
 
-// Reasons a read is skipped, as Result.Skipped gives them.
-const (
-	SkipNotOwned   = "not_owned"
-	SkipNotRegular = "not_regular"
-	SkipNotLocal   = "not_local"
-	SkipUnreadable = "unreadable"
-)
-
 // Reader reads session files on one goroutine, from a bounded queue.
 type Reader struct {
 	// queue holds jobs and forgotten sessions in one line, so a Forget is handled after every job
@@ -62,9 +54,12 @@ type file struct {
 	used uint64
 }
 
-// New returns a Reader that queues at most queue jobs and forgotten sessions.
+// New returns a Reader that queues at most queue jobs and forgotten sessions, and holds as many
+// results until they are taken, so a caller that takes them only now and then does not stop reads.
 func New(queue int) *Reader {
-	return &Reader{queue: make(chan request, queue), results: make(chan Result), files: map[string]*file{}}
+	return &Reader{
+		queue: make(chan request, queue), results: make(chan Result, queue), files: map[string]*file{},
+	}
 }
 
 // Submit queues j without waiting. It returns false when the queue is full; the next write to

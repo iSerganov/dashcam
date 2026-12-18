@@ -33,6 +33,7 @@ type step struct {
 }
 
 func (s *SessionSuite) TestSetModelKeepsTheBestCurrentModelAndListsEveryModelUsed() {
+	unknown := event.Model{Name: "mystery-2", Source: event.SourceSessionFile}
 	cases := []struct {
 		name        string
 		steps       []step
@@ -55,16 +56,26 @@ func (s *SessionSuite) TestSetModelKeepsTheBestCurrentModelAndListsEveryModelUse
 			new(fromFile(opus)), []event.Model{fromFile(opus), fromFile(sonnet)}},
 		{"a flag replaces an api host", []step{{model: fromHost(openai)}, {model: fromFlag(openai, "gpt-5.2")}},
 			new(fromFlag(openai, "gpt-5.2")), []event.Model{fromFlag(openai, "gpt-5.2")}},
-		{"a session file replaces a flag", []step{{model: fromFlag(anthropic, "opus")}, {model: fromFile(opus)}},
-			new(fromFile(opus)), []event.Model{fromFlag(anthropic, "opus"), fromFile(opus)}},
-		{"a flag does not replace a session file", []step{{model: fromFile(opus)}, {model: fromFlag(anthropic, "opus")}},
-			new(fromFile(opus)), []event.Model{fromFile(opus), fromFlag(anthropic, "opus")}},
+		{"a session file replaces a flag in both", []step{{model: fromFlag(anthropic, "opus")}, {model: fromFile(opus)}},
+			new(fromFile(opus)), []event.Model{fromFile(opus)}},
+		{"a session file naming the flag's model lists it once, from the file",
+			[]step{{model: fromFlag(anthropic, opus)}, {model: fromFile(opus)}},
+			new(fromFile(opus)), []event.Model{fromFile(opus)}},
+		{"a flag seen after a session file is neither current nor listed",
+			[]step{{model: fromFile(opus)}, {model: fromFlag(anthropic, "opus")}},
+			new(fromFile(opus)), []event.Model{fromFile(opus)}},
+		{"another provider's flag is listed beside a session file",
+			[]step{{model: fromFile(opus)}, {model: fromFlag(openai, "gpt-5.2")}},
+			new(fromFile(opus)), []event.Model{fromFile(opus), fromFlag(openai, "gpt-5.2")}},
 		{"a subagent's model is listed but never current", []step{{model: fromFile(opus)}, {model: fromFile(haiku), subagent: true}},
 			new(fromFile(opus)), []event.Model{fromFile(opus), fromFile(haiku)}},
 		{"a subagent's model alone leaves no current model", []step{{model: fromFile(haiku), subagent: true}},
 			nil, []event.Model{fromFile(haiku)}},
 		{"a model of an unknown provider is kept by name", []step{{model: fromFlag("", "mystery-1")}},
 			new(fromFlag("", "mystery-1")), []event.Model{fromFlag("", "mystery-1")}},
+		{"models of unknown providers are not taken for one another",
+			[]step{{model: fromFlag("", "mystery-1")}, {model: unknown}},
+			new(unknown), []event.Model{fromFlag("", "mystery-1"), unknown}},
 		{"an empty model is ignored", []step{{model: event.Model{Source: event.SourceAPIHost}}}, nil, nil},
 	}
 	for _, c := range cases {

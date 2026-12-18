@@ -158,7 +158,7 @@ func (r *recorder) loop(
 		select {
 		case rec, open := <-recs:
 			if !open {
-				return r.finish(ctx, w, batch, workers.hashes)
+				return r.finish(ctx, w, batch, workers)
 			}
 			batch, err = r.add(ctx, w, batch, r.attribute(&rec))
 		case res := <-workers.hashes:
@@ -197,11 +197,11 @@ func (r *recorder) add(
 }
 
 // finish writes batch with everything still held, as dashcamd stops: the flows open now, the
-// writes whose hashes have arrived, and the rest, which are released at once.
-func (r *recorder) finish(
-	ctx context.Context, w *store.Writer, batch []chain.Record, hashResults <-chan filehash.Result,
-) error {
-	batch = appendEvents(appendEvents(batch, r.closeNet()), r.readyHashes(hashResults))
+// writes whose hashes have arrived, and the rest, which are released at once. The models already
+// read reach their sessions first, so the last session records list them.
+func (r *recorder) finish(ctx context.Context, w *store.Writer, batch []chain.Record, workers results) error {
+	r.takeModels(workers.models)
+	batch = appendEvents(appendEvents(batch, r.closeNet()), r.readyHashes(workers.hashes))
 	return r.write(ctx, w, r.withDue(batch, true))
 }
 
