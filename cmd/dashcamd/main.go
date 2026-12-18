@@ -68,6 +68,7 @@ func start(args []string) int {
 		src:       src,
 		net:       networkSources(cfg, logger),
 		hasher:    newHasher(),
+		files:     newModelReader(),
 		readUsage: usageReader(),
 		running:   running,
 		logger:    logger,

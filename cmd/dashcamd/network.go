@@ -171,8 +171,7 @@ func (r *recorder) netEvents(res flows.Result, attrs map[int]proctree.Attributio
 			att, ok = prev[ev.Proc.PID]
 		}
 		if ok {
-			ev.Session = &event.Session{ID: att.SessionID, Agent: att.Agent, AgentPID: att.AgentPID}
-			ev.Proc.Lineage = att.Lineage
+			r.stampSession(ev, att)
 		}
 		return ok
 	}

@@ -29,7 +29,9 @@ type File struct {
 	// Network is nil when dashcamd ran before network recording existed.
 	Network *Network `json:"network,omitempty"`
 	// Hashes is nil when dashcamd does not hash written files.
-	Hashes    *Hashes   `json:"hashes,omitempty"`
+	Hashes *Hashes `json:"hashes,omitempty"`
+	// Models is nil when dashcamd does not read session files.
+	Models    *Models   `json:"models,omitempty"`
 	Filter    Filter    `json:"filter"`
 	Retention Retention `json:"retention"`
 	// LastBatch is when events were last written to the store.
@@ -90,6 +92,16 @@ type Hashes struct {
 	// left without a count, by reason, such as "no_repo".
 	Diffed      int64            `json:"diffed,omitempty"`
 	DiffSkipped map[string]int64 `json:"diff_skipped,omitempty"`
+}
+
+// Models counts the session files followed for their model, the models they named, the reads
+// skipped by reason, such as "not_owned" or "busy", and the lines too long to read. Nothing in it
+// names a file or a model.
+type Models struct {
+	Files     int              `json:"files"`
+	Detected  int64            `json:"detected"`
+	Skipped   map[string]int64 `json:"skipped,omitempty"`
+	LongLines int64            `json:"long_lines,omitempty"`
 }
 
 // Filter counts the events the agent process-tree filter kept and dropped.

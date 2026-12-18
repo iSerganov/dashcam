@@ -13,6 +13,7 @@ import (
 
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
+	"github.com/iSerganov/dashcam/internal/collect/darwin/sessionfile"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/merge"
@@ -60,13 +61,16 @@ type recorder struct {
 	logger  *slog.Logger
 	now     func() time.Time
 
-	host      string
-	tree      *proctree.Tree
-	sessions  *session.Tracker
-	merger    *merge.Merger
-	writes    *merge.Writes
-	hasher    hasher
-	pending   *pendingHashes
+	host     string
+	tree     *proctree.Tree
+	sessions *session.Tracker
+	merger   *merge.Merger
+	writes   *merge.Writes
+	hasher   hasher
+	pending  *pendingHashes
+	// files reads session files for their model; nil where none can be read.
+	files     modelReader
+	models    *modelState
 	summaries *summary.Tracker
 	classes   *pathclass.Classifier
 	entropy   *ulid.MonotonicEntropy
@@ -93,6 +97,7 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	r.merger = merge.New(merge.DefaultWindow)
 	r.writes = merge.NewWrites(merge.WriteWindow, maxSessionPaths)
 	r.pending = newPendingHashes(r.hasher)
+	r.models = newModelState(r.files)
 	r.usage = map[int]usageSample{}
 	r.summaries = summary.New()
 	r.classes = pathclass.New()
@@ -105,7 +110,10 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	defer stopNet()
 	hashCtx, stopHashing := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopHashing()
-	hashResults := r.startHashing(hashCtx)
+	workers := results{hashes: r.startHashing(hashCtx)}
+	modelCtx, stopModels := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopModels()
+	workers.models = r.startModels(modelCtx)
 
 	recs := make(chan eslogger.Record, r.cfg.timing.batch)
 	srcCtx, stopSrc := context.WithCancel(context.WithoutCancel(ctx))
@@ -121,15 +129,22 @@ func (r *recorder) run(ctx context.Context) (err error) {
 		for range recs {
 		}
 	}()
-	err = r.loop(context.WithoutCancel(ctx), w, recs, net, hashResults)
+	err = r.loop(context.WithoutCancel(ctx), w, recs, net, workers)
 	r.health(ctx, err == nil)
 	return err
+}
+
+// results are where the recorder's workers deliver, nil for a worker that does not run. The loop
+// takes hashes as they come, and models at each flush.
+type results struct {
+	hashes <-chan filehash.Result
+	models <-chan sessionfile.Result
 }
 
 // loop writes until recs is closed, which happens only after the source stopped, so every
 // record it sent is written.
 func (r *recorder) loop(
-	ctx context.Context, w *store.Writer, recs <-chan eslogger.Record, net netChans, hashResults <-chan filehash.Result,
+	ctx context.Context, w *store.Writer, recs <-chan eslogger.Record, net netChans, workers results,
 ) error {
 	flush := time.NewTicker(r.cfg.timing.flushEvery)
 	defer flush.Stop()
@@ -143,10 +158,10 @@ func (r *recorder) loop(
 		select {
 		case rec, open := <-recs:
 			if !open {
-				return r.finish(ctx, w, batch, hashResults)
+				return r.finish(ctx, w, batch, workers.hashes)
 			}
 			batch, err = r.add(ctx, w, batch, r.attribute(&rec))
-		case res := <-hashResults:
+		case res := <-workers.hashes:
 			batch = appendEvents(batch, r.pending.done(res))
 		case sample := <-net.bytes:
 			r.onBytes(sample)
@@ -158,6 +173,7 @@ func (r *recorder) loop(
 			err, batch = r.write(ctx, w, r.withDue(batch, false)), nil
 			r.seedAfterRestart(ctx)
 			r.sampleUsage()
+			r.updateModels(workers.models)
 		case <-retain.C:
 			r.retain(ctx, w)
 		case <-healthTick.C:
@@ -202,8 +218,7 @@ func (r *recorder) attribute(rec *eslogger.Record) []*event.Event {
 	var ready []*event.Event
 	if keep {
 		ev := &rec.Event
-		ev.Session = &event.Session{ID: att.SessionID, Agent: att.Agent, AgentPID: att.AgentPID}
-		ev.Proc.Lineage = att.Lineage
+		r.stampSession(ev, att)
 		if ev.File != nil {
 			ev.File.Class = r.classes.Classify(ev.File.Path, r.sessions.Workspace(att.SessionID))
 		}
@@ -214,6 +229,7 @@ func (r *recorder) attribute(rec *eslogger.Record) []*event.Event {
 		if !c.Opened {
 			closing = append(closing, r.merger.ReleaseSession(c.ID)...)
 			closing = append(closing, r.writes.ReleaseSession(c.ID)...)
+			r.forgetModels(c.ID)
 		}
 	}
 	if closes(changes) {
@@ -250,6 +266,7 @@ func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
 	}
 	r.addDetail(rec, ev)
 	r.sessions.Observe(ev.Session.ID, ev)
+	r.followSessionFile(ev)
 	if isRead {
 		r.summaries.Read(ev)
 	}
@@ -439,6 +456,7 @@ func (r *recorder) health(ctx context.Context, stopped bool) {
 		},
 		Network:   r.networkHealth(),
 		Hashes:    r.pending.health(),
+		Models:    r.models.health(),
 		Filter:    health.Filter(r.tree.Counts()),
 		Retention: health.RetentionOf(r.cfg.retention),
 	}

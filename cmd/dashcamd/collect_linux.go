@@ -24,3 +24,7 @@ func newHasher() hasher {
 func usageReader() func(pid int) (procUsage, bool) {
 	return nil
 }
+
+func newModelReader() modelReader {
+	return nil
+}
