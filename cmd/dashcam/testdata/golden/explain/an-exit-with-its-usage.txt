@@ -1,7 +1,7 @@
 LOW 24  proc.exit  npm test · exit 1 · 4.1 s · cpu 1.2 s
 ID       01M8E7QE60K3M5N7P91EV8N2FW
 Time     2026-11-27 02:10:00 UTC-8
-Session  s_01JDX7F2A0 · claude-code 2.1.4 · claude-opus-4-6 (anthropic) · ~/work/payments-api
+Session  s_01JDX7F2A0 · claude-code 2.1.4 · claude-opus-4-6 (anthropic, hook) · ~/work/payments-api
 Process  npm (40180) ← zsh (40179)
 Exit     code 1, ran 4.1 s
 Usage    cpu 1.2 s, peak memory 48 MiB, read 2 MiB, wrote 4 KiB

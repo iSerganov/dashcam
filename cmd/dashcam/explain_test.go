@@ -30,6 +30,14 @@ const (
 	scriptSuffix = "P92FW9P3GX"
 )
 
+// Models of the model tests; mysteryModel has no known provider.
+const (
+	anthropic    = "anthropic"
+	openai       = "openai"
+	claudeOpus   = "claude-opus-5-5"
+	mysteryModel = "mystery-1"
+)
+
 func (s *ExplainSuite) TestExplainMatchesItsGoldens() {
 	cases := []struct {
 		golden string
@@ -105,6 +113,29 @@ func (s *ExplainSuite) TestRelativeTimeSaysBeforeOrAfter() {
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			s.Equal(c.want, relativeTime(c.d))
+		})
+	}
+}
+
+func (s *ExplainSuite) TestModelLineSaysTheProviderAndWhereTheModelWasLearned() {
+	cases := []struct {
+		name  string
+		model event.Model
+		want  string
+	}{
+		{"a model from a session file", event.Model{Provider: anthropic, Name: claudeOpus, Source: event.SourceSessionFile},
+			claudeOpus + " (anthropic, session file)"},
+		{"a model from the command line", event.Model{Provider: openai, Name: "gpt-5.2", Source: event.SourceCLIFlag},
+			"gpt-5.2 (openai, command line)"},
+		{"a provider from the api host", event.Model{Provider: openai, Source: event.SourceAPIHost}, "[openai] (API host)"},
+		{"a model of no known provider", event.Model{Name: mysteryModel, Source: event.SourceCLIFlag}, mysteryModel + " (command line)"},
+		{"a source dashcam does not fill is shown as stored", event.Model{Provider: anthropic, Name: claudeOpus, Source: "hook"},
+			claudeOpus + " (anthropic, hook)"},
+		{"a model with no source", event.Model{Name: mysteryModel}, mysteryModel},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, modelLine(c.model))
 		})
 	}
 }

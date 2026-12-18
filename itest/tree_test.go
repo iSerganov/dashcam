@@ -41,6 +41,8 @@ func layoutOf(i int) layout {
 // agent tree, and a process that reuses the PID of one that exited.
 type stream struct {
 	tree, outside [][]byte
+	// later are lines the test sends with sendLater, once dashcamd has acted on the others.
+	later [][]byte
 	// owner maps each PID of a tree to the index of the agent it belongs to.
 	owner map[int]int
 }
@@ -167,17 +169,26 @@ func agentStart(byType map[string][]map[string]any, agent string, l layout) ([][
 // write saves the stream to path, numbering global_seq_num from 1 with no gap, so the fake
 // eslogger shows no dropped events.
 func (st *stream) write(path string) error {
+	data, err := numbered(slices.Concat(st.tree, st.outside), 1)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
+// numbered joins lines into eslogger's output, numbering global_seq_num from first on.
+func numbered(lines [][]byte, first int) ([]byte, error) {
 	var buf bytes.Buffer
-	for i, line := range slices.Concat(st.tree, st.outside) {
+	for i, line := range lines {
 		m, err := parse(line)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		m["global_seq_num"] = i + 1
+		m["global_seq_num"] = first + i
 		buf.Write(marshal(m))
 		buf.WriteByte('\n')
 	}
-	return os.WriteFile(path, buf.Bytes(), 0o600)
+	return buf.Bytes(), nil
 }
 
 func readFixtures(dir string) (map[string][]map[string]any, error) {

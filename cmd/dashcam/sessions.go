@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -134,15 +136,19 @@ func netTotals(n event.NetTotals) string {
 	return fmt.Sprintf("%d %s ↑%s ↓%s", n.Hosts, hosts, byteSize(n.BytesOut), byteSize(n.BytesIn))
 }
 
-// modelName names the session's latest model, or only its provider in brackets when that is all
-// that is known.
+// modelName names the session's first named model, or the first provider in brackets when no
+// model is named, and adds how many more entries the session lists, as "claude-opus-5-5 +2". The
+// first named model is usually the main conversation's, since a subagent's or a later switch's is
+// listed after it.
 func modelName(models []event.Model) string {
 	if len(models) == 0 {
 		return "-"
 	}
-	m := models[len(models)-1]
-	if m.Name != "" {
-		return m.Name
+	named := slices.IndexFunc(models, func(have event.Model) bool { return have.Name != "" })
+	m := models[max(named, 0)]
+	name := cmp.Or(m.Name, "["+m.Provider+"]")
+	if len(models) > 1 {
+		name += " +" + strconv.Itoa(len(models)-1)
 	}
-	return "[" + m.Provider + "]"
+	return name
 }

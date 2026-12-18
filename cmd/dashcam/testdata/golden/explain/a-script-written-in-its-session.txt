@@ -1,7 +1,7 @@
 LOW 25  proc.exec  ./build.sh · written in session
 ID       01M8E1E0W0K3M5N7P92FW9P3GX
 Time     2026-11-27 00:20:00 UTC-8
-Session  s_01JDX5B7Q1 · codex-cli 0.62.0 · gpt-5.1-codex (openai) · ~/work/cli-tools
+Session  s_01JDX5B7Q1 · codex-cli 0.62.0 · gpt-5.1-codex (openai, session file) · ~/work/cli-tools
 Process  build.sh (40090) ← zsh (40089)
 Script   written in this session before it ran
 Intent   shell "./build.sh", 00:20:00–00:20:59

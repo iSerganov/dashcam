@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -106,15 +107,36 @@ func (a *app) sessionLine(s *event.Session) string {
 		return "none (not in an agent session)"
 	}
 	parts := []string{s.ID, strings.TrimSpace(s.Agent.Name + " " + s.Agent.Version)}
-	if m := s.Model; m != nil && m.Name != "" {
-		parts = append(parts, m.Name+" ("+m.Provider+")")
-	} else if m != nil {
-		parts = append(parts, "["+m.Provider+"]")
+	if s.Model != nil {
+		parts = append(parts, modelLine(*s.Model))
 	}
 	if s.Workspace != "" {
 		parts = append(parts, a.tilde(s.Workspace))
 	}
 	return strings.Join(parts, " · ")
+}
+
+// sourceNames say where a model was learned, the way explain shows it.
+var sourceNames = map[string]string{
+	event.SourceSessionFile: "session file", event.SourceCLIFlag: "command line", event.SourceAPIHost: "API host",
+}
+
+// modelLine names m with its provider and where it was learned, as
+// "claude-opus-5-5 (anthropic, session file)", or "[openai] (API host)" when only the provider is
+// known.
+func modelLine(m event.Model) string {
+	var notes []string
+	if m.Name != "" && m.Provider != "" {
+		notes = append(notes, m.Provider)
+	}
+	if m.Source != "" {
+		notes = append(notes, cmp.Or(sourceNames[m.Source], m.Source))
+	}
+	line := modelName([]event.Model{m})
+	if len(notes) == 0 {
+		return line
+	}
+	return line + " (" + strings.Join(notes, ", ") + ")"
 }
 
 // processChain shows the process and its ancestors up to the agent, as "node (48961) ← zsh (48890)".

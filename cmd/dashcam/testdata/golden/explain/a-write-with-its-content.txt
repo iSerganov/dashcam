@@ -1,7 +1,7 @@
 INFO 8  file.write  ~/work/payments-api/src/app.ts · 1.2 KiB → 1.4 KiB · +12 −3
 ID       01M8E7S8S0K3M5N7P98N2FW9P3
 Time     2026-11-27 02:11:00 UTC-8
-Session  s_01JDX7F2A0 · claude-code 2.1.4 · claude-opus-4-6 (anthropic) · ~/work/payments-api
+Session  s_01JDX7F2A0 · claude-code 2.1.4 · claude-opus-4-6 (anthropic, hook) · ~/work/payments-api
 Process  node (40190) ← zsh (40189)
 File     1.4 KiB (was 1.2 KiB), mode 0644, uid 501 gid 20
 Content  sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08, +12 −3 against HEAD

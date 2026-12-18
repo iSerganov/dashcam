@@ -71,7 +71,7 @@ Everything stays on your Mac.
 | `dashcam` CLI: `sessions`, `query`, `explain`, `status`, `verify` | Done |
 | `dashcamd` recording through `eslogger` | Done; 9 rare events still to check against real recordings |
 | Agent process trees, by command name | Done |
-| Agent detection by signature, sessions, lineage | Done in `dashcamd`; model detection still planned |
+| Agent detection by signature, sessions, lineage, models | Done in `dashcamd` |
 | Network recording: connections, bytes, DNS | Done in `dashcamd` |
 | Scoring rules | Planned |
 | Menu bar app | Planned |
@@ -204,6 +204,35 @@ ignores DNS answers sent to a loopback address, which any local process can forg
 root, recording goes on and names hosts only by address, and `status` reports it as `degraded`.
 `--no-network` turns network recording off.
 
+#### Models
+
+`dashcamd` names the model behind each session from three sources, best first:
+
+| Source | Agents | What it gives |
+|---|---|---|
+| Session file | Claude Code (`~/.claude/projects/…/*.jsonl`, subagents' files included) and Codex CLI (`~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl`) | The model that answered |
+| Command line | `--model` of `claude` and `cursor-agent`; `--model` or `-m` of `codex` and `grok` | The model asked for |
+| API host | A connection of the agent's own process to `api.anthropic.com`, `api.openai.com`, `api.x.ai` or `generativelanguage.googleapis.com` | The provider only, shown as `[openai]` |
+
+`dashcamd` reads a session file when the agent writes it, at most once a second, from where it
+last stopped. It decodes the record type and the model field of each line and nothing else, so
+no message is kept. Each event carries the session's model when it happened; events before the
+first model is known carry none. The session lists every model it used. A subagent's model is
+listed but never put on events, since an event does not say which subagent caused it. A
+connection from a child of the agent, such as a script that calls a model API, is a tool call and
+does not count.
+
+What is not detected yet:
+
+- Cursor's model without `--model`, and a switch with `/model` inside `cursor-agent`. The Cursor
+  IDE is not recorded as an agent.
+- Grok CLI's session files, whose layout is not known yet. Its `--model` and API host work.
+- The command line of an agent that was already running when `dashcamd` started.
+- The API host without root, since host names come from the network capture.
+- A Claude Code folder moved with `CLAUDE_CONFIG_DIR` to a name other than `.claude`.
+
+The Codex CLI layout follows its documentation and is not yet checked against a real session.
+
 `dashcamd` runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
 It builds on Linux too, but exits there: Linux has no collector yet.
 
@@ -241,8 +270,10 @@ s_01JDX6C3K8  cursor 2.3         gpt-5.1          ~/work/web-app       01:40    
 s_01JDX5B7Q1  codex-cli 0.63     gpt-5.1-codex    ~/work/infra         00:15   1,204  6 hosts ↑29.3 KiB ↓878.9 KiB  MEDIUM 44
 ```
 
-NET is the hosts a session connected to and the bytes it sent and received, or `-` when it used
-no network.
+MODEL is the session's first named model, with `+N` when the session lists N more: a subagent's
+model, one it switched to, or another provider it connected to. `dashcam sessions --output json`
+lists them all. It is `[openai]` when only the provider is known. NET is the hosts a session connected to and the bytes it sent and
+received, or `-` when it used no network.
 
 It lists the latest 20 sessions started in the last 24 hours, latest first. Use `--since 7d`,
 `--agent claude-code`, or `--limit N` (`0` lists all).
@@ -309,13 +340,16 @@ $ dashcam explain K0DT7M1E
 CRITICAL 95  net.send  1.3 KiB → webhook-relay.dev · first seen
 ID       01M8E7EC4RK3M5N7P9K0DT7M1E
 Time     2026-11-27 02:05:03 UTC-8
-Session  s_01JDX7F2A0 · claude-code 2.1.4 · claude-opus-4-6 (anthropic) · ~/work/payments-api
+Session  s_01JDX7F2A0 · claude-code 2.1.4 · claude-opus-4-6 (anthropic, session file) · ~/work/payments-api
 Process  node (40160) ← zsh (40159)
 Intent   Bash "npx @acme/sdk-doctor", 02:05:00–02:05:59
 Rules    R02-secret-then-upload
 Reasons  Sent 1,342 bytes to webhook-relay.dev, never seen on this Mac
 Related  file.read  ~/.aws/credentials, 3s earlier
 ```
+
+The Session line names the model with its provider and where it was learned: `session file`,
+`command line` or `API host`.
 
 On a `proc.exit`, an `Exit` line shows the exit code, or the signal that killed the process, and
 how long it ran, and a `Usage` line the CPU time, peak memory and disk bytes it used. On an exec

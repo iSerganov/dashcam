@@ -52,9 +52,12 @@ func (s *EndToEndSuite) SetupSuite() {
 	s.Require().NoError(err, string(out))
 }
 
-// run is one dashcamd run: its data folder, a decoy HOME and the process.
+// run is one dashcamd run: its data folder, a decoy HOME and the process. later is the FIFO the
+// fake eslogger reads the stream's later lines from, and sent how many lines it printed before.
 type run struct {
 	data, home, log string
+	later           string
+	sent            int
 	cmd             *exec.Cmd
 }
 
@@ -210,6 +213,13 @@ func (s *EndToEndSuite) start(st *stream, agentNames []string, extra ...string) 
 		st = &stream{}
 	}
 	s.Require().NoError(st.write(lines))
+	r.sent = len(st.tree) + len(st.outside)
+	if st.later != nil {
+		// The fake eslogger prints each file it is given in turn, so it waits at the FIFO.
+		r.later = filepath.Join(dir, "later.fifo")
+		s.Require().NoError(syscall.Mkfifo(r.later, 0o600))
+		lines += " " + r.later
+	}
 	wrapper := filepath.Join(dir, "eslogger")
 	script := fmt.Sprintf("#!/bin/sh\nexport FAKE_LIST=%q FAKE_LINES=%q\nexec /bin/sh %q \"$@\"\n", list, lines, fake)
 	s.Require().NoError(os.WriteFile(wrapper, []byte(script), 0o700)) //nolint:gosec // the wrapper must be executable
@@ -229,6 +239,31 @@ func (s *EndToEndSuite) start(st *stream, agentNames []string, extra ...string) 
 		}
 	})
 	return r
+}
+
+// sendLater has the fake eslogger print st's later lines, numbered on from the others.
+func (s *EndToEndSuite) sendLater(r *run, st *stream) {
+	data, err := numbered(st.later, r.sent+1)
+	s.Require().NoError(err)
+	// Opened without waiting, so a fake eslogger that is not reading fails the test rather than
+	// hanging it.
+	f, err := os.OpenFile(r.later, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	s.Require().NoError(err, "the fake eslogger is not reading; dashcamd: %s", r.logs())
+	defer func() { s.Require().NoError(f.Close()) }()
+	// macOS cannot poll a FIFO, so Go gives it no deadline: the write blocks, in a goroutine the
+	// test stops waiting for after 30 s.
+	s.Require().NoError(syscall.SetNonblock(int(f.Fd()), false))
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.Write(data)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		s.Require().NoError(err, "dashcamd: %s", r.logs())
+	case <-time.After(30 * time.Second):
+		s.FailNow("the fake eslogger stopped reading; dashcamd: " + r.logs())
+	}
 }
 
 type recording struct {
@@ -256,16 +291,30 @@ func (s *EndToEndSuite) status(r *run) recording {
 	return rec
 }
 
-func (s *EndToEndSuite) query(r *run) []event.Event {
+// query returns every stored event that matches filters, such as --model and a glob.
+func (s *EndToEndSuite) query(r *run, filters ...string) []event.Event {
+	events, err := s.tryQuery(r, filters...)
+	s.Require().NoError(err, "dashcamd: %s", r.logs())
+	return events
+}
+
+// tryQuery is query returning an error rather than failing the test, so a waitFor condition can
+// call it.
+func (s *EndToEndSuite) tryQuery(r *run, filters ...string) ([]event.Event, error) {
 	// Every M5 event is INFO, since nothing scores events yet.
-	out := s.cli(r, "query", "--all", "--output", "ndjson", "--since", "400d", "--min-level", "INFO")
+	out, err := s.tryCLI(r, append(strings.Fields("query --all --output ndjson --since 400d --min-level INFO"), filters...)...)
+	if err != nil {
+		return nil, err
+	}
 	var events []event.Event
 	for line := range strings.Lines(out) {
 		var ev event.Event
-		s.Require().NoError(json.Unmarshal([]byte(line), &ev))
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			return nil, fmt.Errorf("decoding event %d of dashcam query %v: %w", len(events)+1, filters, err)
+		}
 		events = append(events, ev)
 	}
-	return events
+	return events, nil
 }
 
 // tryCLI runs dashcam on r's store and returns its stdout, or an error that holds its stderr.
