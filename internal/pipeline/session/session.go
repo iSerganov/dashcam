@@ -74,6 +74,11 @@ type state struct {
 	netIn, netOut int64
 	// cpu is the CPU time of the session's processes that exited.
 	cpu time.Duration
+	// model is the model now stamped on the session's events, nil until one is known. It is
+	// replaced, never changed in place, so events already stamped keep theirs.
+	model *event.Model
+	// models lists every model the session used, in the order first seen.
+	models []event.Model
 	// changed is true when the session has something its last record lacks.
 	changed bool
 	// handedOut is when the last record was returned, zero before the first.
@@ -288,6 +293,7 @@ func (st *state) record(id string, now time.Time) *event.SessionRecord {
 		RecordType: event.RecordTypeSession,
 		ID:         id,
 		Agent:      st.agent,
+		Models:     slices.Clone(st.models),
 		Workspace:  st.workspace,
 		Started:    st.started,
 		Ended:      st.ended,
