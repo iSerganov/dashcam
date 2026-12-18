@@ -7,6 +7,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
+	"github.com/iSerganov/dashcam/internal/collect/darwin/sessionfile"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/sockets"
 	"github.com/iSerganov/dashcam/internal/pipeline/flows"
 	"github.com/iSerganov/dashcam/internal/pipeline/gitdiff"
@@ -48,6 +49,13 @@ const hashWorkers, hashQueue = 2, 256
 
 func newHasher() hasher {
 	return filehash.New(hashWorkers, hashQueue, filehash.MaxSize, gitdiff.Count)
+}
+
+// modelQueue is how many session-file reads and forgotten sessions wait for the reader.
+const modelQueue = 256
+
+func newModelReader() modelReader {
+	return sessionfile.New(modelQueue)
 }
 
 // usageReader returns sockets.UsageOf as the recorder takes it, or nil in a build that cannot

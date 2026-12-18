@@ -322,6 +322,7 @@ func (s *RecordSuite) TestAClosingSessionReleasesItsHeldReadsBeforeTheClosingEve
 	r.writes = merge.NewWrites(merge.WriteWindow, maxSessionPaths)
 	r.summaries = summary.New()
 	r.classes = pathclass.New()
+	r.models = newModelState(nil)
 	exec := rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe})
 	held := rec(event.KindFileRead, event.Proc{PID: agent})
 	exit := rec(event.KindProcExit, event.Proc{PID: agent})

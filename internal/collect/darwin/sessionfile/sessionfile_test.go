@@ -211,6 +211,20 @@ func (s *SessionFileSuite) TestRunReportsAgainAfterForgetAndStopsWithItsContext(
 	}
 }
 
+func (s *SessionFileSuite) TestRunKeepsReadingWhileResultsWaitToBeTaken() {
+	first := s.write(s.tempDir(), assistant(opus))
+	second := s.write(s.tempDir(), assistant(sonnet))
+	r := New(2)
+	go r.Run(s.T().Context())
+
+	s.Require().True(r.Submit(s.job(first, modelid.KindClaude)))
+	s.Require().True(r.Submit(s.job(second, modelid.KindClaude)))
+
+	s.Eventually(func() bool { return len(r.Results()) == 2 }, 5*time.Second, 10*time.Millisecond)
+	s.Equal([]string{opus}, (<-r.Results()).Models)
+	s.Equal([]string{sonnet}, (<-r.Results()).Models)
+}
+
 func (s *SessionFileSuite) TestTheFileReadLongestAgoIsForgottenPastTheCap() {
 	r := New(1)
 	for i := range maxFiles {

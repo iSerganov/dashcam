@@ -1,8 +1,5 @@
 //go:build darwin
 
-// Package sessionfile reads the model names agents write to their session files. It reads only
-// what was appended since its last read, and decodes only the fields that name the model, so no
-// message content is kept.
 package sessionfile
 
 import (
@@ -23,34 +20,6 @@ const Tail = 1 << 20
 // maxFiles caps the files followed. Past it, the one read longest ago is forgotten, and its next
 // read starts again from its tail.
 const maxFiles = 1024
-
-// Reasons a read is skipped, as Result.Skipped gives them.
-const (
-	SkipNotOwned   = "not_owned"
-	SkipNotRegular = "not_regular"
-	SkipNotLocal   = "not_local"
-	SkipUnreadable = "unreadable"
-)
-
-// Job asks for the new lines of the session file at Path, which a process of Session running as
-// UID wrote.
-type Job struct {
-	Session string
-	Path    string
-	UID     int
-	Kind    modelid.Kind
-}
-
-// Result reports what one read of a session file found. Models lists, in order, the models the
-// new lines named that differ from the one before; Subagent is set when the file is a subagent's.
-// LongLines counts lines skipped for their length.
-type Result struct {
-	Session   string
-	Models    []string
-	Subagent  bool
-	LongLines int
-	Skipped   string
-}
 
 // Reader reads session files on one goroutine, from a bounded queue.
 type Reader struct {
@@ -85,9 +54,12 @@ type file struct {
 	used uint64
 }
 
-// New returns a Reader that queues at most queue jobs and forgotten sessions.
+// New returns a Reader that queues at most queue jobs and forgotten sessions, and holds as many
+// results until they are taken, so a caller that takes them only now and then does not stop reads.
 func New(queue int) *Reader {
-	return &Reader{queue: make(chan request, queue), results: make(chan Result), files: map[string]*file{}}
+	return &Reader{
+		queue: make(chan request, queue), results: make(chan Result, queue), files: map[string]*file{},
+	}
 }
 
 // Submit queues j without waiting. It returns false when the queue is full; the next write to
@@ -153,7 +125,7 @@ func (r *Reader) drop(session string) {
 // read reads the lines added to j's file since the last read. It reports false when there is
 // nothing to tell.
 func (r *Reader) read(ctx context.Context, j Job) (Result, bool) {
-	res := Result{Session: j.Session, Subagent: j.Kind == modelid.KindClaudeSubagent}
+	res := Result{Session: j.Session, Agent: j.Agent, Subagent: j.Kind == modelid.KindClaudeSubagent}
 	fd, err := unix.Open(j.Path, unix.O_RDONLY|unix.O_NOFOLLOW_ANY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	switch {
 	case errors.Is(err, unix.ENOENT):
