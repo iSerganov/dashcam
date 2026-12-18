@@ -72,9 +72,17 @@ type Agent struct {
 type Model struct {
 	Provider string `json:"provider"`
 	Name     string `json:"name,omitempty"`
-	// Source says where the model was learned from: hook, otlp, session_file or api_host.
+	// Source says where the model was learned from: hook, otlp, session_file, cli_flag or
+	// api_host.
 	Source string `json:"source"`
 }
+
+// Model sources Dashcam fills itself. SourceAPIHost gives the provider only.
+const (
+	SourceSessionFile = "session_file"
+	SourceCLIFlag     = "cli_flag"
+	SourceAPIHost     = "api_host"
+)
 
 // Proc is the process that performed the action.
 type Proc struct {
