@@ -189,9 +189,14 @@ func (s *EndToEndSuite) exitLine(base map[string]any, pid, ppid int) []byte {
 
 // closeLine is the close of path by pid, after it modified the file.
 func (s *EndToEndSuite) closeLine(base map[string]any, path string, pid int) []byte {
+	return marshal(s.modifiedClose(base, path, pid))
+}
+
+// modifiedClose is closeLine before it is marshalled, for a caller that changes more of it.
+func (s *EndToEndSuite) modifiedClose(base map[string]any, path string, pid int) map[string]any {
 	m := s.fileLine(base, "close", "target", path, pid)
 	payload(m, "close")["modified"] = true
-	return marshal(m)
+	return m
 }
 
 // fileLine is base made an event of pid on path, with the file's stat as it is now.

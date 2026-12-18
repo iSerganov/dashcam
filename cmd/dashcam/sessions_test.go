@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/suite"
+
+	"github.com/iSerganov/dashcam/internal/event"
 )
 
 type SessionsSuite struct {
@@ -104,4 +106,26 @@ func (s *SessionsSuite) TestNoSessionsInTheWindowIsSaidOnStderr() {
 	s.Require().NoError(err)
 	s.Empty(out)
 	s.Equal("no sessions started in this window\n", errOut)
+}
+
+func (s *SessionsSuite) TestModelNameShowsTheFirstNamedModelAndHowManyMore() {
+	opus := event.Model{Provider: anthropic, Name: claudeOpus}
+	haiku := event.Model{Provider: anthropic, Name: "claude-haiku-5-5"}
+	apiHost := event.Model{Provider: openai}
+	cases := []struct {
+		name   string
+		models []event.Model
+		want   string
+	}{
+		{"no model", nil, "-"},
+		{"one named model", []event.Model{opus}, claudeOpus},
+		{"a provider only", []event.Model{apiHost}, "[openai]"},
+		{"a named model listed after a provider", []event.Model{apiHost, opus}, claudeOpus + " +1"},
+		{"a subagent's model listed after the main one", []event.Model{opus, haiku}, claudeOpus + " +1"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, modelName(c.models))
+		})
+	}
 }

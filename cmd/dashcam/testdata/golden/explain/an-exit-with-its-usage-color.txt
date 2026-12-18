@@ -1,7 +1,7 @@
 [38;5;150mLOW[0m 24  [38;5;80mproc.exit[0m  npm test · exit 1 · 4.1 s · cpu 1.2 s
 [1;38;5;110mID[0m       01M8E7QE60K3M5N7P91EV8N2FW
 [1;38;5;110mTime[0m     2026-11-27 02:10:00 UTC-8
-[1;38;5;110mSession[0m  s_01JDX7F2A0 · claude-code 2.1.4 · claude-opus-4-6 (anthropic) · ~/work/payments-api
+[1;38;5;110mSession[0m  s_01JDX7F2A0 · claude-code 2.1.4 · claude-opus-4-6 (anthropic, hook) · ~/work/payments-api
 [1;38;5;110mProcess[0m  npm (40180) ← zsh (40179)
 [1;38;5;110mExit[0m     code 1, ran 4.1 s
 [1;38;5;110mUsage[0m    cpu 1.2 s, peak memory 48 MiB, read 2 MiB, wrote 4 KiB
