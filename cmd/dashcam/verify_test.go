@@ -129,7 +129,7 @@ func (s *VerifySuite) buildStore(unindexed int) string {
 	for i, hour := range []int{10, 11} {
 		s.clock = time.Date(2026, 11, 27, hour, 0, 0, 0, time.UTC)
 		locs, entries := s.appendBatch(w)
-		s.Require().NoError(ix.InsertEvents(s.T().Context(), entries, w.Head()), "batch %d", i)
+		s.Require().NoError(ix.Write(s.T().Context(), index.Batch{Events: entries, Heads: map[string]index.Head{"": {Hash: w.Head()}}}), "batch %d", i)
 		newest = locs[0].Segment
 	}
 	for range unindexed {
@@ -166,9 +166,9 @@ func (s *VerifySuite) oldestSegment() string {
 func (s *VerifySuite) retain() {
 	w, err := store.OpenWriter(s.T().Context(), s.dir, s.now)
 	s.Require().NoError(err)
-	_, ok, err := w.Retain(s.T().Context(), s.clock.Add(30*24*time.Hour), store.DefaultRetention)
+	removed, err := w.Retain(s.T().Context(), s.clock.Add(30*24*time.Hour), store.DefaultRetention)
 	s.Require().NoError(err)
-	s.Require().True(ok)
+	s.Require().NotEmpty(removed)
 	s.Require().NoError(w.Close())
 }
 

@@ -22,15 +22,35 @@ import (
 )
 
 // SchemaVersion is the index layout this package reads and writes.
-const SchemaVersion = 5
+const SchemaVersion = 7
 
-const headKey = "chain_head"
+// SegmentName returns how the index names segment name of chain: the main chain's segments by
+// their own name, another chain's under its folder, as "info/events-…".
+func SegmentName(chain, name string) string {
+	if chain == "" {
+		return name
+	}
+	return chain + "/" + name
+}
+
+// ChainOf returns the chain of a segment named by SegmentName.
+func ChainOf(segment string) string {
+	chain, _, found := strings.Cut(segment, "/")
+	if !found {
+		return ""
+	}
+	return chain
+}
 
 // ErrSchemaVersion is returned when an index file was written with a different schema version.
 var ErrSchemaVersion = errors.New("index schema version mismatch")
 
-//go:embed schema.sql
-var schemaSQL string
+var (
+	//go:embed schema.sql
+	schemaSQL string
+	//go:embed indexes.sql
+	indexesSQL string
+)
 
 // Index is a writable handle on one index file. Only dashcamd writes the index.
 type Index struct {
@@ -38,7 +58,8 @@ type Index struct {
 	immutable bool
 }
 
-// Entry is one event and the location of its full record in the segments.
+// Entry is one event and the location of its full record in the segments. Segment is named as
+// SegmentName names it.
 type Entry struct {
 	Event   *event.Event
 	Segment string
@@ -47,6 +68,33 @@ type Entry struct {
 
 // Open opens or creates the index at path in WAL mode, so readers never block the writer.
 func Open(ctx context.Context, path string) (*Index, error) {
+	ix, err := open(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if err := ix.CreateIndexes(ctx); err != nil {
+		return nil, errors.Join(err, ix.Close())
+	}
+	return ix, nil
+}
+
+// Create creates the index at path, as Open does, but without the indexes that queries use, for
+// a writer that loads many rows at once: building each index once the rows are in takes less
+// than keeping it up row by row. The writer then calls CreateIndexes. Until it does, retention
+// records that forget rows of segments still indexed read every event.
+func Create(ctx context.Context, path string) (*Index, error) {
+	return open(ctx, path)
+}
+
+// CreateIndexes adds the indexes that queries use, which Create left out.
+func (ix *Index) CreateIndexes(ctx context.Context) error {
+	if _, err := ix.db.ExecContext(ctx, indexesSQL); err != nil {
+		return fmt.Errorf("create indexes: %w", err)
+	}
+	return nil
+}
+
+func open(ctx context.Context, path string) (*Index, error) {
 	// journal_size_limit cuts the WAL back to 64 MiB after a checkpoint, so one large retention
 	// does not leave it large for as long as dashcamd runs.
 	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)" +
@@ -120,58 +168,116 @@ func (ix *Index) Close() error {
 	return ix.db.Close()
 }
 
-// InsertEvents adds entries in one transaction, which is how dashcamd batches its writes. In the
-// same transaction it records head, the hash of the last record the batch wrote to the segments,
-// as the chain head that verifying the segments ends at.
-func (ix *Index) InsertEvents(ctx context.Context, entries []Entry, head string) error {
+// Head is the last record indexed in a chain. Hash is the head that verifying the chain ends at,
+// and Segment and Offset are where its line starts, where catching the index up resumes.
+// Segment is named as SegmentName names it.
+type Head struct {
+	Hash    string
+	Segment string
+	Offset  int64
+}
+
+// SessionLine is a session record and the segment that holds its line, named as SegmentName
+// names it.
+type SessionLine struct {
+	Record  *event.SessionRecord
+	Segment string
+}
+
+// RetentionLine is a retention record and the segment that holds its line, named as SegmentName
+// names it.
+type RetentionLine struct {
+	Record  *event.RetentionRecord
+	Segment string
+}
+
+// Batch is what one write adds to the index: the events, session records and retention records
+// written to the segments, and the new head of each chain they were written to, by chain name.
+type Batch struct {
+	Events     []Entry
+	Sessions   []SessionLine
+	Retentions []RetentionLine
+	Heads      map[string]Head
+}
+
+// Write adds b to the index in one transaction, so the index never holds part of a batch, nor a
+// head without the records before it. A session record replaces any earlier one of the same
+// session, the later of two in b winning. A retention record forgets what its segments held:
+// Write deletes the rows of the lines in the segments it removed, as a rebuild from the kept
+// segments would not find them. Writing a session or retention record again changes nothing,
+// as when catching the index up reads it a second time.
+func (ix *Index) Write(ctx context.Context, b Batch) error {
 	return ix.inTx(ctx, func(tx *sql.Tx) error {
-		fields := make([]eventFields, len(entries))
-		for i, e := range entries {
-			fields[i] = fieldsOf(e.Event)
-		}
-		refs, err := storeRefs(ctx, tx, entries, fields)
-		if err != nil {
+		if err := insertEvents(ctx, tx, b.Events); err != nil {
 			return err
 		}
-		stmt, err := tx.PrepareContext(ctx, `INSERT INTO events
-			(id, ts, session_id, agent, provider, model, kind, level, score,
-			 path, remote_host, tool_use_id, rules, count, segment, offset)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return fmt.Errorf("prepare event insert: %w", err)
-		}
-		defer func() { _ = stmt.Close() }()
-
-		for i, e := range entries {
-			if _, err := stmt.ExecContext(ctx, eventRow(e, fields[i], refs)...); err != nil {
-				return fmt.Errorf("insert event %s: %w", e.Event.ID, err)
+		for _, s := range b.Sessions {
+			if err := upsertSession(ctx, tx, s); err != nil {
+				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
-			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, headKey, head); err != nil {
-			return fmt.Errorf("record chain head: %w", err)
+		for _, r := range b.Retentions {
+			if err := insertRetention(ctx, tx, r); err != nil {
+				return err
+			}
+		}
+		for chain, h := range b.Heads {
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO chains (name, head, segment, offset)
+				VALUES (?, ?, ?, ?)`, chain, h.Hash, h.Segment, h.Offset); err != nil {
+				return fmt.Errorf("record the head of chain %q: %w", chain, err)
+			}
 		}
 		return nil
 	})
 }
 
-// Head returns the chain head recorded by the last InsertEvents, or "" before the first one.
-func (ix *Index) Head(ctx context.Context) (string, error) {
-	var head string
-	err := ix.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, headKey).Scan(&head)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+func insertEvents(ctx context.Context, tx *sql.Tx, entries []Entry) error {
+	if len(entries) == 0 {
+		return nil
 	}
+	fields := make([]eventFields, len(entries))
+	for i, e := range entries {
+		fields[i] = fieldsOf(e.Event)
+	}
+	refs, err := storeRefs(ctx, tx, entries, fields)
 	if err != nil {
-		return "", fmt.Errorf("read chain head: %w", err)
+		return err
 	}
-	return head, nil
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO events
+		(id, ts, session_id, agent, provider, model, kind, level, score,
+		 path, remote_host, tool_use_id, rules, count, segment, offset)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("prepare event insert: %w", err)
+	}
+	defer func() { _ = stmt.Close() }()
+	for i, e := range entries {
+		if _, err := stmt.ExecContext(ctx, eventRow(e, fields[i], refs)...); err != nil {
+			return fmt.Errorf("insert event %s: %w", e.Event.ID, err)
+		}
+	}
+	return nil
 }
 
-// UpsertSession writes a session summary, replacing any earlier summary of the same session.
-// segment is the segment that holds the summary's line, so Forget removes the session when
-// retention removes that segment, as a rebuild would no longer find it.
-func (ix *Index) UpsertSession(ctx context.Context, rec *event.SessionRecord, segment string) error {
+// Head returns the head of chain that the last Write recorded, and a zero Head before the first.
+func (ix *Index) Head(ctx context.Context, chain string) (Head, error) {
+	var h Head
+	err := ix.db.QueryRowContext(ctx, `SELECT head, segment, offset FROM chains WHERE name = ?`, chain).
+		Scan(&h.Hash, &h.Segment, &h.Offset)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Head{}, nil
+	}
+	if err != nil {
+		return Head{}, fmt.Errorf("read the head of chain %q: %w", chain, err)
+	}
+	return h, nil
+}
+
+// upsertSession writes a session summary, replacing any earlier summary of the same session. It
+// keeps the segment that holds the summary's line, so a retention that removes that segment
+// forgets the session, as a rebuild would no longer find it.
+func upsertSession(ctx context.Context, tx *sql.Tx, s SessionLine) error {
+	rec := s.Record
 	models, err := json.Marshal(rec.Models)
 	if err != nil {
 		return fmt.Errorf("encode models of session %s: %w", rec.ID, err)
@@ -184,17 +290,33 @@ func (ix *Index) UpsertSession(ctx context.Context, rec *event.SessionRecord, se
 	if err != nil {
 		return fmt.Errorf("encode net totals of session %s: %w", rec.ID, err)
 	}
-	_, err = ix.db.ExecContext(ctx, `INSERT OR REPLACE INTO sessions
+	id, err := segmentID(ctx, tx, s.Segment)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO sessions
 		(id, agent, agent_version, agent_vendor, models, workspace,
 		 started_at, ended_at, worst_score, counts, net, segment)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.ID, rec.Agent.Name, nullable(rec.Agent.Version), nullable(rec.Agent.Vendor),
 		string(models), nullable(rec.Workspace), rec.Started.UnixNano(), nullableTime(rec.Ended),
-		rec.WorstScore, string(counts), string(net), segment)
+		rec.WorstScore, string(counts), string(net), id)
 	if err != nil {
 		return fmt.Errorf("upsert session %s: %w", rec.ID, err)
 	}
 	return nil
+}
+
+// segmentID returns the id of the segment named segment, adding it when the index does not hold
+// it yet.
+func segmentID(ctx context.Context, tx *sql.Tx, segment string) (int64, error) {
+	var id int64
+	err := tx.QueryRowContext(ctx, `INSERT INTO segments (chain, name) VALUES (?, ?)
+		ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id`, ChainOf(segment), segment).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("store segment %s: %w", segment, err)
+	}
+	return id, nil
 }
 
 func (ix *Index) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
@@ -260,20 +382,21 @@ func storeRefs(ctx context.Context, tx *sql.Tx, entries []Entry, fields []eventF
 		}
 		r.segments[e.Segment] = 0
 	}
-	for _, t := range []struct {
-		upsert string
-		ids    map[string]int64
-	}{
-		{`INSERT INTO strings (value) VALUES (?) ON CONFLICT (value) DO UPDATE SET value = excluded.value RETURNING id`, r.strings},
-		{`INSERT INTO segments (name) VALUES (?) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id`, r.segments},
-	} {
-		for v := range t.ids {
-			var id int64
-			if err := tx.QueryRowContext(ctx, t.upsert, v).Scan(&id); err != nil {
-				return refs{}, fmt.Errorf("store %q: %w", v, err)
-			}
-			t.ids[v] = id
+	for v := range r.strings {
+		var id int64
+		err := tx.QueryRowContext(ctx, `INSERT INTO strings (value) VALUES (?)
+			ON CONFLICT (value) DO UPDATE SET value = excluded.value RETURNING id`, v).Scan(&id)
+		if err != nil {
+			return refs{}, fmt.Errorf("store %q: %w", v, err)
 		}
+		r.strings[v] = id
+	}
+	for name := range r.segments {
+		id, err := segmentID(ctx, tx, name)
+		if err != nil {
+			return refs{}, err
+		}
+		r.segments[name] = id
 	}
 	return r, nil
 }

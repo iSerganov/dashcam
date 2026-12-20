@@ -53,7 +53,7 @@ func (s *IndexSuite) TestCountCountsDistinctSessionsAcrossLevels() {
 		e.Session, e.Score, e.Level = ev.session, ev.score, event.LevelOf(ev.score)
 		entries = append(entries, Entry{Event: e, Segment: testSegment})
 	}
-	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, "sha256:e3"))
+	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Events: entries, Heads: map[string]Head{"": {Hash: "sha256:e3"}}}))
 
 	got, err := s.ix.Count(s.T().Context(), Query{}, GroupAgent)
 	s.Require().NoError(err)
@@ -70,7 +70,7 @@ func (s *IndexSuite) TestStatsCountsAndSpansTheIndex() {
 
 	s.insertFixture()
 	for _, rec := range sessionFixture() {
-		s.Require().NoError(s.ix.UpsertSession(s.T().Context(), &rec, testSegment))
+		s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Sessions: []SessionLine{{Record: &rec, Segment: testSegment}}}))
 	}
 	got, err := s.ix.Stats(s.T().Context())
 	s.Require().NoError(err)
@@ -79,7 +79,7 @@ func (s *IndexSuite) TestStatsCountsAndSpansTheIndex() {
 
 func (s *IndexSuite) TestCountGroupsUnattributedEventsUnderAnEmptyKey() {
 	ev := newEvent("01ORPHAN")
-	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), []Entry{{Event: ev, Segment: testSegment}}, ev.Hash))
+	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Events: []Entry{{Event: ev, Segment: testSegment}}, Heads: map[string]Head{"": {Hash: ev.Hash}}}))
 
 	got, err := s.ix.Count(s.T().Context(), Query{}, GroupSession)
 	s.Require().NoError(err)
@@ -90,7 +90,7 @@ func (s *IndexSuite) TestCountAndStatsWeighEventsByTheirCount() {
 	merged, single := newEvent("01MERGED"), newEvent("01SINGLE")
 	merged.Count = 40
 	entries := []Entry{{Event: merged, Segment: testSegment}, {Event: single, Segment: testSegment, Offset: 100}}
-	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, single.Hash))
+	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Events: entries, Heads: map[string]Head{"": {Hash: single.Hash}}}))
 
 	groups, err := s.ix.Count(s.T().Context(), Query{}, GroupSession)
 	s.Require().NoError(err)
@@ -137,7 +137,7 @@ func (s *IndexSuite) TestSessionsListsTheLatestStartedFirst() {
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			for _, rec := range sessionFixture() {
-				s.Require().NoError(s.ix.UpsertSession(s.T().Context(), &rec, testSegment))
+				s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Sessions: []SessionLine{{Record: &rec, Segment: testSegment}}}))
 			}
 			got, err := s.ix.Sessions(s.T().Context(), c.f)
 			s.Require().NoError(err)
@@ -152,7 +152,7 @@ func (s *IndexSuite) TestSessionsListsTheLatestStartedFirst() {
 
 func (s *IndexSuite) TestSessionsReturnsWhatTheTableHolds() {
 	want := sessionFixture()[1]
-	s.Require().NoError(s.ix.UpsertSession(s.T().Context(), &want, testSegment))
+	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Sessions: []SessionLine{{Record: &want, Segment: testSegment}}}))
 
 	got, err := s.ix.Sessions(s.T().Context(), SessionFilter{})
 	s.Require().NoError(err)

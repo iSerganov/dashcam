@@ -19,13 +19,19 @@ func (s *RebuildSuite) TestOpenWriterBringsTheIndexLevelWithTheSegments() {
 		wantRebuilt bool
 	}{
 		{name: "level index is kept as it was", damage: func() {}},
-		{name: "batch that reached the segments but not the index is indexed in place", damage: s.appendUnindexed},
+		{name: "batch that reached the segments but not the index is indexed in place", damage: func() {
+			s.appendUnindexed(chains...)
+		}},
+		{name: "batch that reached one chain's segments before a crash is indexed in place", damage: func() {
+			s.appendUnindexed("low")
+		}},
 		// Moved rather than removed, so Linux cannot hand the rebuilt index the freed inode.
 		{name: "missing index is rebuilt", damage: func() {
 			s.Require().NoError(os.Rename(IndexPath(s.dir), filepath.Join(s.T().TempDir(), "index")))
 		}, wantRebuilt: true},
 		{name: "index of another schema version is rebuilt", damage: s.setSchemaVersion, wantRebuilt: true},
-		{name: "index whose last event is gone from the segments is rebuilt", damage: s.emptyNewestSegment, wantRebuilt: true},
+		{name: "index whose last event is gone from the main chain is rebuilt", damage: s.editNewestSegment("", empty), wantRebuilt: true},
+		{name: "index whose last event is gone from a level's chain is rebuilt", damage: s.editNewestSegment("info", empty), wantRebuilt: true},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
@@ -47,6 +53,21 @@ func (s *RebuildSuite) TestOpenWriterBringsTheIndexLevelWithTheSegments() {
 			s.Equal(s.snapshot(), got, "OpenWriter leaves the index a rebuild would give")
 		})
 	}
+}
+
+func (s *RebuildSuite) TestOpenWriterReadsOnlyTheRecordsAfterEachChainsHead() {
+	s.writeStore()
+	db, err := sql.Open("sqlite", "file:"+IndexPath(s.dir))
+	s.Require().NoError(err)
+	_, err = db.ExecContext(s.T().Context(), `DELETE FROM sessions`)
+	s.Require().NoError(err)
+	s.Require().NoError(db.Close())
+
+	w, err := OpenWriter(s.T().Context(), s.dir, s.now)
+	s.Require().NoError(err)
+	s.Require().NoError(w.Close())
+
+	s.Empty(s.snapshot().sessions, "the session records before the main chain's head are not read again")
 }
 
 func (s *RebuildSuite) TestAppendRefusesARecordThatIsNotAnEventOrASessionBeforeWritingAnything() {
@@ -96,17 +117,23 @@ func (r *unknownRecord) SetChain(prevHash, hash string) {
 	r.PrevHash, r.Hash = prevHash, hash
 }
 
-func (s *RebuildSuite) appendUnindexed() {
-	// A batch and a session summary in the segments only, as when dashcamd stops after writing a
-	// batch and before indexing it.
-	w, err := segment.Open(EventsDir(s.dir), s.now)
-	s.Require().NoError(err)
+// appendUnindexed writes a batch of every level and a session summary into the segments of the
+// chains in to only, as when dashcamd stops after writing them and before indexing the batch.
+func (s *RebuildSuite) appendUnindexed(to ...string) {
 	g := synth.New(8, s.clock.Add(time.Minute))
-	recs := s.batch(g, 30)
+	recs := s.batch(g, 300)
 	recs = append(recs, g.Sessions()[0])
-	_, err = w.Append(recs...)
-	s.Require().NoError(err)
-	s.Require().NoError(w.Close())
+	for _, c := range to {
+		w, err := segment.Open(chainDir(s.dir, c), s.now)
+		s.Require().NoError(err)
+		for _, rec := range recs {
+			if chainOf(rec) == c {
+				_, err = w.Append(rec)
+				s.Require().NoError(err)
+			}
+		}
+		s.Require().NoError(w.Close())
+	}
 }
 
 func (s *RebuildSuite) setSchemaVersion() {
@@ -117,11 +144,6 @@ func (s *RebuildSuite) setSchemaVersion() {
 	s.Require().NoError(db.Close())
 }
 
-func (s *RebuildSuite) emptyNewestSegment() {
-	var newest string
-	s.Require().NoError(segment.Scan(EventsDir(s.dir), func(loc segment.Location, _ []byte) error {
-		newest = loc.Segment
-		return nil
-	}))
-	s.Require().NoError(os.Truncate(filepath.Join(EventsDir(s.dir), newest), 0))
+func empty([]byte) []byte {
+	return nil
 }

@@ -67,7 +67,7 @@ func writeBenchStore(b *testing.B, dir string) {
 		b.Fatal(err)
 	}
 	entry := index.Entry{Event: last, Segment: lastLoc.Segment, Offset: lastLoc.Offset}
-	if err := ix.InsertEvents(b.Context(), []index.Entry{entry}, head); err != nil {
+	if err := ix.Write(b.Context(), index.Batch{Events: []index.Entry{entry}, Heads: map[string]index.Head{"": {Hash: head}}}); err != nil {
 		b.Fatal(err)
 	}
 	if err := ix.Close(); err != nil {

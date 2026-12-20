@@ -390,14 +390,21 @@ When `dashcamd` merged repeated reads, `Events` says how many are stored and how
 for, as `2,241 stored, 5,900 observed`.
 
 If the size cap removed history younger than the retention period, `status` adds a notice with
-the date the history now starts. `query` and `sessions` print the same notice on stderr.
+the date the history now starts, and which level it cut, as in `LOW history starts 2026-11-25`.
+`Last retention` also names the level whose segments went. `query` and `sessions` print the same
+notice on stderr.
 
 `dashcam verify` checks the hash chain of every stored record and exits with status 1 at the
-first break:
+first break. Each level below CRITICAL has its own chain, and the main chain holds CRITICAL
+events and the session records:
 
 ```console
 $ dashcam verify
-chain intact: <records> records in <segments> segments, ending at head sha256:<hash>
+info chain intact: <records> records in <segments> segments, ending at head sha256:<hash>
+low chain intact: <records> records in <segments> segments, ending at head sha256:<hash>
+medium chain intact: <records> records in <segments> segments, ending at head sha256:<hash>
+high chain intact: <records> records in <segments> segments, ending at head sha256:<hash>
+main chain intact: <records> records in <segments> segments, ending at head sha256:<hash>
 ```
 
 ### Output for scripts
@@ -433,9 +440,12 @@ a score, and the reasons.
 ## Where your data lives
 
 - **Location:** everything is under `/Library/Application Support/Dashcam`. The events are in
-  `events/`, one file per hour, compressed once the hour is over. The index is `index.db`.
-- **Retention:** 14 days, within 20 GiB. The oldest hours go first. Each removal is itself
-  written into the hash chain, so a gap in the history is always explained.
+  `events/`, one file per hour, compressed once the hour is over: INFO, LOW, MEDIUM and HIGH
+  events each in their own folder (`events/info/` and so on), CRITICAL events and the session
+  records in `events/` itself. The index is `index.db`.
+- **Retention:** 14 days, within 20 GiB. The oldest hours go first; over the size cap, the lowest
+  level's go first. Each removal is itself written into that level's hash chain, so a gap in the
+  history is always explained.
 - **Privacy:** Dashcam sends nothing off your Mac.
 
 ## How it works

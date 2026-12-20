@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/store"
 )
@@ -26,17 +27,19 @@ const argQueryJSON = "query --output json"
 
 // sizeCapNotice is what the CLI says after a size cap removed the segment of fillerEvent, two
 // days before testNow; that segment ended at 05:00 on the 25th in testZone.
-const sizeCapNotice = "history starts 2026-11-25: the 20 GiB size cap removed older events (retention is 14 days)\n"
+const sizeCapNotice = "LOW history starts 2026-11-25: the 20 GiB size cap removed older LOW events (retention is 14 days)\n"
 
 var (
 	tinyCap = store.Retention{MaxAge: store.DefaultRetention.MaxAge, MaxBytes: 1}
 	daysAgo = func(n int) time.Time { return testNow.AddDate(0, 0, -n) }
 )
 
-// retention is how a status case's store lost its oldest segment, if it did.
+// retention is how a status case's store lost its oldest segment, if it did. The segment holds
+// fillerEvent, at CRITICAL in the main chain when critical is set.
 type retention struct {
 	segmentAt, retainAt time.Time
 	r                   store.Retention
+	critical            bool
 }
 
 func (s *StatusSuite) TestStatusMatchesItsGoldens() {
@@ -126,6 +129,12 @@ func (s *StatusSuite) TestOtherCommandsSayTheSizeCapNoticeOnStderrAndKeepJSONWho
 			args:      "sessions --output json", wantErr: sizeCapNotice,
 		},
 		{
+			name:      "query after the size cap cut the main chain",
+			retention: retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap, critical: true},
+			args:      argQueryJSON,
+			wantErr:   "history starts 2026-11-25: the 20 GiB size cap removed older events (retention is 14 days)\n",
+		},
+		{
 			name:      "query after a retention by age",
 			retention: retention{segmentAt: daysAgo(20), retainAt: testNow, r: store.DefaultRetention},
 			args:      argQueryJSON,
@@ -192,7 +201,11 @@ func (s *StatusSuite) writeHealth(f *health.File) {
 
 func (s *StatusSuite) writeRetained(rt *retention) {
 	if rt != nil {
-		s.appendAt(rt.segmentAt, fillerEvent(rt.segmentAt))
+		filler := fillerEvent(rt.segmentAt)
+		if rt.critical {
+			filler.Score, filler.Level = 95, event.LevelCritical
+		}
+		s.appendAt(rt.segmentAt, filler)
 	}
 	s.writeStore()
 	if rt != nil {

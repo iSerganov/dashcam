@@ -43,18 +43,19 @@ func (s *RetainSuite) TestRetainRemovesTheOldestSegmentsByAgeThenBySize() {
 			s.writeSegments(ago(20*day), ago(16*day), ago(10*day), ago(3*day), retainNow)
 
 			w := s.openWriter()
-			rec, ok, err := w.Retain(s.T().Context(), retainNow, c.r)
+			recs, err := w.Retain(s.T().Context(), retainNow, c.r)
 			s.Require().NoError(err)
 			s.Require().NoError(w.Close())
 
-			s.Equal(c.wantRemoved > 0, ok)
 			s.Len(s.segmentFiles(), 5-c.wantRemoved)
-			if !ok {
+			if c.wantRemoved == 0 {
+				s.Empty(recs)
 				return
 			}
-			s.Equal(c.wantRemoved, rec.Segments)
-			s.Equal(c.wantBySize, rec.BySize)
-			s.Equal(rec.Anchor, s.verify().Anchor)
+			s.Require().Len(recs, 1)
+			s.Equal(c.wantRemoved, recs[0].Segments)
+			s.Equal(c.wantBySize, recs[0].BySize)
+			s.Equal(recs[0].Anchor, s.verify().Anchor)
 			s.requireRebuildGivesTheSameIndex()
 		})
 	}
@@ -66,14 +67,10 @@ func (s *RetainSuite) TestSizeCapNoticeOutlivesLaterRetentionsByAge() {
 	// The record goes into a new segment, so the retention by age below can remove the segment
 	// before it and keep the record.
 	s.clock = retainNow
-	capped, ok, err := w.Retain(s.T().Context(), retainNow, Retention{MaxAge: 30 * day, MaxBytes: 1})
-	s.Require().NoError(err)
-	s.Require().True(ok)
+	capped := s.retainOne(w, retainNow, Retention{MaxAge: 30 * day, MaxBytes: 1})
 	s.Require().True(capped.BySize)
 	s.writeHours(w, retainNow.Add(2*time.Hour))
-	aged, ok, err := w.Retain(s.T().Context(), retainNow.Add(30*day+30*time.Minute), Retention{MaxAge: 30 * day, MaxBytes: 1 << 40})
-	s.Require().NoError(err)
-	s.Require().True(ok)
+	aged := s.retainOne(w, retainNow.Add(30*day+30*time.Minute), Retention{MaxAge: 30 * day, MaxBytes: 1 << 40})
 	s.Require().NoError(w.Close())
 
 	r, err := OpenReader(s.T().Context(), s.dir)
@@ -89,34 +86,38 @@ func (s *RetainSuite) TestSizeCapNoticeOutlivesLaterRetentionsByAge() {
 func (s *RetainSuite) TestRetainFinishesARetentionThatACrashStopped() {
 	cases := []struct {
 		name  string
-		crash func(w *Writer, through string)
+		write func(w *Writer, rec *event.RetentionRecord)
 	}{
-		{name: "crash after the record was written", crash: func(*Writer, string) {}},
-		{name: "crash after the index forgot the rows", crash: func(w *Writer, through string) {
-			s.Require().NoError(w.ix.Forget(s.T().Context(), through))
+		{name: "crash after the record was indexed", write: func(w *Writer, rec *event.RetentionRecord) {
+			s.Require().NoError(w.record(s.T().Context(), []*event.RetentionRecord{rec}))
+		}},
+		{name: "crash before the record was indexed", write: func(w *Writer, rec *event.RetentionRecord) {
+			_, err := w.chains[""].Append(rec)
+			s.Require().NoError(err)
 		}},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			s.writeSegments(ago(20*day), ago(16*day), ago(3*day), retainNow)
 			w := s.openWriter()
-			rec, ok, err := w.record(s.T().Context(), retainNow, DefaultRetention)
+			recs, err := w.plan(s.T().Context(), retainNow, DefaultRetention)
 			s.Require().NoError(err)
-			s.Require().True(ok)
-			c.crash(w, rec.Through)
+			s.Require().Len(recs, 1)
+			rec := recs[0]
+			c.write(w, rec)
 			s.Require().NoError(w.Close())
-			s.Positive(s.verify().Pending)
+			s.Len(s.segmentFiles(), 4, "the crash kept every segment")
 
 			w = s.openWriter()
-			_, ok, err = w.Retain(s.T().Context(), retainNow, Retention{MaxAge: 365 * day, MaxBytes: 1 << 40})
+			got, err := w.Retain(s.T().Context(), retainNow, Retention{MaxAge: 365 * day, MaxBytes: 1 << 40})
 			s.Require().NoError(err)
 			s.Require().NoError(w.Close())
 
-			s.False(ok, "nothing past the longer period")
+			s.Empty(got, "nothing past the longer period")
 			s.Len(s.segmentFiles(), 2)
-			got := s.verify()
-			s.Zero(got.Pending)
-			s.Equal(rec.Anchor, got.Anchor)
+			v := s.verify()
+			s.Zero(v.Pending)
+			s.Equal(rec.Anchor, v.Anchor)
 			s.requireRebuildGivesTheSameIndex()
 		})
 	}
@@ -129,11 +130,9 @@ func (s *RetainSuite) TestRetainRemovesAnEmptyClosedSegment() {
 	w := s.openWriter()
 	s.writeHours(w, retainNow)
 
-	rec, ok, err := w.Retain(s.T().Context(), retainNow, DefaultRetention)
-	s.Require().NoError(err)
+	rec := s.retainOne(w, retainNow, DefaultRetention)
 	s.Require().NoError(w.Close())
 
-	s.Require().True(ok)
 	s.Equal(2, rec.Segments)
 	s.Len(s.segmentFiles(), 1)
 	s.Equal(rec.Anchor, s.verify().Anchor)
@@ -150,11 +149,9 @@ func (s *RetainSuite) TestRetainForgetsTheSessionsARebuildWouldNotFind() {
 	s.clock = ago(time.Hour)
 	s.Require().NoError(w.Append(s.T().Context(), late))
 
-	_, ok, err := w.Retain(s.T().Context(), retainNow, DefaultRetention)
-	s.Require().NoError(err)
+	s.retainOne(w, retainNow, DefaultRetention)
 	s.Require().NoError(w.Close())
 
-	s.Require().True(ok)
 	sessions := s.snapshot().sessions
 	s.Require().Len(sessions, 1)
 	s.Equal(late.ID, sessions[0].ID)
@@ -175,11 +172,11 @@ func (s *RetainSuite) TestRetainRefusesAPeriodOrCapThatIsNotPositive() {
 			s.writeSegments(ago(20*day), retainNow)
 			w := s.openWriter()
 
-			_, ok, err := w.Retain(s.T().Context(), retainNow, c.r)
+			recs, err := w.Retain(s.T().Context(), retainNow, c.r)
 			s.Require().ErrorIs(err, errInvalidRetention)
 			s.Require().NoError(w.Close())
 
-			s.False(ok)
+			s.Empty(recs)
 			s.Len(s.segmentFiles(), 2)
 		})
 	}
@@ -203,14 +200,22 @@ func (s *RetainSuite) writeSegments(ends ...time.Time) {
 	s.Require().NoError(w.Close())
 }
 
+// writeHours writes CRITICAL events, which go to the main chain with the session summaries.
 func (s *RetainSuite) writeHours(w *Writer, ends ...time.Time) {
-	g := synth.New(3, ends[0].Add(-time.Hour))
+	s.writeLevelHours(w, event.LevelCritical, ends...)
+}
+
+// writeLevelHours writes an hour of events at level into each segment that ends at ends, then
+// the session summaries.
+func (s *RetainSuite) writeLevelHours(w *Writer, level event.Level, ends ...time.Time) {
+	// Each level's generator starts a minute later, so the levels' event IDs differ.
+	g := synth.New(3, ends[0].Add(-time.Hour+time.Duration(level)*time.Minute))
 	for _, end := range ends {
 		s.clock = end.Add(-time.Hour)
 		recs := make([]chain.Record, 20)
 		for i := range recs {
 			ev := g.Next()
-			ev.Time = s.clock
+			ev.Time, ev.Score, ev.Level = s.clock, int(level)*20+5, level
 			recs[i] = ev
 		}
 		s.Require().NoError(w.Append(s.T().Context(), recs...))
@@ -220,10 +225,30 @@ func (s *RetainSuite) writeHours(w *Writer, ends ...time.Time) {
 	}
 }
 
-func (s *RetainSuite) verify() Verification {
-	v, err := Verify(s.T().Context(), s.dir)
+// retainOne runs retention, and requires it to write one retention record.
+func (s *RetainSuite) retainOne(w *Writer, now time.Time, r Retention) event.RetentionRecord {
+	recs, err := w.Retain(s.T().Context(), now, r)
 	s.Require().NoError(err)
-	return v
+	s.Require().Len(recs, 1)
+	return recs[0]
+}
+
+// verify verifies the store, and returns what it found in the main chain.
+func (s *RetainSuite) verify() Verification {
+	return s.verifyChain("")
+}
+
+// verifyChain verifies the store, and returns what it found in chain c.
+func (s *RetainSuite) verifyChain(c string) Verification {
+	found, err := Verify(s.T().Context(), s.dir)
+	s.Require().NoError(err)
+	for _, v := range found {
+		if v.Chain == c {
+			return v
+		}
+	}
+	s.FailNow("chain was not verified", c)
+	return Verification{}
 }
 
 func (s *RetainSuite) requireRebuildGivesTheSameIndex() {

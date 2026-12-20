@@ -4,21 +4,22 @@
   "sessions": 7,
   "oldest": "2026-11-25T16:31:10Z",
   "newest": "2026-11-27T10:12:00Z",
-  "disk_bytes": 106220,
-  "chain_head": "sha256:e7641d3b9ac73f8cdf53d2f45e6f142e954ce0ea01c476d9e52948b45246a439",
+  "disk_bytes": 114198,
+  "chain_head": "sha256:b1f93201ee0ff9dc30e301d7ebb851ad4b31a4cad5d8de933537740cadcdd8ff",
   "latest_retention": {
     "record_type": "retention",
     "time": "2026-11-27T12:00:00Z",
+    "chain": "low",
     "through": "events-00000001-2026112512.ndjson",
     "segments": 1,
     "bytes": 266,
     "history_from": "2026-11-25T13:00:00Z",
     "anchor": "sha256:d8a309b40c4ac4501b0f38c62562a0dd0adcea63bb4708cea76e398fa058c235",
     "by_size": true,
-    "prev_hash": "sha256:0a0905bdaff50dc3fb482b1c6ff336e78564394a81a5c6ed0c84aa87c28dd9cc",
-    "hash": "sha256:e7641d3b9ac73f8cdf53d2f45e6f142e954ce0ea01c476d9e52948b45246a439"
+    "prev_hash": "sha256:0e07dd1ac6c2d93223265db393395ebcbce16836f72950ebda4317f177a5c930",
+    "hash": "sha256:63377c98dc77960adcc6d85cd63b44db92726fc2d6ddb5cec9d15cc8c9714426"
   },
-  "notice": "history starts 2026-11-25: the 20 GiB size cap removed older events (retention is 14 days)",
+  "notice": "LOW history starts 2026-11-25: the 20 GiB size cap removed older LOW events (retention is 14 days)",
   "recording": {
     "state": "stopped",
     "reason": "dashcamd has not run on this store",

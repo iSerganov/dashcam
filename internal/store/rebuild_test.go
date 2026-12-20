@@ -11,6 +11,7 @@ import (
 
 	"github.com/iSerganov/dashcam/internal/event/synth"
 	"github.com/iSerganov/dashcam/internal/store/chain"
+	"github.com/iSerganov/dashcam/internal/store/index"
 )
 
 type RebuildSuite struct {
@@ -83,7 +84,7 @@ func (s *RebuildSuite) TestRebuildSkipsALineItCannotReadAndCountsIt() {
 
 			s.Equal(1, skipped)
 			if c.hashed {
-				want.head = "sha256:" + strings.Repeat("0", 64)
+				want.heads[""] = index.Head{Hash: "sha256:" + strings.Repeat("0", 64), Segment: lastSegment}
 			}
 			s.Equal(want, s.snapshot())
 		})

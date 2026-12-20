@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,29 +14,40 @@ import (
 	"github.com/iSerganov/dashcam/internal/store/segment"
 )
 
-// Writer records into the store: each batch goes to the segments first, then into the index.
-// dashcamd writes with it. It is not safe for concurrent use.
+// Writer records into the store: each batch goes to the segments of its chains first, then into
+// the index. dashcamd writes with it. It is not safe for concurrent use.
 type Writer struct {
-	segments *segment.Writer
-	ix       *index.Index
+	chains map[string]*segment.Writer
+	ix     *index.Index
+	now    func() time.Time
+	// synced is when syncChains last ran, and written the chains appended to since.
+	synced  time.Time
+	written map[string]bool
 }
 
-// OpenWriter opens the store in dataDir for writing, creating it if needed; now picks the segment
-// of each batch. It holds the store's lock, so a second writer fails with segment.ErrLocked.
+// OpenWriter opens the store in dataDir for writing, creating it and its chains if needed; now
+// picks the segment of each batch. It holds each chain's lock, so a second writer fails with
+// segment.ErrLocked.
 //
 // It first brings the index level with the segments. A missing index, an index of another schema
-// version, or one whose last event is not where the segments hold it is rebuilt. Records written
-// after the index's last event, as when dashcamd stopped between the two writes, are indexed.
+// version, or one whose last event of a chain is not where the chain holds it is rebuilt. Records
+// written after a chain's last indexed event, as when dashcamd stopped between the two writes, are
+// indexed.
 func OpenWriter(ctx context.Context, dataDir string, now func() time.Time) (*Writer, error) {
-	segments, err := segment.Open(EventsDir(dataDir), now)
-	if err != nil {
-		return nil, err
+	w := &Writer{chains: map[string]*segment.Writer{}, now: now, written: map[string]bool{}}
+	for _, c := range chains {
+		segments, err := segment.Open(chainDir(dataDir, c), now)
+		if err != nil {
+			return nil, errors.Join(err, w.closeChains())
+		}
+		w.chains[c] = segments
 	}
 	ix, err := openIndex(ctx, dataDir)
 	if err != nil {
-		return nil, errors.Join(err, segments.Close())
+		return nil, errors.Join(err, w.closeChains())
 	}
-	return &Writer{segments: segments, ix: ix}, nil
+	w.ix = ix
+	return w, nil
 }
 
 // Append writes recs to the segments, then indexes the events and the session records among
@@ -64,30 +74,90 @@ func (w *Writer) Hosts(ctx context.Context, limit int) ([]string, error) {
 
 // Close closes the index and the segments, and releases the store.
 func (w *Writer) Close() error {
-	return errors.Join(w.ix.Close(), w.segments.Close())
+	return errors.Join(w.ix.Close(), w.closeChains())
 }
 
+func (w *Writer) closeChains() error {
+	errs := make([]error, 0, len(w.chains))
+	for _, segments := range w.chains {
+		errs = append(errs, segments.Close())
+	}
+	return errors.Join(errs...)
+}
+
+// append writes each record to the chain chainOf names, each chain's records in one write, then
+// indexes all of them in one transaction. When a chain's write fails, the records already written
+// to the chains before it are still indexed.
 func (w *Writer) append(ctx context.Context, recs ...chain.Record) error {
-	locs, err := w.segments.Append(recs...)
-	if err != nil {
+	byChain := map[string][]chain.Record{}
+	for _, rec := range recs {
+		c := chainOf(rec)
+		byChain[c] = append(byChain[c], rec)
+	}
+	if err := w.syncChains(); err != nil {
 		return err
 	}
-	var entries []index.Entry
-	for i, rec := range recs {
-		var err error
-		switch r := rec.(type) {
-		case *event.Event:
-			entries = append(entries, index.Entry{Event: r, Segment: locs[i].Segment, Offset: locs[i].Offset})
-		case *event.SessionRecord:
-			err = w.ix.UpsertSession(ctx, r, locs[i].Segment)
-		case *event.RetentionRecord:
-			err = w.ix.SetRetention(ctx, r, locs[i].Segment)
+	b := index.Batch{Heads: map[string]index.Head{}}
+	var err error
+	for _, c := range chains {
+		if len(byChain[c]) > 0 {
+			if err = w.appendTo(c, byChain[c], &b); err != nil {
+				break
+			}
 		}
-		if err != nil {
+	}
+	if len(b.Heads) == 0 {
+		return err
+	}
+	return errors.Join(err, w.ix.Write(ctx, b))
+}
+
+// syncChains syncs every chain once segment.SyncEvery has passed since the last time, before
+// each chain's Append would sync it on its own. Each chain's segment would then flush the
+// drive's cache; here only the last chain written to does, after the others passed their data to
+// the drive, so the chains cost one flush, as one chain did.
+func (w *Writer) syncChains() error {
+	now := w.now()
+	if since := now.Sub(w.synced); since >= 0 && since < segment.SyncEvery {
+		return nil
+	}
+	var full *segment.Writer
+	for _, c := range chains {
+		if w.written[c] {
+			full = w.chains[c]
+		}
+	}
+	for _, c := range chains {
+		if segments := w.chains[c]; segments != full {
+			if err := segments.Sync(false); err != nil {
+				return err
+			}
+		}
+	}
+	if full != nil {
+		if err := full.Sync(true); err != nil {
 			return err
 		}
 	}
-	return w.ix.InsertEvents(ctx, entries, w.segments.Head())
+	w.synced, w.written = now, map[string]bool{}
+	return nil
+}
+
+// appendTo writes recs to chain c, and adds them and the chain's new head to b.
+func (w *Writer) appendTo(c string, recs []chain.Record, b *index.Batch) error {
+	segments := w.chains[c]
+	locs, err := segments.Append(recs...)
+	if err != nil {
+		return err
+	}
+	w.written[c] = true
+	for i, rec := range recs {
+		locs[i].Segment = index.SegmentName(c, locs[i].Segment)
+		addRecord(b, rec, locs[i])
+	}
+	last := locs[len(locs)-1]
+	b.Heads[c] = index.Head{Hash: segments.Head(), Segment: last.Segment, Offset: last.Offset}
+	return nil
 }
 
 func openIndex(ctx context.Context, dataDir string) (*index.Index, error) {
@@ -101,7 +171,7 @@ func openIndex(ctx context.Context, dataDir string) (*index.Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = catchUp(ctx, ix, EventsDir(dataDir))
+	err = catchUp(ctx, ix, dataDir)
 	if errors.Is(err, ErrIndexMismatch) {
 		if err := ix.Close(); err != nil {
 			return nil, err
@@ -121,38 +191,39 @@ func rebuildAndOpen(ctx context.Context, dataDir string) (*index.Index, error) {
 	return index.Open(ctx, IndexPath(dataDir))
 }
 
-func catchUp(ctx context.Context, ix *index.Index, eventsDir string) error {
-	// Events are indexed in write order, so only records after the last indexed event can be
-	// missing. Session summaries after it may be indexed already, and upserting one again
-	// changes nothing.
-	last, ok, err := ix.LastRow(ctx)
+func catchUp(ctx context.Context, ix *index.Index, dataDir string) error {
+	for _, c := range chains {
+		if err := catchUpChain(ctx, ix, dataDir, c); err != nil {
+			return fmt.Errorf("chain %q: %w", c, err)
+		}
+	}
+	return nil
+}
+
+func catchUpChain(ctx context.Context, ix *index.Index, dataDir, c string) error {
+	// Only the records after the chain's head, the last record indexed, can be missing.
+	head, err := ix.Head(ctx, c)
 	if err != nil {
 		return err
 	}
-	from := segment.Location{}
-	if ok {
-		from = segment.Location{Segment: last.Segment, Offset: last.Offset}
-	}
-	x := &indexer{ix: ix}
-	seenLast := !ok
-	err = segment.ScanFrom(eventsDir, from, func(loc segment.Location, line []byte) error {
-		if seenLast {
+	from := segment.Location{Segment: head.Segment, Offset: head.Offset}
+	x := &indexer{ix: ix, chain: c, head: head, indexed: head}
+	seenHead := head.Hash == ""
+	err = scanChain(dataDir, c, from, func(loc segment.Location, line []byte) error {
+		if seenHead {
 			return x.add(ctx, loc, line)
 		}
-		seenLast = true
-		var rec struct {
-			ID string `json:"id"`
-		}
-		if loc != from || json.Unmarshal(line, &rec) != nil || rec.ID != last.ID {
-			return fmt.Errorf("%w: the record of event %s is not at %s offset %d", ErrIndexMismatch, last.ID, from.Segment, from.Offset)
+		seenHead = true
+		if hash, err := chain.HashOf(line); loc != from || err != nil || hash != head.Hash {
+			return fmt.Errorf("%w: the head %s is not at %s offset %d", ErrIndexMismatch, head.Hash, from.Segment, from.Offset)
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	if !seenLast {
-		return fmt.Errorf("%w: the segments end before event %s", ErrIndexMismatch, last.ID)
+	if !seenHead {
+		return fmt.Errorf("%w: the segments end before the head %s", ErrIndexMismatch, head.Hash)
 	}
 	return x.flush(ctx)
 }

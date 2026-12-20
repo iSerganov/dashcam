@@ -438,7 +438,7 @@ func (r *recorder) seed(ctx context.Context) {
 }
 
 func (r *recorder) retain(ctx context.Context, w *store.Writer) {
-	if _, _, err := w.Retain(ctx, r.now(), r.cfg.retention); err != nil {
+	if _, err := w.Retain(ctx, r.now(), r.cfg.retention); err != nil {
 		r.logger.ErrorContext(ctx, "removing old events failed", "err", err)
 	}
 }

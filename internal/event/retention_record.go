@@ -8,6 +8,9 @@ import "time"
 type RetentionRecord struct {
 	RecordType string    `json:"record_type"`
 	Time       time.Time `json:"time"`
+	// Chain names the chain the record is in and removed segments from: the level whose events it
+	// holds, such as info, or empty for the main chain.
+	Chain string `json:"chain,omitempty"`
 	// Through is the newest segment removed; every segment written before it was removed too.
 	Through  string `json:"through"`
 	Segments int    `json:"segments"`
