@@ -4,8 +4,8 @@
   "sessions": 7,
   "oldest": "2026-11-25T16:31:10Z",
   "newest": "2026-11-27T10:12:00Z",
-  "disk_bytes": 106307,
-  "chain_head": "sha256:6a4b4f432e13582cb00482ee53e007af93cdb581603033d8e694c51e7abcffaf",
+  "disk_bytes": 110175,
+  "chain_head": "sha256:b1f93201ee0ff9dc30e301d7ebb851ad4b31a4cad5d8de933537740cadcdd8ff",
   "latest_retention": null,
   "recording": {
     "state": "recording",

@@ -88,7 +88,7 @@ func (s *IndexSuite) TestSizeLeavesOutTheFreePagesThatDeletedRowsLeave() {
 	for i := range entries {
 		entries[i] = Entry{Event: newEvent(fmt.Sprintf("01E%05d", i)), Segment: firstSegment, Offset: int64(i)}
 	}
-	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, "sha256:head"))
+	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", entries, "sha256:head"))
 	full, err := s.ix.Size(s.T().Context())
 	s.Require().NoError(err)
 
@@ -106,7 +106,7 @@ func (s *IndexSuite) TestSizeLeavesOutTheFreePagesThatDeletedRowsLeave() {
 func (s *IndexSuite) forgetFixture() {
 	for i, seg := range []string{firstSegment, firstSegment, secondSegment} {
 		ev := newEvent("01E" + string(rune('A'+i)))
-		s.Require().NoError(s.ix.InsertEvents(s.T().Context(), []Entry{{Event: ev, Segment: seg, Offset: int64(i)}}, ev.Hash))
+		s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", []Entry{{Event: ev, Segment: seg, Offset: int64(i)}}, ev.Hash))
 	}
 	running := event.SessionRecord{ID: "s_only_in_removed", Agent: event.Agent{Name: agentClaude}, Started: ts}
 	late := event.SessionRecord{ID: "s_summary_kept", Agent: event.Agent{Name: agentClaude}, Started: ts.Add(-2 * time.Hour), Ended: ts.Add(-time.Hour)}

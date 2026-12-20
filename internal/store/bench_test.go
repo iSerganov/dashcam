@@ -183,5 +183,5 @@ func appendAndIndex(b *testing.B, w *segment.Writer, ix *index.Index, evs []*eve
 	for i, ev := range evs {
 		entries[i] = index.Entry{Event: ev, Segment: locs[i].Segment, Offset: locs[i].Offset}
 	}
-	return ix.InsertEvents(b.Context(), entries, w.Head())
+	return ix.InsertEvents(b.Context(), "", entries, w.Head())
 }

@@ -83,7 +83,7 @@ func (s *RebuildSuite) TestRebuildSkipsALineItCannotReadAndCountsIt() {
 
 			s.Equal(1, skipped)
 			if c.hashed {
-				want.head = "sha256:" + strings.Repeat("0", 64)
+				want.heads[""] = "sha256:" + strings.Repeat("0", 64)
 			}
 			s.Equal(want, s.snapshot())
 		})

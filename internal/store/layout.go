@@ -1,11 +1,20 @@
-// Package store joins the two halves of the store: the segments, which hold every record, and
-// the index, which finds them. It fixes where both live inside a data folder.
+// Package store joins the two halves of the store: the segments, which hold every record in one
+// hash chain per level, and the index, which finds them. It fixes where both live inside a data
+// folder.
 package store
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/store/chain"
+	"github.com/iSerganov/dashcam/internal/store/index"
+	"github.com/iSerganov/dashcam/internal/store/segment"
 )
 
 // DefaultDataDir is where dashcamd keeps the store.
@@ -14,6 +23,48 @@ const DefaultDataDir = "/Library/Application Support/Dashcam"
 // EventsDir returns the folder that holds the segments of the store in dataDir.
 func EventsDir(dataDir string) string {
 	return filepath.Join(dataDir, "events")
+}
+
+// chains are the hash chains of a store, lowest level first: one per level below CRITICAL, each
+// in its own folder under EventsDir, then the main chain, "", in EventsDir itself. The main chain
+// holds CRITICAL events and every record that is not an event. chainOf indexes it by level.
+var chains = []string{"info", "low", "medium", "high", ""}
+
+// chainOf returns the chain rec is written to.
+func chainOf(rec chain.Record) string {
+	if ev, ok := rec.(*event.Event); ok && ev.Level >= event.LevelInfo && ev.Level < event.LevelCritical {
+		return chains[ev.Level]
+	}
+	return ""
+}
+
+func chainDir(dataDir, name string) string {
+	return filepath.Join(EventsDir(dataDir), name)
+}
+
+// existingChains returns the chains of the store in dataDir that have a folder. A store written
+// before the levels had chains of their own has only the main one.
+func existingChains(dataDir string) ([]string, error) {
+	var found []string
+	for _, c := range chains {
+		_, err := os.Stat(chainDir(dataDir, c))
+		switch {
+		case err == nil:
+			found = append(found, c)
+		case !errors.Is(err, fs.ErrNotExist):
+			return nil, fmt.Errorf("find chain %q: %w", c, err)
+		}
+	}
+	return found, nil
+}
+
+// scanChain is segment.ScanFrom over chain c, with segments named as the index names them.
+func scanChain(dataDir, c string, from segment.Location, fn func(loc segment.Location, line []byte) error) error {
+	from.Segment = strings.TrimPrefix(from.Segment, index.SegmentName(c, ""))
+	return segment.ScanFrom(chainDir(dataDir, c), from, func(loc segment.Location, line []byte) error {
+		loc.Segment = index.SegmentName(c, loc.Segment)
+		return fn(loc, line)
+	})
 }
 
 // IndexPath returns the path of the index of the store in dataDir.

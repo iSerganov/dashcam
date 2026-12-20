@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/collect/darwin/dnscap"
@@ -32,12 +33,14 @@ func (s *RecordSuite) TestAFlowOfATrackedProcessIsRecordedUnderItsSession() {
 	socks := newFakeSockets()
 	socks.set(seeded, conn)
 	socks.set(other, flows.Socket{Proto: tcp, Local: netip.MustParseAddrPort("192.0.2.10:50001"), Remote: remote, State: established})
+	counter := &fakeCounter{sample: []nettop.Flow{{PID: seeded, Proto: tcp, Local: local, Remote: remote, In: 4096, Out: 1024}}, running: true}
 	r, stop := s.startNetRecorder(&fakeSource{runUntilStopped: true}, network{
 		sockets: socks.snapshot,
-		counter: &fakeCounter{sample: []nettop.Flow{{PID: seeded, Proto: tcp, Local: local, Remote: remote, In: 4096, Out: 1024}}, running: true},
+		counter: counter,
 		capture: &fakeCapture{obs: []dnscap.Observation{{Addr: remote.Addr(), Name: apiHost, TTL: time.Hour}}, stats: dnscap.Stats{State: dnscap.StateRunning}},
 	})
 	s.Eventually(func() bool { return len(s.netEvents(r, event.KindNetConnect)) == 1 }, 5*time.Second, 5*time.Millisecond)
+	s.waitForBytesCounted(counter)
 	socks.set(seeded)
 	s.Eventually(func() bool { return len(s.netEvents(r, event.KindNetSend)) == 1 }, 5*time.Second, 5*time.Millisecond)
 	stop()
@@ -72,12 +75,10 @@ func (s *RecordSuite) TestAFlowStillOpenWhenTheSessionEndsCountsInItsLastRecord(
 		then: []eslogger.Record{rec(event.KindProcExit, event.Proc{PID: agent})}}
 	socks := newFakeSockets()
 	socks.set(agent, conn)
-	r, stop := s.startNetRecorder(src, network{
-		sockets: socks.snapshot,
-		counter: &fakeCounter{sample: []nettop.Flow{{PID: agent, Proto: tcp, Local: local, Remote: remote, In: 10, Out: 20}}, running: true},
-	})
+	counter := &fakeCounter{sample: []nettop.Flow{{PID: agent, Proto: tcp, Local: local, Remote: remote, In: 10, Out: 20}}, running: true}
+	r, stop := s.startNetRecorder(src, network{sockets: socks.snapshot, counter: counter})
 	s.Eventually(func() bool { return len(s.netEvents(r, event.KindNetConnect)) == 1 }, 5*time.Second, 5*time.Millisecond)
-	time.Sleep(50 * time.Millisecond) //nolint:forbidigo // lets the byte counter's sample reach the flow
+	s.waitForBytesCounted(counter)
 	socks.remove(agent)
 	close(src.gate)
 	s.Eventually(func() bool { return len(s.netEvents(r, event.KindNetSend)) == 1 }, 5*time.Second, 5*time.Millisecond)
@@ -193,6 +194,14 @@ func (s *RecordSuite) runNet(r *recorder, net network) func() {
 	}
 }
 
+// waitForBytesCounted waits until the recorder has passed a sample sent from now on to its flows.
+// The byte channel holds 4 samples, so once 5 more were sent the recorder has taken at least one
+// of them; a flow that closes before any sample reaches it has no bytes, and no send event.
+func (s *RecordSuite) waitForBytesCounted(counter *fakeCounter) {
+	from := counter.sent.Load()
+	s.Eventually(func() bool { return counter.sent.Load() >= from+5 }, 5*time.Second, 5*time.Millisecond)
+}
+
 func (s *RecordSuite) netEvents(r *recorder, kind event.Kind) []*event.Event {
 	var out []*event.Event
 	for _, ev := range s.storedSoFar(r.cfg.dataDir) {
@@ -242,6 +251,7 @@ type fakeCounter struct {
 	sample   []nettop.Flow
 	running  bool
 	restarts int
+	sent     atomic.Int64
 }
 
 func (f *fakeCounter) Run(ctx context.Context, out chan<- []nettop.Flow) {
@@ -255,6 +265,7 @@ func (f *fakeCounter) Run(ctx context.Context, out chan<- []nettop.Flow) {
 			if len(f.sample) > 0 {
 				select {
 				case out <- slices.Clone(f.sample):
+					f.sent.Add(1)
 				case <-ctx.Done():
 					return
 				}

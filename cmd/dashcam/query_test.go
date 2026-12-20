@@ -157,7 +157,7 @@ func (s *QuerySuite) TestQueryWritesNoJSONWhenTheStoreCannotBeRead() {
 	segments, err := filepath.Glob(filepath.Join(store.EventsDir(s.dir), "*"))
 	s.Require().NoError(err)
 	for _, seg := range segments {
-		s.Require().NoError(os.Remove(seg))
+		s.Require().NoError(os.RemoveAll(seg), "remove a segment, or a level's chain folder")
 	}
 	out, _, err := s.run(false, "query", "--output", "json", "--all")
 	s.Require().ErrorIs(err, store.ErrRemoved)

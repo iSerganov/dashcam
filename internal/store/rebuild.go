@@ -30,8 +30,9 @@ var (
 // file may still need.
 var errKeptWAL = errors.New("closing the new index left its WAL")
 
-// Rebuild builds the index of the store in dataDir again from its segments, which hold every
-// record: each event, the last summary of each session, the retention records, and the chain head.
+// Rebuild builds the index of the store in dataDir again from the segments of its chains, which
+// hold every record: each event, the last summary of each session, the retention records, and
+// each chain's head.
 // It skips a line that does not hold a record it can decode, so one damaged line does not leave the store
 // without an index, and returns how many lines it skipped. The head is the hash of the last line
 // that has one, skipped or not.
@@ -50,7 +51,7 @@ func Rebuild(ctx context.Context, dataDir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	skipped, err := fill(ctx, ix, EventsDir(dataDir))
+	skipped, err := fill(ctx, ix, dataDir)
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("rebuild index: %w", err), ix.Close(), removeIndex(temp))
 	}
@@ -63,22 +64,34 @@ func Rebuild(ctx context.Context, dataDir string) (int, error) {
 	return skipped, nil
 }
 
-func fill(ctx context.Context, ix *index.Index, eventsDir string) (int, error) {
-	x := &indexer{ix: ix}
-	err := segment.Scan(eventsDir, func(loc segment.Location, line []byte) error {
-		return x.add(ctx, loc, line)
-	})
+func fill(ctx context.Context, ix *index.Index, dataDir string) (int, error) {
+	found, err := existingChains(dataDir)
 	if err != nil {
 		return 0, err
 	}
-	return x.skipped, x.flush(ctx)
+	skipped := 0
+	for _, c := range found {
+		x := &indexer{ix: ix, chain: c}
+		err := scanChain(dataDir, c, segment.Location{}, func(loc segment.Location, line []byte) error {
+			return x.add(ctx, loc, line)
+		})
+		if err == nil {
+			err = x.flush(ctx)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("chain %q: %w", c, err)
+		}
+		skipped += x.skipped
+	}
+	return skipped, nil
 }
 
-// An indexer adds records to an index the way the writer did: events in batches, each session's
-// latest summary, the retention records, and the chain head. It skips a line that holds no record
-// it can decode, and counts it.
+// An indexer adds the records of one chain to an index the way the writer did: events in
+// batches, each session's latest summary, the retention records, and the chain's head. It skips a
+// line that holds no record it can decode, and counts it.
 type indexer struct {
 	ix      *index.Index
+	chain   string
 	batch   []index.Entry
 	head    string
 	skipped int
@@ -110,7 +123,7 @@ func (x *indexer) flush(ctx context.Context) error {
 	if x.head == "" {
 		return nil
 	}
-	err := x.ix.InsertEvents(ctx, x.batch, x.head)
+	err := x.ix.InsertEvents(ctx, x.chain, x.batch, x.head)
 	x.batch = x.batch[:0]
 	return err
 }

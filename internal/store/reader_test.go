@@ -71,7 +71,7 @@ func (s *ReaderSuite) TestEventsRefusesAnIndexRowThatPointsAtAnotherRecord() {
 	s.Require().NoError(err)
 	ghost := &event.Event{ID: "ghost", Time: s.appended[0].Time, Kind: event.KindProcExec, Hash: "sha256:ghost"}
 	first := s.locate(s.appended[0].ID)
-	s.Require().NoError(ix.InsertEvents(s.T().Context(), []index.Entry{{Event: ghost, Segment: first.Segment, Offset: first.Offset}}, ghost.Hash))
+	s.Require().NoError(ix.InsertEvents(s.T().Context(), "", []index.Entry{{Event: ghost, Segment: first.Segment, Offset: first.Offset}}, ghost.Hash))
 	s.Require().NoError(ix.Close())
 
 	r := s.open()
@@ -246,7 +246,7 @@ func (s *ReaderSuite) write() func() {
 		for i, ev := range evs {
 			entries[i] = index.Entry{Event: ev, Segment: locs[i].Segment, Offset: locs[i].Offset}
 		}
-		s.Require().NoError(ix.InsertEvents(s.T().Context(), entries, w.Head()))
+		s.Require().NoError(ix.InsertEvents(s.T().Context(), "", entries, w.Head()))
 		s.appended = append(s.appended, evs...)
 	}
 	return func() { s.Require().NoError(errors.Join(w.Close(), ix.Close())) }

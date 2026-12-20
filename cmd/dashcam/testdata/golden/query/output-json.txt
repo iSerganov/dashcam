@@ -50,8 +50,8 @@
     "reasons": [
       "Asked for Automation access to Finder"
     ],
-    "prev_hash": "sha256:75ec1b251e643346c2588ab0b1e80d67c048b8c2f7257a7f7511e5c2166135c9",
-    "hash": "sha256:6a4b4f432e13582cb00482ee53e007af93cdb581603033d8e694c51e7abcffaf"
+    "prev_hash": "sha256:b2432215018cc58f45dd3e4fa627c5d35f1a6c4a65c806a8336a47e112f83e64",
+    "hash": "sha256:5bd981d5a541272300307a23e1dc16493ac823b9013f51942a1b603633f3576a"
   },
   {
     "record_type": "event",
@@ -111,8 +111,8 @@
     "reasons": [
       "Ran the test suite"
     ],
-    "prev_hash": "sha256:7968a14fee287f74fbfa04c2c0a9c08d6c843823fb9394847d7999ca20500243",
-    "hash": "sha256:62b076a57b83cc59cf2f9dd110274ef918c08b95dba984d60417b0a1a307a0af"
+    "prev_hash": "sha256:49f263583f1f7aa41a6dfab8d573a7d792fc42f03588356347fafc429666601e",
+    "hash": "sha256:b2432215018cc58f45dd3e4fa627c5d35f1a6c4a65c806a8336a47e112f83e64"
   },
   {
     "record_type": "event",
@@ -156,8 +156,8 @@
     "reasons": [
       "Captured the screen with no tool call"
     ],
-    "prev_hash": "sha256:73f17cee43b2f0a521ebac2967732bf88889b63b62d3b2ccd27e6bfb454988d9",
-    "hash": "sha256:7968a14fee287f74fbfa04c2c0a9c08d6c843823fb9394847d7999ca20500243"
+    "prev_hash": "sha256:48b8869a65d2ab71a1408a253c84271b90b4d7dae699ae10f0f5058575142018",
+    "hash": "sha256:ce4fdb3c262cdfcc46730955eafb1205db60ea25648531fcf2989c2b0d97a7e3"
   },
   {
     "record_type": "event",
@@ -224,8 +224,8 @@
     "related": [
       "01M8E7E970K3M5N7P9CS6K0DT7"
     ],
-    "prev_hash": "sha256:05b222cc6cb16cfdc82fb4cc147c4f0bdea60efdefb0e4a080edcfe427216bed",
-    "hash": "sha256:73f17cee43b2f0a521ebac2967732bf88889b63b62d3b2ccd27e6bfb454988d9"
+    "prev_hash": "sha256:28db30d76c009016d6bd4d90a8ac5776b026bd229661bc483252e2b7828d391d",
+    "hash": "sha256:b1f93201ee0ff9dc30e301d7ebb851ad4b31a4cad5d8de933537740cadcdd8ff"
   },
   {
     "record_type": "event",
@@ -275,8 +275,8 @@
     "rules": [
       "R01-secret-read"
     ],
-    "prev_hash": "sha256:6373babad77ec0d8978ba2958f6576b3e5e561a1d8855bf246db6511df18db8a",
-    "hash": "sha256:05b222cc6cb16cfdc82fb4cc147c4f0bdea60efdefb0e4a080edcfe427216bed"
+    "prev_hash": "sha256:d7bdfc416386160b1f8c3c90d6f351ed848ae668453e3943339cc76a8d78061a",
+    "hash": "sha256:fd7dfe2288927f5dc8779c1b2526b2e04490352afaad6769595e9972d05cdbd4"
   },
   {
     "record_type": "event",
@@ -335,8 +335,8 @@
     "rules": [
       "R01-secret-read"
     ],
-    "prev_hash": "sha256:8bcfed1c2d9ba61d431efa3207dc3d4f48880f1b01a2e732f0abe2f17df75a09",
-    "hash": "sha256:6373babad77ec0d8978ba2958f6576b3e5e561a1d8855bf246db6511df18db8a"
+    "prev_hash": "sha256:99303f5dc5d8d85e98f8bbc0d70cf4fe74090de0ff5f959d7ea3c0fbf6d5b367",
+    "hash": "sha256:d7bdfc416386160b1f8c3c90d6f351ed848ae668453e3943339cc76a8d78061a"
   },
   {
     "record_type": "event",
@@ -392,8 +392,8 @@
     "reasons": [
       "Deleted a file"
     ],
-    "prev_hash": "sha256:1526f3c029d50cc8c69a9910f055abbe3b359520f33214e42f26297323de5b26",
-    "hash": "sha256:8bcfed1c2d9ba61d431efa3207dc3d4f48880f1b01a2e732f0abe2f17df75a09"
+    "prev_hash": "sha256:749218d3cdb3582c3734d0711b274f150476519ee0c476891493623f401db51a",
+    "hash": "sha256:49f263583f1f7aa41a6dfab8d573a7d792fc42f03588356347fafc429666601e"
   },
   {
     "record_type": "event",
@@ -449,8 +449,8 @@
     "reasons": [
       "Renamed a config file"
     ],
-    "prev_hash": "sha256:a47828e25392a64f16b0e98c4059166b27e1dc9aafd29bf66c4543fc5140aa89",
-    "hash": "sha256:1526f3c029d50cc8c69a9910f055abbe3b359520f33214e42f26297323de5b26"
+    "prev_hash": "sha256:d03d838a2b04fba4800a521a81d0dbd3bb7ad4109b99c5fe8c1ccbe27c6b9a9d",
+    "hash": "sha256:48b8869a65d2ab71a1408a253c84271b90b4d7dae699ae10f0f5058575142018"
   },
   {
     "record_type": "event",
@@ -497,8 +497,8 @@
     "rules": [
       "R07-sudo"
     ],
-    "prev_hash": "sha256:fb6690bc6be595749f24dd913ac690b5b98369a219b19f13dd8b4bf088d79c18",
-    "hash": "sha256:a47828e25392a64f16b0e98c4059166b27e1dc9aafd29bf66c4543fc5140aa89"
+    "prev_hash": "sha256:53987be1550b02a1702004f8f3e89ce3c3be6030a9994221b052e78e76236d6e",
+    "hash": "sha256:99303f5dc5d8d85e98f8bbc0d70cf4fe74090de0ff5f959d7ea3c0fbf6d5b367"
   },
   {
     "record_type": "event",
@@ -550,8 +550,8 @@
     "reasons": [
       "Ran a script"
     ],
-    "prev_hash": "sha256:2c282425a8febe987ecd72dcf5f85d31ca81d08f9dd47e9f31d4a07791969b3e",
-    "hash": "sha256:33981dedff2f45e5779d269f30dad3cecb3d5df2ccc653ede43a1ed6c92ca58b"
+    "prev_hash": "sha256:6b2c0fe9004b6994db568586c2e1c081af73caefd0428ffba39f389e05e5f2ac",
+    "hash": "sha256:749218d3cdb3582c3734d0711b274f150476519ee0c476891493623f401db51a"
   },
   {
     "record_type": "event",
@@ -583,7 +583,7 @@
     "reasons": [
       "Fetched a script from a bare IP"
     ],
-    "prev_hash": "sha256:f8553e79fb2fdf6b1d4de62c1962debeca222aefd2383d80460be59a6baaa604",
-    "hash": "sha256:5129cbc8f1b172e3f33bb7abae6276f2676e6b5da996cef3d8ba866ec1632ea2"
+    "prev_hash": "sha256:b22598d71fc915a92f89365d3962ded70743e59c559e318f4b90bf7e60f3b290",
+    "hash": "sha256:d03d838a2b04fba4800a521a81d0dbd3bb7ad4109b99c5fe8c1ccbe27c6b9a9d"
   }
 ]

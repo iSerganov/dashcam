@@ -1,8 +1,8 @@
 Data folder        DATA
 Events             20, from 2026-11-25 08:31:10 UTC-8 to 2026-11-27 02:12:00 UTC-8
 Sessions           7
-Disk use           104 KiB
-Chain head         sha256:6a4b4f432e13582cb00482ee53e007af93cdb581603033d8e694c51e7abcffaf
+Disk use           107.8 KiB
+Chain head         sha256:b1f93201ee0ff9dc30e301d7ebb851ad4b31a4cad5d8de933537740cadcdd8ff
 Last retention     none yet
 Recording          recording
 dashcamd           pid 4242, started 2026-11-27 03:00:00 UTC-8

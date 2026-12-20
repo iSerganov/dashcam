@@ -137,7 +137,7 @@ type Stats struct {
 	Events, Observed, Sessions int
 	// Oldest and Newest are the earliest and latest event times; zero when there is no event.
 	Oldest, Newest time.Time
-	// Head is the hash of the last record indexed.
+	// Head is the hash of the main chain's last record indexed.
 	Head string
 }
 
@@ -153,7 +153,7 @@ func (ix *Index) Stats(ctx context.Context) (Stats, error) {
 		st.Oldest, st.Newest = time.Unix(0, oldest.Int64).UTC(), time.Unix(0, newest.Int64).UTC()
 	}
 	var err error
-	st.Head, err = ix.Head(ctx)
+	st.Head, err = ix.Head(ctx, "")
 	return st, err
 }
 

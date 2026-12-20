@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/iSerganov/dashcam/internal/event"
@@ -16,11 +17,17 @@ func (ix *Index) SetRetention(ctx context.Context, rec *event.RetentionRecord, s
 	if err != nil {
 		return fmt.Errorf("encode retention record: %w", err)
 	}
-	if _, err := ix.db.ExecContext(ctx, `INSERT OR IGNORE INTO retentions (hash, segment, by_size, record)
-		VALUES (?, ?, ?, ?)`, rec.Hash, segment, rec.BySize, string(raw)); err != nil {
-		return fmt.Errorf("record retention: %w", err)
-	}
-	return nil
+	return ix.inTx(ctx, func(tx *sql.Tx) error {
+		id, err := segmentID(ctx, tx, segment)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO retentions (hash, segment, by_size, record)
+			VALUES (?, ?, ?, ?)`, rec.Hash, id, rec.BySize, string(raw)); err != nil {
+			return fmt.Errorf("record retention: %w", err)
+		}
+		return nil
+	})
 }
 
 // Retention returns the latest retention record, and the latest one the size cap caused, which
@@ -56,25 +63,38 @@ func (ix *Index) Retention(ctx context.Context) (latest, bySize *event.Retention
 	return latest, bySize, nil
 }
 
+// RetentionOf returns the latest retention record of chain, and false when chain holds none.
+func (ix *Index) RetentionOf(ctx context.Context, chain string) (event.RetentionRecord, bool, error) {
+	var raw string
+	err := ix.db.QueryRowContext(ctx, `SELECT record FROM retentions
+		WHERE segment IN (SELECT id FROM segments WHERE chain = ?) ORDER BY rowid DESC LIMIT 1`, chain).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return event.RetentionRecord{}, false, nil
+	}
+	if err != nil {
+		return event.RetentionRecord{}, false, fmt.Errorf("read retention of chain %q: %w", chain, err)
+	}
+	var rec event.RetentionRecord
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+		return event.RetentionRecord{}, false, fmt.Errorf("decode retention: %w", err)
+	}
+	return rec, true, nil
+}
+
 // Forget deletes, in one transaction, the rows of the events, sessions and retention records
-// whose lines are in segment through or in a segment before it. A session's line is its latest
-// summary. Retention calls it before it removes those segments, and the index then holds what a
-// rebuild from the kept segments would.
+// whose lines are in segment through, named as SegmentName names it, or in a segment of the same
+// chain before it. A session's line is its latest summary. Retention calls it before it removes
+// those segments, and the index then holds what a rebuild from the kept segments would.
 func (ix *Index) Forget(ctx context.Context, through string) error {
+	const gone = `(SELECT id FROM segments WHERE chain = ? AND name <= ?)`
 	return ix.inTx(ctx, func(tx *sql.Tx) error {
 		for _, q := range []string{
-			// Events are inserted in write order, and segment ids grow in write order, so the
-			// removed events are the rows before the first row of a later segment. Finding that
-			// row reads only the rows being deleted. With no later segment, every row goes.
-			`DELETE FROM events WHERE rowid < coalesce(
-				(SELECT rowid FROM events WHERE segment >= (SELECT min(id) FROM segments WHERE name > ?)
-					ORDER BY rowid LIMIT 1),
-				(SELECT max(rowid) + 1 FROM events))`,
-			`DELETE FROM segments WHERE name <= ?`,
-			`DELETE FROM sessions WHERE segment <= ?`,
-			`DELETE FROM retentions WHERE segment <= ?`,
+			`DELETE FROM events WHERE segment IN ` + gone,
+			`DELETE FROM sessions WHERE segment IN ` + gone,
+			`DELETE FROM retentions WHERE segment IN ` + gone,
+			`DELETE FROM segments WHERE id IN ` + gone,
 		} {
-			if _, err := tx.ExecContext(ctx, q, through); err != nil {
+			if _, err := tx.ExecContext(ctx, q, ChainOf(through), through); err != nil {
 				return fmt.Errorf("forget the rows through %s: %w", through, err)
 			}
 		}

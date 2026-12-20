@@ -22,9 +22,34 @@ import (
 )
 
 // SchemaVersion is the index layout this package reads and writes.
-const SchemaVersion = 5
+const SchemaVersion = 6
 
-const headKey = "chain_head"
+// headKey is the meta key of a chain's head: chain_head for the main chain, chain_head:<chain>
+// for another.
+func headKey(chain string) string {
+	if chain == "" {
+		return "chain_head"
+	}
+	return "chain_head:" + chain
+}
+
+// SegmentName returns how the index names segment name of chain: the main chain's segments by
+// their own name, another chain's under its folder, as "info/events-…".
+func SegmentName(chain, name string) string {
+	if chain == "" {
+		return name
+	}
+	return chain + "/" + name
+}
+
+// ChainOf returns the chain of a segment named by SegmentName.
+func ChainOf(segment string) string {
+	chain, _, found := strings.Cut(segment, "/")
+	if !found {
+		return ""
+	}
+	return chain
+}
 
 // ErrSchemaVersion is returned when an index file was written with a different schema version.
 var ErrSchemaVersion = errors.New("index schema version mismatch")
@@ -38,7 +63,8 @@ type Index struct {
 	immutable bool
 }
 
-// Entry is one event and the location of its full record in the segments.
+// Entry is one event and the location of its full record in the segments. Segment is named as
+// SegmentName names it.
 type Entry struct {
 	Event   *event.Event
 	Segment string
@@ -120,10 +146,10 @@ func (ix *Index) Close() error {
 	return ix.db.Close()
 }
 
-// InsertEvents adds entries in one transaction, which is how dashcamd batches its writes. In the
-// same transaction it records head, the hash of the last record the batch wrote to the segments,
-// as the chain head that verifying the segments ends at.
-func (ix *Index) InsertEvents(ctx context.Context, entries []Entry, head string) error {
+// InsertEvents adds entries, all of chain, in one transaction, which is how dashcamd batches its
+// writes. In the same transaction it records head, the hash of the last record the batch wrote to
+// chain, as the head that verifying chain ends at.
+func (ix *Index) InsertEvents(ctx context.Context, chain string, entries []Entry, head string) error {
 	return ix.inTx(ctx, func(tx *sql.Tx) error {
 		fields := make([]eventFields, len(entries))
 		for i, e := range entries {
@@ -148,17 +174,17 @@ func (ix *Index) InsertEvents(ctx context.Context, entries []Entry, head string)
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES (?, ?)
-			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, headKey, head); err != nil {
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, headKey(chain), head); err != nil {
 			return fmt.Errorf("record chain head: %w", err)
 		}
 		return nil
 	})
 }
 
-// Head returns the chain head recorded by the last InsertEvents, or "" before the first one.
-func (ix *Index) Head(ctx context.Context) (string, error) {
+// Head returns the head of chain recorded by the last InsertEvents, or "" before the first one.
+func (ix *Index) Head(ctx context.Context, chain string) (string, error) {
 	var head string
-	err := ix.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, headKey).Scan(&head)
+	err := ix.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, headKey(chain)).Scan(&head)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -184,17 +210,35 @@ func (ix *Index) UpsertSession(ctx context.Context, rec *event.SessionRecord, se
 	if err != nil {
 		return fmt.Errorf("encode net totals of session %s: %w", rec.ID, err)
 	}
-	_, err = ix.db.ExecContext(ctx, `INSERT OR REPLACE INTO sessions
-		(id, agent, agent_version, agent_vendor, models, workspace,
-		 started_at, ended_at, worst_score, counts, net, segment)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		rec.ID, rec.Agent.Name, nullable(rec.Agent.Version), nullable(rec.Agent.Vendor),
-		string(models), nullable(rec.Workspace), rec.Started.UnixNano(), nullableTime(rec.Ended),
-		rec.WorstScore, string(counts), string(net), segment)
+	return ix.inTx(ctx, func(tx *sql.Tx) error {
+		id, err := segmentID(ctx, tx, segment)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO sessions
+			(id, agent, agent_version, agent_vendor, models, workspace,
+			 started_at, ended_at, worst_score, counts, net, segment)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			rec.ID, rec.Agent.Name, nullable(rec.Agent.Version), nullable(rec.Agent.Vendor),
+			string(models), nullable(rec.Workspace), rec.Started.UnixNano(), nullableTime(rec.Ended),
+			rec.WorstScore, string(counts), string(net), id)
+		if err != nil {
+			return fmt.Errorf("upsert session %s: %w", rec.ID, err)
+		}
+		return nil
+	})
+}
+
+// segmentID returns the id of the segment named segment, adding it when the index does not hold
+// it yet.
+func segmentID(ctx context.Context, tx *sql.Tx, segment string) (int64, error) {
+	var id int64
+	err := tx.QueryRowContext(ctx, `INSERT INTO segments (chain, name) VALUES (?, ?)
+		ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id`, ChainOf(segment), segment).Scan(&id)
 	if err != nil {
-		return fmt.Errorf("upsert session %s: %w", rec.ID, err)
+		return 0, fmt.Errorf("store segment %s: %w", segment, err)
 	}
-	return nil
+	return id, nil
 }
 
 func (ix *Index) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
@@ -260,20 +304,21 @@ func storeRefs(ctx context.Context, tx *sql.Tx, entries []Entry, fields []eventF
 		}
 		r.segments[e.Segment] = 0
 	}
-	for _, t := range []struct {
-		upsert string
-		ids    map[string]int64
-	}{
-		{`INSERT INTO strings (value) VALUES (?) ON CONFLICT (value) DO UPDATE SET value = excluded.value RETURNING id`, r.strings},
-		{`INSERT INTO segments (name) VALUES (?) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id`, r.segments},
-	} {
-		for v := range t.ids {
-			var id int64
-			if err := tx.QueryRowContext(ctx, t.upsert, v).Scan(&id); err != nil {
-				return refs{}, fmt.Errorf("store %q: %w", v, err)
-			}
-			t.ids[v] = id
+	for v := range r.strings {
+		var id int64
+		err := tx.QueryRowContext(ctx, `INSERT INTO strings (value) VALUES (?)
+			ON CONFLICT (value) DO UPDATE SET value = excluded.value RETURNING id`, v).Scan(&id)
+		if err != nil {
+			return refs{}, fmt.Errorf("store %q: %w", v, err)
 		}
+		r.strings[v] = id
+	}
+	for name := range r.segments {
+		id, err := segmentID(ctx, tx, name)
+		if err != nil {
+			return refs{}, err
+		}
+		r.segments[name] = id
 	}
 	return r, nil
 }

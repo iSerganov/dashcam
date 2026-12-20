@@ -46,7 +46,7 @@ type indexSnapshot struct {
 	rows      []rowView
 	counts    map[index.GroupBy][]index.Group
 	sessions  []event.SessionRecord
-	head      string
+	heads     map[string]string
 	retention [2]*event.RetentionRecord
 }
 
@@ -75,19 +75,28 @@ func (s *storeSuite) snapshot() indexSnapshot {
 	}
 	snap.sessions, err = ix.Sessions(ctx, index.SessionFilter{})
 	s.Require().NoError(err)
-	snap.head, err = ix.Head(ctx)
-	s.Require().NoError(err)
+	snap.heads = map[string]string{}
+	for _, c := range chains {
+		snap.heads[c], err = ix.Head(ctx, c)
+		s.Require().NoError(err)
+	}
 	snap.retention[0], snap.retention[1], err = ix.Retention(ctx)
 	s.Require().NoError(err)
 	return snap
 }
 
+// segmentFiles lists the main chain's segments.
 func (s *storeSuite) segmentFiles() []string {
-	entries, err := os.ReadDir(EventsDir(s.dir))
+	return s.chainFiles("")
+}
+
+// chainFiles lists the segments of chain c.
+func (s *storeSuite) chainFiles(c string) []string {
+	entries, err := os.ReadDir(chainDir(s.dir, c))
 	s.Require().NoError(err)
 	var names []string
 	for _, e := range entries {
-		if e.Name() != "writer.lock" {
+		if e.Type().IsRegular() && e.Name() != "writer.lock" {
 			names = append(names, e.Name())
 		}
 	}

@@ -53,7 +53,7 @@ func (s *IndexSuite) TestCountCountsDistinctSessionsAcrossLevels() {
 		e.Session, e.Score, e.Level = ev.session, ev.score, event.LevelOf(ev.score)
 		entries = append(entries, Entry{Event: e, Segment: testSegment})
 	}
-	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, "sha256:e3"))
+	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", entries, "sha256:e3"))
 
 	got, err := s.ix.Count(s.T().Context(), Query{}, GroupAgent)
 	s.Require().NoError(err)
@@ -79,7 +79,7 @@ func (s *IndexSuite) TestStatsCountsAndSpansTheIndex() {
 
 func (s *IndexSuite) TestCountGroupsUnattributedEventsUnderAnEmptyKey() {
 	ev := newEvent("01ORPHAN")
-	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), []Entry{{Event: ev, Segment: testSegment}}, ev.Hash))
+	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", []Entry{{Event: ev, Segment: testSegment}}, ev.Hash))
 
 	got, err := s.ix.Count(s.T().Context(), Query{}, GroupSession)
 	s.Require().NoError(err)
@@ -90,7 +90,7 @@ func (s *IndexSuite) TestCountAndStatsWeighEventsByTheirCount() {
 	merged, single := newEvent("01MERGED"), newEvent("01SINGLE")
 	merged.Count = 40
 	entries := []Entry{{Event: merged, Segment: testSegment}, {Event: single, Segment: testSegment, Offset: 100}}
-	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, single.Hash))
+	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", entries, single.Hash))
 
 	groups, err := s.ix.Count(s.T().Context(), Query{}, GroupSession)
 	s.Require().NoError(err)

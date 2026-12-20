@@ -72,9 +72,9 @@ func (s *cliSuite) appendAt(at time.Time, recs ...chain.Record) {
 func (s *cliSuite) retain(now time.Time, r store.Retention) {
 	w, err := store.OpenWriter(s.T().Context(), s.dir, func() time.Time { return now })
 	s.Require().NoError(err)
-	_, removed, err := w.Retain(s.T().Context(), now, r)
+	removed, err := w.Retain(s.T().Context(), now, r)
 	s.Require().NoError(err)
-	s.Require().True(removed)
+	s.Require().NotEmpty(removed)
 	s.Require().NoError(w.Close())
 }
 

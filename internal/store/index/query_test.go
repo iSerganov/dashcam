@@ -45,7 +45,7 @@ func (s *IndexSuite) insertFixture() {
 		ev.RecordType, ev.Level, ev.Hash = event.RecordTypeEvent, event.LevelOf(ev.Score), "sha256:"+ev.ID
 		entries[i] = Entry{Event: ev, Segment: testSegment, Offset: int64(i) * 100}
 	}
-	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, evs[len(evs)-1].Hash))
+	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", entries, evs[len(evs)-1].Hash))
 }
 
 func (s *IndexSuite) TestQuerySelectsAndOrdersEvents() {
@@ -136,7 +136,7 @@ func (s *IndexSuite) TestQueryWithoutALimitReturnsOnePage() {
 	for i := range entries {
 		entries[i] = Entry{Event: newEvent(fmt.Sprintf("01EVENT%03d", i)), Segment: testSegment}
 	}
-	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, entries[len(entries)-1].Event.Hash))
+	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", entries, entries[len(entries)-1].Event.Hash))
 	s.Len(s.queryIDs(Query{}), DefaultLimit)
 }
 
