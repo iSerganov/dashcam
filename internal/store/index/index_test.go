@@ -141,6 +141,21 @@ func (s *IndexSuite) TestInsertEventsMapsColumns() {
 	}
 }
 
+func (s *IndexSuite) TestInsertEventsStoresEachRepeatedValueOnce() {
+	session := &event.Session{ID: "s_repeat", Agent: event.Agent{Name: agentClaude}}
+	for batch := range 2 {
+		entries := make([]Entry, 3)
+		for i := range entries {
+			ev := newEvent(fmt.Sprintf("01REPEAT%d%d", batch, i))
+			ev.Session = session
+			entries[i] = Entry{Event: ev, Segment: testSegment, Offset: int64(i)}
+		}
+		s.Require().NoError(s.ix.InsertEvents(s.T().Context(), entries, "sha256:head"))
+	}
+	s.Equal(3, s.count("strings"), "the session ID, the agent and the kind")
+	s.Equal(1, s.count("segments"))
+}
+
 func (s *IndexSuite) TestInsertEventsRecordsTheChainHeadOfEachBatch() {
 	s.Empty(s.head(), "no head before the first batch")
 	for _, id := range []string{"01FIRST", "01SECOND"} {
@@ -232,8 +247,9 @@ func (s *IndexSuite) count(table string) int {
 
 func (s *IndexSuite) readRow(id string) indexedRow {
 	var r indexedRow
-	err := s.ix.db.QueryRowContext(s.T().Context(), `SELECT session_id, agent, provider, model,
-		path, remote_host, tool_use_id, rules, level, score FROM events WHERE id = ?`, id).Scan(
+	err := s.ix.db.QueryRowContext(s.T().Context(), `SELECT `+valueOf("session_id")+`, `+valueOf("agent")+`,
+		`+valueOf("provider")+`, `+valueOf("model")+`, path, remote_host, tool_use_id, rules, level, score
+		FROM events WHERE id = ?`, id).Scan(
 		&r.SessionID, &r.Agent, &r.Provider, &r.Model, &r.Path, &r.RemoteHost, &r.ToolUseID, &r.Rules,
 		&r.Level, &r.Score)
 	s.Require().NoError(err)

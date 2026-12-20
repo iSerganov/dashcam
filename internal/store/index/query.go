@@ -107,7 +107,7 @@ func (ix *Index) LastRow(ctx context.Context) (Row, bool, error) {
 	return r, err == nil, err
 }
 
-const rowColumns = "rowid, id, ts, level, score, segment, offset"
+const rowColumns = "rowid, id, ts, level, score, (SELECT name FROM segments WHERE segments.id = events.segment), offset"
 
 func scanRow(row interface{ Scan(dest ...any) error }) (Row, error) {
 	var r Row
@@ -226,9 +226,13 @@ func (q Query) filters() ([]string, []any) {
 	if !q.Until.IsZero() {
 		add("ts < ?", q.Until.UnixNano())
 	}
+	const (
+		named    = "(SELECT id FROM strings WHERE value = ?)"
+		matching = "(SELECT id FROM strings WHERE value GLOB ?)"
+	)
 	for _, f := range []struct{ cond, value string }{
-		{"session_id = ?", q.Session}, {"agent = ?", q.Agent}, {"provider = ?", q.Provider},
-		{"model GLOB ?", q.Model}, {"kind GLOB ?", q.Kind}, {"path GLOB ?", q.Path}, {"remote_host GLOB ?", q.Host},
+		{"session_id = " + named, q.Session}, {"agent = " + named, q.Agent}, {"provider = " + named, q.Provider},
+		{"model IN " + matching, q.Model}, {"kind IN " + matching, q.Kind}, {"path GLOB ?", q.Path}, {"remote_host GLOB ?", q.Host},
 	} {
 		if f.value != "" {
 			add(f.cond, f.value)

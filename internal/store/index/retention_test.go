@@ -53,6 +53,13 @@ func (s *IndexSuite) TestForgetDeletesTheRowsWhoseLinesAreInSegmentsUpToThrough(
 			wantSessions:  ids("s_only_in_removed", "s_summary_kept"),
 			wantRetention: retention("sha256:kept", ts.Add(time.Hour), false),
 		},
+		{
+			name:          "through a segment that holds no event keeps the events of later segments",
+			through:       "events-00000001-2026112799.ndjson",
+			wantEvents:    ids("01EC"),
+			wantSessions:  ids("s_summary_kept"),
+			wantRetention: retention("sha256:kept", ts.Add(time.Hour), false),
+		},
 		{name: "through the last segment deletes every row", through: secondSegment, wantEvents: []string{}},
 	}
 	for _, c := range cases {

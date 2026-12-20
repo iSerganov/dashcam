@@ -25,14 +25,26 @@ CREATE TABLE IF NOT EXISTS retentions (
   record  TEXT NOT NULL
 );
 
+-- Values repeated on many event rows are stored once, here, and referenced by id.
+CREATE TABLE IF NOT EXISTS strings (
+  id    INTEGER PRIMARY KEY,
+  value TEXT NOT NULL UNIQUE
+);
+
+-- Segment ids grow in write order, as segment names sort.
+CREATE TABLE IF NOT EXISTS segments (
+  id   INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id          TEXT PRIMARY KEY,
   ts          INTEGER NOT NULL,
-  session_id  TEXT REFERENCES sessions(id),
-  agent       TEXT,
-  provider    TEXT,
-  model       TEXT,
-  kind        TEXT NOT NULL,
+  session_id  INTEGER REFERENCES strings(id),
+  agent       INTEGER REFERENCES strings(id),
+  provider    INTEGER REFERENCES strings(id),
+  model       INTEGER REFERENCES strings(id),
+  kind        INTEGER NOT NULL REFERENCES strings(id),
   level       INTEGER NOT NULL,
   score       INTEGER NOT NULL,
   path        TEXT,
@@ -40,9 +52,8 @@ CREATE TABLE IF NOT EXISTS events (
   tool_use_id TEXT,
   rules       TEXT,
   count       INTEGER,
-  segment     TEXT NOT NULL,
-  offset      INTEGER NOT NULL,
-  hash        TEXT NOT NULL
+  segment     INTEGER NOT NULL REFERENCES segments(id),
+  offset      INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS events_by_ts            ON events(ts);

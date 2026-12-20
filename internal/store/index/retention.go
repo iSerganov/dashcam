@@ -63,12 +63,14 @@ func (ix *Index) Retention(ctx context.Context) (latest, bySize *event.Retention
 func (ix *Index) Forget(ctx context.Context, through string) error {
 	return ix.inTx(ctx, func(tx *sql.Tx) error {
 		for _, q := range []string{
-			// Events are inserted in write order, and segment names sort in write order, so the
+			// Events are inserted in write order, and segment ids grow in write order, so the
 			// removed events are the rows before the first row of a later segment. Finding that
-			// row reads only the rows being deleted.
+			// row reads only the rows being deleted. With no later segment, every row goes.
 			`DELETE FROM events WHERE rowid < coalesce(
-				(SELECT rowid FROM events WHERE segment > ? ORDER BY rowid LIMIT 1),
+				(SELECT rowid FROM events WHERE segment >= (SELECT min(id) FROM segments WHERE name > ?)
+					ORDER BY rowid LIMIT 1),
 				(SELECT max(rowid) + 1 FROM events))`,
+			`DELETE FROM segments WHERE name <= ?`,
 			`DELETE FROM sessions WHERE segment <= ?`,
 			`DELETE FROM retentions WHERE segment <= ?`,
 		} {
