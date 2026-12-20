@@ -115,18 +115,18 @@ func countSQL(q Query, by GroupBy) (string, []any) {
 func groupSQL(q Query, by GroupBy, what, then string) (string, []any) {
 	// Every grouping selects two key columns, so one Scan reads them all. The key columns lead
 	// the indexes Gate 0 chose, so those indexes cover the count.
-	keys := map[GroupBy]string{
-		GroupAgent:   "agent, NULL",
-		GroupModel:   "provider, model",
-		GroupSession: "session_id, NULL",
+	keys := map[GroupBy]struct{ columns, values string }{
+		GroupAgent:   {"agent", valueOf("agent") + ", NULL"},
+		GroupModel:   {"provider, model", valueOf("provider") + ", " + valueOf("model")},
+		GroupSession: {"session_id", valueOf("session_id") + ", NULL"},
 	}[by]
 	where, args := q.filters()
 	var b strings.Builder
-	b.WriteString("SELECT " + keys + ", " + what + " FROM events")
+	b.WriteString("SELECT " + keys.values + ", " + what + " FROM events")
 	if len(where) > 0 {
 		b.WriteString(" WHERE " + strings.Join(where, " AND "))
 	}
-	b.WriteString(" GROUP BY " + strings.ReplaceAll(keys, ", NULL", "") + then)
+	b.WriteString(" GROUP BY " + keys.columns + then)
 	return b.String(), args
 }
 

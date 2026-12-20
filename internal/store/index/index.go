@@ -22,7 +22,7 @@ import (
 )
 
 // SchemaVersion is the index layout this package reads and writes.
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 const headKey = "chain_head"
 
@@ -125,17 +125,25 @@ func (ix *Index) Close() error {
 // as the chain head that verifying the segments ends at.
 func (ix *Index) InsertEvents(ctx context.Context, entries []Entry, head string) error {
 	return ix.inTx(ctx, func(tx *sql.Tx) error {
+		fields := make([]eventFields, len(entries))
+		for i, e := range entries {
+			fields[i] = fieldsOf(e.Event)
+		}
+		refs, err := storeRefs(ctx, tx, entries, fields)
+		if err != nil {
+			return err
+		}
 		stmt, err := tx.PrepareContext(ctx, `INSERT INTO events
 			(id, ts, session_id, agent, provider, model, kind, level, score,
-			 path, remote_host, tool_use_id, rules, count, segment, offset, hash)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			 path, remote_host, tool_use_id, rules, count, segment, offset)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return fmt.Errorf("prepare event insert: %w", err)
 		}
 		defer func() { _ = stmt.Close() }()
 
-		for _, e := range entries {
-			if _, err := stmt.ExecContext(ctx, eventRow(e)...); err != nil {
+		for i, e := range entries {
+			if _, err := stmt.ExecContext(ctx, eventRow(e, fields[i], refs)...); err != nil {
 				return fmt.Errorf("insert event %s: %w", e.Event.ID, err)
 			}
 		}
@@ -203,33 +211,94 @@ func (ix *Index) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return nil
 }
 
-func eventRow(e Entry) []any {
-	ev := e.Event
-	var sessionID, agent, provider, model, path, remoteHost, toolUseID string
+// eventFields are the text values of an event's row.
+type eventFields struct {
+	sessionID, agent, provider, model, kind, path, remoteHost, toolUseID string
+}
+
+func fieldsOf(ev *event.Event) eventFields {
+	f := eventFields{kind: string(ev.Kind)}
 	if s := ev.Session; s != nil {
-		sessionID, agent = s.ID, s.Agent.Name
+		f.sessionID, f.agent = s.ID, s.Agent.Name
 		if s.Model != nil {
-			provider, model = s.Model.Provider, s.Model.Name
+			f.provider, f.model = s.Model.Provider, s.Model.Name
 		}
 	}
 	if ev.Intent != nil {
-		toolUseID = ev.Intent.ToolUseID
+		f.toolUseID = ev.Intent.ToolUseID
 		if ev.Intent.Model != "" {
-			model = ev.Intent.Model
+			f.model = ev.Intent.Model
 		}
 	}
 	if ev.File != nil {
-		path = ev.File.Path
+		f.path = ev.File.Path
 	}
 	if ev.Net != nil {
-		remoteHost = ev.Net.Host()
+		f.remoteHost = ev.Net.Host()
 	}
+	return f
+}
+
+// refs maps the strings and segment names of a batch to their ids in the strings and segments
+// tables.
+type refs struct {
+	strings, segments map[string]int64
+}
+
+// storeRefs adds the batch's strings and segment names that the index does not hold yet, and
+// returns the ids of all of them. It runs in the batch's transaction, so a rolled back batch adds
+// none.
+func storeRefs(ctx context.Context, tx *sql.Tx, entries []Entry, fields []eventFields) (refs, error) {
+	r := refs{strings: map[string]int64{}, segments: map[string]int64{}}
+	for i, e := range entries {
+		f := fields[i]
+		r.strings[f.kind] = 0
+		for _, v := range []string{f.sessionID, f.agent, f.provider, f.model} {
+			if v != "" {
+				r.strings[v] = 0
+			}
+		}
+		r.segments[e.Segment] = 0
+	}
+	for _, t := range []struct {
+		upsert string
+		ids    map[string]int64
+	}{
+		{`INSERT INTO strings (value) VALUES (?) ON CONFLICT (value) DO UPDATE SET value = excluded.value RETURNING id`, r.strings},
+		{`INSERT INTO segments (name) VALUES (?) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id`, r.segments},
+	} {
+		for v := range t.ids {
+			var id int64
+			if err := tx.QueryRowContext(ctx, t.upsert, v).Scan(&id); err != nil {
+				return refs{}, fmt.Errorf("store %q: %w", v, err)
+			}
+			t.ids[v] = id
+		}
+	}
+	return r, nil
+}
+
+// stringRef returns the id of v, or NULL for an empty v.
+func (r refs) stringRef(v string) any {
+	if v == "" {
+		return nil
+	}
+	return r.strings[v]
+}
+
+func eventRow(e Entry, f eventFields, r refs) []any {
+	ev := e.Event
 	return []any{
-		ev.ID, ev.Time.UnixNano(), nullable(sessionID), nullable(agent), nullable(provider),
-		nullable(model), string(ev.Kind), int(ev.Level), ev.Score, nullable(path),
-		nullable(remoteHost), nullable(toolUseID), nullable(strings.Join(ev.Rules, ",")),
-		countOf(ev.Count), e.Segment, e.Offset, ev.Hash,
+		ev.ID, ev.Time.UnixNano(), r.stringRef(f.sessionID), r.stringRef(f.agent), r.stringRef(f.provider),
+		r.stringRef(f.model), r.strings[f.kind], int(ev.Level), ev.Score, nullable(f.path),
+		nullable(f.remoteHost), nullable(f.toolUseID), nullable(strings.Join(ev.Rules, ",")),
+		countOf(ev.Count), r.segments[e.Segment], e.Offset,
 	}
+}
+
+// valueOf is the SQL for the string an events column refers to.
+func valueOf(column string) string {
+	return "(SELECT value FROM strings WHERE strings.id = events." + column + ")"
 }
 
 // countOf stores a count of 1, which events omit, as NULL.
