@@ -86,37 +86,38 @@ func (s *RetainSuite) TestSizeCapNoticeOutlivesLaterRetentionsByAge() {
 func (s *RetainSuite) TestRetainFinishesARetentionThatACrashStopped() {
 	cases := []struct {
 		name  string
-		crash func(w *Writer, through string)
+		write func(w *Writer, rec *event.RetentionRecord)
 	}{
-		{name: "crash after the record was written", crash: func(*Writer, string) {}},
-		{name: "crash after the index forgot the rows", crash: func(w *Writer, through string) {
-			s.Require().NoError(w.ix.Forget(s.T().Context(), through))
+		{name: "crash after the record was indexed", write: func(w *Writer, rec *event.RetentionRecord) {
+			s.Require().NoError(w.record(s.T().Context(), []*event.RetentionRecord{rec}))
+		}},
+		{name: "crash before the record was indexed", write: func(w *Writer, rec *event.RetentionRecord) {
+			_, err := w.chains[""].Append(rec)
+			s.Require().NoError(err)
 		}},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			s.writeSegments(ago(20*day), ago(16*day), ago(3*day), retainNow)
 			w := s.openWriter()
-			segments, err := w.chains[""].Segments()
+			recs, err := w.plan(s.T().Context(), retainNow, DefaultRetention)
 			s.Require().NoError(err)
-			var size int64
-			rec, ok := pick(segments, &size, retainNow, DefaultRetention)
-			s.Require().True(ok)
-			s.Require().NoError(w.record(s.T().Context(), "", &rec))
-			c.crash(w, rec.Through)
+			s.Require().Len(recs, 1)
+			rec := recs[0]
+			c.write(w, rec)
 			s.Require().NoError(w.Close())
-			s.Positive(s.verify().Pending)
+			s.Len(s.segmentFiles(), 4, "the crash kept every segment")
 
 			w = s.openWriter()
-			recs, err := w.Retain(s.T().Context(), retainNow, Retention{MaxAge: 365 * day, MaxBytes: 1 << 40})
+			got, err := w.Retain(s.T().Context(), retainNow, Retention{MaxAge: 365 * day, MaxBytes: 1 << 40})
 			s.Require().NoError(err)
 			s.Require().NoError(w.Close())
 
-			s.Empty(recs, "nothing past the longer period")
+			s.Empty(got, "nothing past the longer period")
 			s.Len(s.segmentFiles(), 2)
-			got := s.verify()
-			s.Zero(got.Pending)
-			s.Equal(rec.Anchor, got.Anchor)
+			v := s.verify()
+			s.Zero(v.Pending)
+			s.Equal(rec.Anchor, v.Anchor)
 			s.requireRebuildGivesTheSameIndex()
 		})
 	}

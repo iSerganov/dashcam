@@ -47,11 +47,14 @@ func Rebuild(ctx context.Context, dataDir string) (int, error) {
 	if err := removeIndex(temp); err != nil {
 		return 0, err
 	}
-	ix, err := index.Open(ctx, temp)
+	ix, err := index.Create(ctx, temp)
 	if err != nil {
 		return 0, err
 	}
 	skipped, err := fill(ctx, ix, dataDir)
+	if err == nil {
+		err = ix.CreateIndexes(ctx)
+	}
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("rebuild index: %w", err), ix.Close(), removeIndex(temp))
 	}
@@ -86,50 +89,65 @@ func fill(ctx context.Context, ix *index.Index, dataDir string) (int, error) {
 	return skipped, nil
 }
 
-// An indexer adds the records of one chain to an index the way the writer did: events in
-// batches, each session's latest summary, the retention records, and the chain's head. It skips a
-// line that holds no record it can decode, and counts it.
+// An indexer adds the records of one chain to an index the way the writer did: the events, each
+// session's latest summary and the retention records, with the chain's head, in batches of
+// rebuildBatch records, each in one transaction. It skips a line that holds no record it can
+// decode, and counts it. The head is the last line that has a hash, skipped or not.
 type indexer struct {
-	ix      *index.Index
-	chain   string
-	batch   []index.Entry
-	head    string
-	skipped int
+	ix    *index.Index
+	chain string
+	batch index.Batch
+	// head is the chain's head after the lines added so far, and indexed the one the index holds.
+	head, indexed index.Head
+	skipped       int
 }
 
 func (x *indexer) add(ctx context.Context, loc segment.Location, line []byte) error {
-	x.head = hashOr(line, x.head)
-	switch rec := decode(line).(type) {
-	case *event.Event:
-		x.batch = append(x.batch, index.Entry{Event: rec, Segment: loc.Segment, Offset: loc.Offset})
-		if len(x.batch) == rebuildBatch {
-			return x.flush(ctx)
-		}
-	case *event.SessionRecord:
-		return x.ix.UpsertSession(ctx, rec, loc.Segment)
-	case *event.RetentionRecord:
-		return x.ix.SetRetention(ctx, rec, loc.Segment)
-	case *event.SummaryRecord:
-		// Summary records are in the chain only: no query reads them.
-	default:
+	if hash, err := chain.HashOf(line); err == nil {
+		x.head = index.Head{Hash: hash, Segment: loc.Segment, Offset: loc.Offset}
+	}
+	if !addRecord(&x.batch, decode(line), loc) {
 		x.skipped++
+	}
+	if x.records() >= rebuildBatch {
+		return x.flush(ctx)
 	}
 	return nil
 }
 
-func (x *indexer) flush(ctx context.Context) error {
-	// Every flush records the head, including the last, which may hold no events when the store
-	// ends with session summaries. With no hash seen, there is nothing to record.
-	if x.head == "" {
-		return nil
-	}
-	err := x.ix.InsertEvents(ctx, x.chain, x.batch, x.head)
-	x.batch = x.batch[:0]
-	return err
+func (x *indexer) records() int {
+	return len(x.batch.Events) + len(x.batch.Sessions) + len(x.batch.Retentions)
 }
 
-// decode returns the event, session summary or retention record a line holds, or nil when the
-// line holds no record it can read.
+func (x *indexer) flush(ctx context.Context) error {
+	if x.head == x.indexed && x.records() == 0 {
+		return nil
+	}
+	x.batch.Heads = map[string]index.Head{x.chain: x.head}
+	if err := x.ix.Write(ctx, x.batch); err != nil {
+		return err
+	}
+	x.batch, x.indexed = index.Batch{Events: x.batch.Events[:0]}, x.head
+	return nil
+}
+
+// addRecord adds rec, whose line starts at loc, to b, and reports false when rec is not a record
+// the store writes. A summary record is in the chain only: no query reads it.
+func addRecord(b *index.Batch, rec chain.Record, loc segment.Location) bool {
+	switch r := rec.(type) {
+	case *event.Event:
+		b.Events = append(b.Events, index.Entry{Event: r, Segment: loc.Segment, Offset: loc.Offset})
+	case *event.SessionRecord:
+		b.Sessions = append(b.Sessions, index.SessionLine{Record: r, Segment: loc.Segment})
+	case *event.RetentionRecord:
+		b.Retentions = append(b.Retentions, index.RetentionLine{Record: r, Segment: loc.Segment})
+	case *event.SummaryRecord:
+	default:
+		return false
+	}
+	return true
+}
+
 func decode(line []byte) chain.Record {
 	var rec chain.Record
 	switch {
@@ -148,14 +166,6 @@ func decode(line []byte) chain.Record {
 		return nil
 	}
 	return rec
-}
-
-// hashOr returns the hash of a sealed line, or head when the line has none.
-func hashOr(line []byte, head string) string {
-	if hash, err := chain.HashOf(line); err == nil {
-		return hash
-	}
-	return head
 }
 
 // replace renames the closed index at temp over final. The old index's WAL goes first, or SQLite

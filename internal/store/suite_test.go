@@ -46,7 +46,7 @@ type indexSnapshot struct {
 	rows      []rowView
 	counts    map[index.GroupBy][]index.Group
 	sessions  []event.SessionRecord
-	heads     map[string]string
+	heads     map[string]index.Head
 	retention [2]*event.RetentionRecord
 }
 
@@ -75,7 +75,7 @@ func (s *storeSuite) snapshot() indexSnapshot {
 	}
 	snap.sessions, err = ix.Sessions(ctx, index.SessionFilter{})
 	s.Require().NoError(err)
-	snap.heads = map[string]string{}
+	snap.heads = map[string]index.Head{}
 	for _, c := range chains {
 		snap.heads[c], err = ix.Head(ctx, c)
 		s.Require().NoError(err)

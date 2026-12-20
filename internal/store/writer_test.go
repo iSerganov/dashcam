@@ -19,7 +19,12 @@ func (s *RebuildSuite) TestOpenWriterBringsTheIndexLevelWithTheSegments() {
 		wantRebuilt bool
 	}{
 		{name: "level index is kept as it was", damage: func() {}},
-		{name: "batch that reached the segments but not the index is indexed in place", damage: s.appendUnindexed},
+		{name: "batch that reached the segments but not the index is indexed in place", damage: func() {
+			s.appendUnindexed(chains...)
+		}},
+		{name: "batch that reached one chain's segments before a crash is indexed in place", damage: func() {
+			s.appendUnindexed("low")
+		}},
 		// Moved rather than removed, so Linux cannot hand the rebuilt index the freed inode.
 		{name: "missing index is rebuilt", damage: func() {
 			s.Require().NoError(os.Rename(IndexPath(s.dir), filepath.Join(s.T().TempDir(), "index")))
@@ -48,6 +53,21 @@ func (s *RebuildSuite) TestOpenWriterBringsTheIndexLevelWithTheSegments() {
 			s.Equal(s.snapshot(), got, "OpenWriter leaves the index a rebuild would give")
 		})
 	}
+}
+
+func (s *RebuildSuite) TestOpenWriterReadsOnlyTheRecordsAfterEachChainsHead() {
+	s.writeStore()
+	db, err := sql.Open("sqlite", "file:"+IndexPath(s.dir))
+	s.Require().NoError(err)
+	_, err = db.ExecContext(s.T().Context(), `DELETE FROM sessions`)
+	s.Require().NoError(err)
+	s.Require().NoError(db.Close())
+
+	w, err := OpenWriter(s.T().Context(), s.dir, s.now)
+	s.Require().NoError(err)
+	s.Require().NoError(w.Close())
+
+	s.Empty(s.snapshot().sessions, "the session records before the main chain's head are not read again")
 }
 
 func (s *RebuildSuite) TestAppendRefusesARecordThatIsNotAnEventOrASessionBeforeWritingAnything() {
@@ -97,13 +117,13 @@ func (r *unknownRecord) SetChain(prevHash, hash string) {
 	r.PrevHash, r.Hash = prevHash, hash
 }
 
-func (s *RebuildSuite) appendUnindexed() {
-	// A batch of every level and a session summary in the segments of each chain only, as when
-	// dashcamd stops after writing a batch and before indexing it.
+// appendUnindexed writes a batch of every level and a session summary into the segments of the
+// chains in to only, as when dashcamd stops after writing them and before indexing the batch.
+func (s *RebuildSuite) appendUnindexed(to ...string) {
 	g := synth.New(8, s.clock.Add(time.Minute))
 	recs := s.batch(g, 300)
 	recs = append(recs, g.Sessions()[0])
-	for _, c := range chains {
+	for _, c := range to {
 		w, err := segment.Open(chainDir(s.dir, c), s.now)
 		s.Require().NoError(err)
 		for _, rec := range recs {

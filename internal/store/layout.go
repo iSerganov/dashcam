@@ -30,10 +30,15 @@ func EventsDir(dataDir string) string {
 // holds CRITICAL events and every record that is not an event. chainOf indexes it by level.
 var chains = []string{"info", "low", "medium", "high", ""}
 
-// chainOf returns the chain rec is written to.
+// chainOf returns the chain rec is written to. A retention record names its own.
 func chainOf(rec chain.Record) string {
-	if ev, ok := rec.(*event.Event); ok && ev.Level >= event.LevelInfo && ev.Level < event.LevelCritical {
-		return chains[ev.Level]
+	switch r := rec.(type) {
+	case *event.Event:
+		if r.Level >= event.LevelInfo && r.Level < event.LevelCritical {
+			return chains[r.Level]
+		}
+	case *event.RetentionRecord:
+		return r.Chain
 	}
 	return ""
 }

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -101,6 +102,37 @@ func BenchmarkQueryFullRecords(b *testing.B) {
 	}
 }
 
+// BenchmarkAppend times Writer.Append, the path dashcamd writes through, one batch of the
+// generator's mix of levels per iteration. The writer's clock runs at rate events a second, so
+// it syncs and starts segments as often as dashcamd would: a 250 ms flush at the 50 events a
+// second target, and full batches at 10,000 a second.
+func BenchmarkAppend(b *testing.B) {
+	for _, c := range []struct{ size, rate int }{{16, 50}, {1000, 10_000}} {
+		b.Run(fmt.Sprintf("batch %d at %d a second", c.size, c.rate), func(b *testing.B) {
+			g := synth.New(1, time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
+			clock := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+			w, err := OpenWriter(b.Context(), b.TempDir(), func() time.Time { return clock })
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Cleanup(func() { _ = w.Close() })
+			for b.Loop() {
+				b.StopTimer()
+				recs := make([]chain.Record, c.size)
+				for i := range recs {
+					recs[i] = g.Next()
+				}
+				clock = clock.Add(time.Duration(c.size) * time.Second / time.Duration(c.rate))
+				b.StartTimer()
+				if err := w.Append(b.Context(), recs...); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(b.N*c.size)/b.Elapsed().Seconds(), "events/s")
+		})
+	}
+}
+
 // BenchmarkRebuild times building the index again from 1M events in about a month of hourly,
 // compressed segments, as dashcamd does when the index is lost.
 func BenchmarkRebuild(b *testing.B) {
@@ -155,7 +187,7 @@ func writeBenchStore(b *testing.B, dir string) *benchStore {
 	}
 	sessions := g.Sessions()
 	for _, rec := range sessions {
-		if err := ix.UpsertSession(b.Context(), rec, ""); err != nil {
+		if err := ix.Write(b.Context(), index.Batch{Sessions: []index.SessionLine{{Record: rec, Segment: ""}}}); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -183,5 +215,5 @@ func appendAndIndex(b *testing.B, w *segment.Writer, ix *index.Index, evs []*eve
 	for i, ev := range evs {
 		entries[i] = index.Entry{Event: ev, Segment: locs[i].Segment, Offset: locs[i].Offset}
 	}
-	return ix.InsertEvents(b.Context(), "", entries, w.Head())
+	return ix.Write(b.Context(), index.Batch{Events: entries, Heads: map[string]index.Head{"": {Hash: w.Head()}}})
 }

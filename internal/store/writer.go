@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -20,6 +19,10 @@ import (
 type Writer struct {
 	chains map[string]*segment.Writer
 	ix     *index.Index
+	now    func() time.Time
+	// synced is when syncChains last ran, and written the chains appended to since.
+	synced  time.Time
+	written map[string]bool
 }
 
 // OpenWriter opens the store in dataDir for writing, creating it and its chains if needed; now
@@ -31,7 +34,7 @@ type Writer struct {
 // written after a chain's last indexed event, as when dashcamd stopped between the two writes, are
 // indexed.
 func OpenWriter(ctx context.Context, dataDir string, now func() time.Time) (*Writer, error) {
-	w := &Writer{chains: map[string]*segment.Writer{}}
+	w := &Writer{chains: map[string]*segment.Writer{}, now: now, written: map[string]bool{}}
 	for _, c := range chains {
 		segments, err := segment.Open(chainDir(dataDir, c), now)
 		if err != nil {
@@ -82,48 +85,79 @@ func (w *Writer) closeChains() error {
 	return errors.Join(errs...)
 }
 
-// append writes each record to the chain chainOf names.
+// append writes each record to the chain chainOf names, each chain's records in one write, then
+// indexes all of them in one transaction. When a chain's write fails, the records already written
+// to the chains before it are still indexed.
 func (w *Writer) append(ctx context.Context, recs ...chain.Record) error {
+	byChain := map[string][]chain.Record{}
+	for _, rec := range recs {
+		c := chainOf(rec)
+		byChain[c] = append(byChain[c], rec)
+	}
+	if err := w.syncChains(); err != nil {
+		return err
+	}
+	b := index.Batch{Heads: map[string]index.Head{}}
+	var err error
 	for _, c := range chains {
-		var in []chain.Record
-		for _, rec := range recs {
-			if chainOf(rec) == c {
-				in = append(in, rec)
+		if len(byChain[c]) > 0 {
+			if err = w.appendTo(c, byChain[c], &b); err != nil {
+				break
 			}
 		}
-		if len(in) > 0 {
-			if err := w.appendTo(ctx, c, in...); err != nil {
+	}
+	if len(b.Heads) == 0 {
+		return err
+	}
+	return errors.Join(err, w.ix.Write(ctx, b))
+}
+
+// syncChains syncs every chain once segment.SyncEvery has passed since the last time, before
+// each chain's Append would sync it on its own. Each chain's segment would then flush the
+// drive's cache; here only the last chain written to does, after the others passed their data to
+// the drive, so the chains cost one flush, as one chain did.
+func (w *Writer) syncChains() error {
+	now := w.now()
+	if since := now.Sub(w.synced); since >= 0 && since < segment.SyncEvery {
+		return nil
+	}
+	var full *segment.Writer
+	for _, c := range chains {
+		if w.written[c] {
+			full = w.chains[c]
+		}
+	}
+	for _, c := range chains {
+		if segments := w.chains[c]; segments != full {
+			if err := segments.Sync(false); err != nil {
 				return err
 			}
 		}
 	}
+	if full != nil {
+		if err := full.Sync(true); err != nil {
+			return err
+		}
+	}
+	w.synced, w.written = now, map[string]bool{}
 	return nil
 }
 
-// appendTo writes recs to chain c, then indexes them.
-func (w *Writer) appendTo(ctx context.Context, c string, recs ...chain.Record) error {
+// appendTo writes recs to chain c, and adds them and the chain's new head to b.
+func (w *Writer) appendTo(c string, recs []chain.Record, b *index.Batch) error {
 	segments := w.chains[c]
 	locs, err := segments.Append(recs...)
 	if err != nil {
 		return err
 	}
-	var entries []index.Entry
+	w.written[c] = true
 	for i, rec := range recs {
-		name := index.SegmentName(c, locs[i].Segment)
-		var err error
-		switch r := rec.(type) {
-		case *event.Event:
-			entries = append(entries, index.Entry{Event: r, Segment: name, Offset: locs[i].Offset})
-		case *event.SessionRecord:
-			err = w.ix.UpsertSession(ctx, r, name)
-		case *event.RetentionRecord:
-			err = w.ix.SetRetention(ctx, r, name)
-		}
-		if err != nil {
-			return err
-		}
+		locs[i].Segment = index.SegmentName(c, locs[i].Segment)
+		addRecord(b, rec, locs[i])
 	}
-	return w.ix.InsertEvents(ctx, c, entries, segments.Head())
+	last := locs[len(locs)-1]
+	b.Heads[c] = index.Head{Hash: segments.Head(), Segment: last.Segment, Offset: last.Offset}
+	return nil
 }
 
 func openIndex(ctx context.Context, dataDir string) (*index.Index, error) {
@@ -167,37 +201,29 @@ func catchUp(ctx context.Context, ix *index.Index, dataDir string) error {
 }
 
 func catchUpChain(ctx context.Context, ix *index.Index, dataDir, c string) error {
-	// A chain's events are indexed in write order, so only records after its last indexed event
-	// can be missing. Session summaries after it may be indexed already, and upserting one again
-	// changes nothing.
-	last, ok, err := ix.LastRow(ctx, c)
+	// Only the records after the chain's head, the last record indexed, can be missing.
+	head, err := ix.Head(ctx, c)
 	if err != nil {
 		return err
 	}
-	from := segment.Location{}
-	if ok {
-		from = segment.Location{Segment: last.Segment, Offset: last.Offset}
-	}
-	x := &indexer{ix: ix, chain: c}
-	seenLast := !ok
+	from := segment.Location{Segment: head.Segment, Offset: head.Offset}
+	x := &indexer{ix: ix, chain: c, head: head, indexed: head}
+	seenHead := head.Hash == ""
 	err = scanChain(dataDir, c, from, func(loc segment.Location, line []byte) error {
-		if seenLast {
+		if seenHead {
 			return x.add(ctx, loc, line)
 		}
-		seenLast = true
-		var rec struct {
-			ID string `json:"id"`
-		}
-		if loc != from || json.Unmarshal(line, &rec) != nil || rec.ID != last.ID {
-			return fmt.Errorf("%w: the record of event %s is not at %s offset %d", ErrIndexMismatch, last.ID, from.Segment, from.Offset)
+		seenHead = true
+		if hash, err := chain.HashOf(line); loc != from || err != nil || hash != head.Hash {
+			return fmt.Errorf("%w: the head %s is not at %s offset %d", ErrIndexMismatch, head.Hash, from.Segment, from.Offset)
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	if !seenLast {
-		return fmt.Errorf("%w: the segments end before event %s", ErrIndexMismatch, last.ID)
+	if !seenHead {
+		return fmt.Errorf("%w: the segments end before the head %s", ErrIndexMismatch, head.Hash)
 	}
 	return x.flush(ctx)
 }

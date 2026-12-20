@@ -124,10 +124,11 @@ func (sc *chainScan) visit(loc segment.Location, l []byte) error {
 // readChainEnds reads the head of chain c and the anchor it must start at from the index.
 func readChainEnds(ctx context.Context, ix *index.Index, c string) (Verification, error) {
 	res := Verification{Chain: c, Anchor: chain.Genesis}
-	var err error
-	if res.Head, err = ix.Head(ctx, c); err != nil {
+	head, err := ix.Head(ctx, c)
+	if err != nil {
 		return Verification{}, err
 	}
+	res.Head = head.Hash
 	latest, ok, err := ix.RetentionOf(ctx, c)
 	if err != nil {
 		return Verification{}, err

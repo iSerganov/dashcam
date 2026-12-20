@@ -152,8 +152,8 @@ func (ix *Index) Stats(ctx context.Context) (Stats, error) {
 	if oldest.Valid {
 		st.Oldest, st.Newest = time.Unix(0, oldest.Int64).UTC(), time.Unix(0, newest.Int64).UTC()
 	}
-	var err error
-	st.Head, err = ix.Head(ctx, "")
+	head, err := ix.Head(ctx, "")
+	st.Head = head.Hash
 	return st, err
 }
 

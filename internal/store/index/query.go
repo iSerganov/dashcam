@@ -96,19 +96,6 @@ func (ix *Index) rows(ctx context.Context, what, query string, args ...any) ([]R
 	return out, nil
 }
 
-// LastRow returns the row of chain's event indexed last, and false when the index holds no event
-// of chain. A chain's events are indexed in the order they were written, so the records after its
-// location are the ones the index may not hold yet.
-func (ix *Index) LastRow(ctx context.Context, chain string) (Row, bool, error) {
-	r, err := scanRow(ix.db.QueryRowContext(ctx, "SELECT "+rowColumns+` FROM events WHERE segment = (
-		SELECT max(segment) FROM events WHERE segment IN (SELECT id FROM segments WHERE chain = ?))
-		ORDER BY rowid DESC LIMIT 1`, chain))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Row{}, false, nil
-	}
-	return r, err == nil, err
-}
-
 const rowColumns = "rowid, id, ts, level, score, (SELECT name FROM segments WHERE segments.id = events.segment), offset"
 
 func scanRow(row interface{ Scan(dest ...any) error }) (Row, error) {

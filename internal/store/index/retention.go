@@ -10,34 +10,35 @@ import (
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
-// SetRetention records rec, whose line is in segment. Recording the same record again changes
-// nothing, as when catching the index up reads it a second time.
-func (ix *Index) SetRetention(ctx context.Context, rec *event.RetentionRecord, segment string) error {
-	raw, err := json.Marshal(rec)
+// insertRetention records the retention record r, then forgets the rows of the lines in the
+// segments it removed: those of its chain through r.Record.Through.
+func insertRetention(ctx context.Context, tx *sql.Tx, r RetentionLine) error {
+	raw, err := json.Marshal(r.Record)
 	if err != nil {
 		return fmt.Errorf("encode retention record: %w", err)
 	}
-	return ix.inTx(ctx, func(tx *sql.Tx) error {
-		id, err := segmentID(ctx, tx, segment)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO retentions (hash, segment, by_size, record)
-			VALUES (?, ?, ?, ?)`, rec.Hash, id, rec.BySize, string(raw)); err != nil {
-			return fmt.Errorf("record retention: %w", err)
-		}
-		return nil
-	})
+	id, err := segmentID(ctx, tx, r.Segment)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO retentions (hash, segment, at, by_size, record)
+		VALUES (?, ?, ?, ?, ?)`, r.Record.Hash, id, r.Record.Time.UnixNano(), r.Record.BySize, string(raw)); err != nil {
+		return fmt.Errorf("record retention: %w", err)
+	}
+	return forget(ctx, tx, SegmentName(ChainOf(r.Segment), r.Record.Through))
 }
 
 // Retention returns the latest retention record, and the latest one the size cap caused, which
 // later retentions by age do not replace, so the UI can keep saying that the history is shorter
 // than the retention period. Each is nil when the segments hold none. Both come from one query,
-// so they are read from the same state of the index.
+// so they are read from the same state of the index. Latest is by the record's time, so a rebuild,
+// which reads the chains one after the other, finds the same. One retention writes its records,
+// which share a time, lowest level first, as a rebuild reads them, and the last written wins.
 func (ix *Index) Retention(ctx context.Context) (latest, bySize *event.RetentionRecord, err error) {
 	rows, err := ix.db.QueryContext(ctx, `SELECT by_size, record FROM retentions WHERE rowid IN (
-		(SELECT max(rowid) FROM retentions), (SELECT max(rowid) FROM retentions WHERE by_size))
-		ORDER BY rowid`)
+		(SELECT rowid FROM retentions ORDER BY at DESC, rowid DESC LIMIT 1),
+		(SELECT rowid FROM retentions WHERE by_size ORDER BY at DESC, rowid DESC LIMIT 1))
+		ORDER BY at, rowid`)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read retentions: %w", err)
 	}
@@ -81,25 +82,29 @@ func (ix *Index) RetentionOf(ctx context.Context, chain string) (event.Retention
 	return rec, true, nil
 }
 
-// Forget deletes, in one transaction, the rows of the events, sessions and retention records
-// whose lines are in segment through, named as SegmentName names it, or in a segment of the same
-// chain before it. A session's line is its latest summary. Retention calls it before it removes
-// those segments, and the index then holds what a rebuild from the kept segments would.
-func (ix *Index) Forget(ctx context.Context, through string) error {
+// forget deletes the rows of the events, sessions and retention records whose lines are in
+// segment through, named as SegmentName names it, or in a segment of the same chain before it. A
+// session's line is its latest summary.
+func forget(ctx context.Context, tx *sql.Tx, through string) error {
 	const gone = `(SELECT id FROM segments WHERE chain = ? AND name <= ?)`
-	return ix.inTx(ctx, func(tx *sql.Tx) error {
-		for _, q := range []string{
-			`DELETE FROM events WHERE segment IN ` + gone,
-			`DELETE FROM sessions WHERE segment IN ` + gone,
-			`DELETE FROM retentions WHERE segment IN ` + gone,
-			`DELETE FROM segments WHERE id IN ` + gone,
-		} {
-			if _, err := tx.ExecContext(ctx, q, ChainOf(through), through); err != nil {
-				return fmt.Errorf("forget the rows through %s: %w", through, err)
-			}
-		}
+	var indexed bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS `+gone, ChainOf(through), through).Scan(&indexed); err != nil {
+		return fmt.Errorf("find the segments through %s: %w", through, err)
+	}
+	if !indexed {
 		return nil
-	})
+	}
+	for _, q := range []string{
+		`DELETE FROM events WHERE segment IN ` + gone,
+		`DELETE FROM sessions WHERE segment IN ` + gone,
+		`DELETE FROM retentions WHERE segment IN ` + gone,
+		`DELETE FROM segments WHERE id IN ` + gone,
+	} {
+		if _, err := tx.ExecContext(ctx, q, ChainOf(through), through); err != nil {
+			return fmt.Errorf("forget the rows through %s: %w", through, err)
+		}
+	}
+	return nil
 }
 
 // Size returns how many bytes the index's pages in use take. It leaves out the free pages that

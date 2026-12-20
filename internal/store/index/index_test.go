@@ -135,7 +135,7 @@ func (s *IndexSuite) TestInsertEventsMapsColumns() {
 		s.Run(c.name, func() {
 			ev := newEvent(fmt.Sprintf("01EVENT%02d", i))
 			c.mutate(ev)
-			s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", []Entry{{Event: ev, Segment: testSegment, Offset: 7}}, ev.Hash))
+			s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Events: []Entry{{Event: ev, Segment: testSegment, Offset: 7}}, Heads: map[string]Head{"": {Hash: ev.Hash}}}))
 			s.Equal(c.want, s.readRow(ev.ID))
 		})
 	}
@@ -150,7 +150,7 @@ func (s *IndexSuite) TestInsertEventsStoresEachRepeatedValueOnce() {
 			ev.Session = session
 			entries[i] = Entry{Event: ev, Segment: testSegment, Offset: int64(i)}
 		}
-		s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", entries, "sha256:head"))
+		s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Events: entries, Heads: map[string]Head{"": {Hash: "sha256:head"}}}))
 	}
 	s.Equal(3, s.count("strings"), "the session ID, the agent and the kind")
 	s.Equal(1, s.count("segments"))
@@ -160,28 +160,28 @@ func (s *IndexSuite) TestInsertEventsRecordsTheChainHeadOfEachBatch() {
 	s.Empty(s.head(), "no head before the first batch")
 	for _, id := range []string{"01FIRST", "01SECOND"} {
 		ev := newEvent(id)
-		s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", []Entry{{Event: ev, Segment: testSegment}}, ev.Hash))
+		s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Events: []Entry{{Event: ev, Segment: testSegment}}, Heads: map[string]Head{"": {Hash: ev.Hash}}}))
 		s.Equal(ev.Hash, s.head())
 	}
 }
 
 func (s *IndexSuite) TestInsertEventsRollsBackTheWholeBatchAndItsHeadOnError() {
 	first := newEvent("01FIRST")
-	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", []Entry{{Event: first, Segment: testSegment}}, first.Hash))
+	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Events: []Entry{{Event: first, Segment: testSegment}}, Heads: map[string]Head{"": {Hash: first.Hash}}}))
 
 	batch := []Entry{{Event: newEvent("01DUP"), Segment: testSegment}, {Event: newEvent("01DUP"), Segment: testSegment}}
-	s.Require().Error(s.ix.InsertEvents(s.T().Context(), "", batch, "sha256:dup"))
+	s.Require().Error(s.ix.Write(s.T().Context(), Batch{Events: batch, Heads: map[string]Head{"": {Hash: "sha256:dup"}}}))
 	s.Equal(1, s.count("events"))
 	s.Equal(first.Hash, s.head())
 }
 
 func (s *IndexSuite) TestUpsertSessionReplacesTheRunningSummary() {
 	rec := &event.SessionRecord{ID: "s_1", Agent: event.Agent{Name: "codex-cli"}, Started: ts}
-	s.Require().NoError(s.ix.UpsertSession(s.T().Context(), rec, testSegment))
+	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Sessions: []SessionLine{{Record: rec, Segment: testSegment}}}))
 
 	rec.Ended = ts.Add(time.Hour)
 	rec.WorstScore = 44
-	s.Require().NoError(s.ix.UpsertSession(s.T().Context(), rec, testSegment))
+	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Sessions: []SessionLine{{Record: rec, Segment: testSegment}}}))
 
 	var endedAt sql.NullInt64
 	var worst int
@@ -214,16 +214,16 @@ func (s *IndexSuite) TestOpenRejectsAnotherSchemaVersion() {
 
 func (s *IndexSuite) TestOpenReadOnlyReadsTheHeadAndRefusesWrites() {
 	ev := newEvent("01FIRST")
-	s.Require().NoError(s.ix.InsertEvents(s.T().Context(), "", []Entry{{Event: ev, Segment: testSegment}}, ev.Hash))
+	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Events: []Entry{{Event: ev, Segment: testSegment}}, Heads: map[string]Head{"": {Hash: ev.Hash}}}))
 
 	ro, err := OpenReadOnly(s.T().Context(), s.path)
 	s.Require().NoError(err)
 	defer func() { s.Require().NoError(ro.Close()) }()
 	head, err := ro.Head(s.T().Context(), "")
 	s.Require().NoError(err)
-	s.Equal(ev.Hash, head)
+	s.Equal(ev.Hash, head.Hash)
 	second := newEvent("01SECOND")
-	s.Require().Error(ro.InsertEvents(s.T().Context(), "", []Entry{{Event: second, Segment: testSegment}}, second.Hash))
+	s.Require().Error(ro.Write(s.T().Context(), Batch{Events: []Entry{{Event: second, Segment: testSegment}}, Heads: map[string]Head{"": {Hash: second.Hash}}}))
 }
 
 func (s *IndexSuite) TestOpenReadOnlyDoesNotCreateAMissingIndex() {
@@ -236,7 +236,21 @@ func (s *IndexSuite) TestOpenReadOnlyDoesNotCreateAMissingIndex() {
 func (s *IndexSuite) head() string {
 	head, err := s.ix.Head(s.T().Context(), "")
 	s.Require().NoError(err)
-	return head
+	return head.Hash
+}
+
+func (s *IndexSuite) column(query string) []string {
+	rows, err := s.ix.db.QueryContext(s.T().Context(), query)
+	s.Require().NoError(err)
+	defer func() { s.Require().NoError(rows.Close()) }()
+	var out []string
+	for rows.Next() {
+		var v string
+		s.Require().NoError(rows.Scan(&v))
+		out = append(out, v)
+	}
+	s.Require().NoError(rows.Err())
+	return out
 }
 
 func (s *IndexSuite) count(table string) int {

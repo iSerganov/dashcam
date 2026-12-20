@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -92,8 +93,8 @@ func (a *app) statusFields(v statusView) []field {
 		if rec.Segments == 1 {
 			segments = "segment"
 		}
-		retention = fmt.Sprintf("%s: removed %d %s (%s) %s, history from %s", rec.Time.In(a.loc).Format(fullTime),
-			rec.Segments, segments, byteSize(rec.Bytes), cause, rec.HistoryFrom.In(a.loc).Format(fullTime))
+		retention = fmt.Sprintf("%s: removed %d %s of %s (%s) %s, history from %s", rec.Time.In(a.loc).Format(fullTime),
+			rec.Segments, segments, chainEvents(rec), byteSize(rec.Bytes), cause, rec.HistoryFrom.In(a.loc).Format(fullTime))
 	}
 	fields := []field{
 		{"Data folder", []string{v.DataDir}},
@@ -121,8 +122,21 @@ func (a *app) sizeCapNotice(bySize *event.RetentionRecord) string {
 	if days == "1" {
 		unit = "day"
 	}
-	return fmt.Sprintf("history starts %s: the %s size cap removed older events (retention is %s %s)",
-		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), byteSize(retention.MaxBytes), days, unit)
+	history, events := "history", "events"
+	if bySize.Chain != "" {
+		level := strings.ToUpper(bySize.Chain)
+		history, events = level+" history", level+" events"
+	}
+	return fmt.Sprintf("%s starts %s: the %s size cap removed older %s (retention is %s %s)", history,
+		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), byteSize(retention.MaxBytes), events, days, unit)
+}
+
+// chainEvents names what the chain of rec holds.
+func chainEvents(rec *event.RetentionRecord) string {
+	if rec.Chain == "" {
+		return "CRITICAL events and sessions"
+	}
+	return strings.ToUpper(rec.Chain) + " events"
 }
 
 // warnSizeCap writes the size-cap notice to stderr, so JSON on stdout stays whole. The notice is

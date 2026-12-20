@@ -29,8 +29,10 @@ const (
 	dirMode    = 0o750
 	fileMode   = 0o640
 	maxLineLen = 1 << 20
-	syncEvery  = time.Second
 )
+
+// SyncEvery is how often Append syncs the batches written before.
+const SyncEvery = time.Second
 
 var (
 	// ErrLocked is returned by Open when another Writer holds the store.
@@ -170,6 +172,22 @@ func (w *Writer) Close() error {
 	return errors.Join(err, w.root.Close())
 }
 
+// Sync syncs the current segment to disk now, and Append then waits SyncEvery before it syncs
+// again. Unless full, it only passes the data to the drive: on macOS a full sync also flushes the
+// drive's cache, which takes milliseconds, and one full sync of any file on the drive afterwards
+// makes the data of every segment synced before it durable.
+func (w *Writer) Sync(full bool) error {
+	if w.err != nil {
+		return w.err
+	}
+	now := w.now()
+	if w.file == nil {
+		w.synced = now
+		return nil
+	}
+	return w.sync(now, full)
+}
+
 func (w *Writer) load() error {
 	lock, err := lockStore(w.root)
 	if err != nil {
@@ -202,16 +220,37 @@ func (w *Writer) write(batch []byte) error {
 }
 
 func (w *Writer) syncIfDue(now time.Time) error {
-	if since := now.Sub(w.synced); since >= 0 && since < syncEvery {
+	if since := now.Sub(w.synced); since >= 0 && since < SyncEvery {
 		return nil
 	}
-	if err := w.file.Sync(); err != nil {
+	return w.sync(now, true)
+}
+
+func (w *Writer) sync(now time.Time, full bool) error {
+	sync := w.file.Sync
+	if !full {
+		sync = func() error { return fsync(w.file) }
+	}
+	if err := sync(); err != nil {
 		// After a failed sync the kernel may have dropped the unwritten data.
 		w.err = fmt.Errorf("sync segment %s: %w", w.name, err)
 		return w.err
 	}
 	w.synced = now
 	return nil
+}
+
+// fsync calls fsync on f, which os.File.Sync replaces with F_FULLFSYNC on macOS.
+func fsync(f *os.File) error {
+	conn, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var syncErr error
+	if err := conn.Control(func(fd uintptr) { syncErr = syscall.Fsync(int(fd)) }); err != nil {
+		return err
+	}
+	return syncErr
 }
 
 func (w *Writer) useSegment(hour string) error {

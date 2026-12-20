@@ -29,7 +29,7 @@ func (s *RebuildSuite) TestEachLevelIsWrittenToItsOwnChain() {
 		if c != "" {
 			s.Equal([]string{event.RecordTypeEvent}, types, "chain %q holds only events", c)
 		}
-		s.NotEmpty(heads[c], "the index records the head of chain %q", c)
+		s.NotEmpty(heads[c].Hash, "the index records the head of chain %q", c)
 	}
 	types, _ := s.chainContent("")
 	s.Contains(types, event.RecordTypeSession, "the session records are in the main chain")
@@ -39,7 +39,7 @@ func (s *RebuildSuite) TestEachLevelIsWrittenToItsOwnChain() {
 	s.Require().Len(found, len(chains))
 	for i, v := range found {
 		s.Equal(chains[i], v.Chain)
-		s.Equal(heads[v.Chain], v.Head)
+		s.Equal(heads[v.Chain].Hash, v.Head)
 	}
 }
 

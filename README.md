@@ -390,7 +390,9 @@ When `dashcamd` merged repeated reads, `Events` says how many are stored and how
 for, as `2,241 stored, 5,900 observed`.
 
 If the size cap removed history younger than the retention period, `status` adds a notice with
-the date the history now starts. `query` and `sessions` print the same notice on stderr.
+the date the history now starts, and which level it cut, as in `LOW history starts 2026-11-25`.
+`Last retention` also names the level whose segments went. `query` and `sessions` print the same
+notice on stderr.
 
 `dashcam verify` checks the hash chain of every stored record and exits with status 1 at the
 first break. Each level below CRITICAL has its own chain, and the main chain holds CRITICAL

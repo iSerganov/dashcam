@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
-	"github.com/iSerganov/dashcam/internal/store/index"
+	"github.com/iSerganov/dashcam/internal/store/chain"
 	"github.com/iSerganov/dashcam/internal/store/segment"
 )
 
@@ -31,11 +31,13 @@ var DefaultRetention = Retention{MaxAge: 14 * 24 * time.Hour, MaxBytes: 20 << 30
 // chain up, so the main chain loses history last. It never removes a chain's newest segment,
 // which Append writes to. A segment's end is segment.Info.Ended.
 //
-// Before a chain's segments are removed, a retention record goes into that chain and the index.
-// It says what went, where the kept chain now starts, and whether the size cap removed history
-// younger than r.MaxAge, which the UI must tell the user. Retain first finishes each chain's
-// latest retention, so what a crash kept it from removing goes on the next call. Retain returns
-// the records it wrote, lowest level first; none when nothing was old or over the cap.
+// Before any segment is removed, Retain writes a retention record into each chain it removes
+// segments from, and indexes them all in one transaction that also forgets the removed
+// segments' rows. A record says what went, where the kept chain now starts, and whether the size
+// cap removed history younger than r.MaxAge, which the UI must tell the user. Retain first
+// finishes each chain's latest retention, so what a crash kept it from removing goes on the next
+// call. Retain returns the records it wrote, lowest level first; none when nothing was old or
+// over the cap.
 func (w *Writer) Retain(ctx context.Context, now time.Time, r Retention) ([]event.RetentionRecord, error) {
 	if r.MaxAge <= 0 || r.MaxBytes <= 0 {
 		return nil, fmt.Errorf("%w: %v, %d bytes", errInvalidRetention, r.MaxAge, r.MaxBytes)
@@ -43,20 +45,41 @@ func (w *Writer) Retain(ctx context.Context, now time.Time, r Retention) ([]even
 	if err := w.finish(ctx); err != nil {
 		return nil, err
 	}
+	recs, err := w.plan(ctx, now, r)
+	if err != nil || len(recs) == 0 {
+		return nil, err
+	}
+	if err := w.record(ctx, recs); err != nil {
+		return nil, err
+	}
+	out := make([]event.RetentionRecord, len(recs))
+	for i, rec := range recs {
+		if err := w.chains[rec.Chain].Remove(rec.Through); err != nil {
+			return nil, err
+		}
+		out[i] = *rec
+	}
+	return out, nil
+}
+
+// plan picks the segments to remove, chain by chain from the lowest level, and returns a
+// retention record for each chain that has some, with the anchor its kept segments start at.
+func (w *Writer) plan(ctx context.Context, now time.Time, r Retention) ([]*event.RetentionRecord, error) {
 	size, segments, err := w.size(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var recs []event.RetentionRecord
+	var recs []*event.RetentionRecord
 	for _, c := range chains {
 		rec, ok := pick(segments[c], &size, now, r)
 		if !ok {
 			continue
 		}
-		if err := w.retainChain(ctx, c, &rec); err != nil {
+		rec.Chain = c
+		if rec.Anchor, err = w.chains[c].AnchorAfter(rec.Through); err != nil {
 			return nil, err
 		}
-		recs = append(recs, rec)
+		recs = append(recs, &rec)
 	}
 	return recs, nil
 }
@@ -80,21 +103,22 @@ func (w *Writer) size(ctx context.Context) (int64, map[string][]segment.Info, er
 	return size, segments, nil
 }
 
-// retainChain writes rec into chain c, then removes the segments it names.
-func (w *Writer) retainChain(ctx context.Context, c string, rec *event.RetentionRecord) error {
-	if err := w.record(ctx, c, rec); err != nil {
+// record writes recs into their chains and indexes them, then syncs those chains, so that no
+// segment is removed before the record that explains its removal is on disk.
+func (w *Writer) record(ctx context.Context, recs []*event.RetentionRecord) error {
+	chained := make([]chain.Record, len(recs))
+	for i, rec := range recs {
+		chained[i] = rec
+	}
+	if err := w.append(ctx, chained...); err != nil {
 		return err
 	}
-	return w.drop(ctx, c, rec.Through)
-}
-
-// record sets where chain c starts once rec's segments are gone, and writes rec into c.
-func (w *Writer) record(ctx context.Context, c string, rec *event.RetentionRecord) error {
-	var err error
-	if rec.Anchor, err = w.chains[c].AnchorAfter(rec.Through); err != nil {
-		return err
+	for _, rec := range recs {
+		if err := w.chains[rec.Chain].Sync(true); err != nil {
+			return err
+		}
 	}
-	return w.appendTo(ctx, c, rec)
+	return nil
 }
 
 // pick goes through a chain's closed segments oldest first, adding each to rec until one is
@@ -116,6 +140,8 @@ func pick(segments []segment.Info, size *int64, now time.Time, r Retention) (eve
 	return rec, rec.Segments > 0
 }
 
+// finish removes the segments that each chain's latest retention record removed, as a crash
+// may have kept them on disk after the record was indexed, which forgot their rows.
 func (w *Writer) finish(ctx context.Context) error {
 	for _, c := range chains {
 		latest, ok, err := w.ix.RetentionOf(ctx, c)
@@ -123,18 +149,10 @@ func (w *Writer) finish(ctx context.Context) error {
 			return err
 		}
 		if ok {
-			if err := w.drop(ctx, c, latest.Through); err != nil {
+			if err := w.chains[c].Remove(latest.Through); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
-}
-
-// drop forgets, then removes, the segments of chain c through segment through.
-func (w *Writer) drop(ctx context.Context, c, through string) error {
-	if err := w.ix.Forget(ctx, index.SegmentName(c, through)); err != nil {
-		return err
-	}
-	return w.chains[c].Remove(through)
 }

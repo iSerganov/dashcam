@@ -3,6 +3,15 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT NOT NULL
 );
 
+-- The head of each chain, by name, "" for the main one: the hash of the last record indexed, and
+-- the segment and offset of its line.
+CREATE TABLE IF NOT EXISTS chains (
+  name    TEXT PRIMARY KEY,
+  head    TEXT NOT NULL,
+  segment TEXT NOT NULL,
+  offset  INTEGER NOT NULL
+) WITHOUT ROWID;
+
 -- A segment's name carries its chain's folder. Inside a chain, ids grow in write order, as the
 -- names sort.
 CREATE TABLE IF NOT EXISTS segments (
@@ -26,9 +35,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   segment       INTEGER NOT NULL REFERENCES segments(id)
 );
 
+-- at is the record's time in nanoseconds, which orders the records of every chain.
 CREATE TABLE IF NOT EXISTS retentions (
   hash    TEXT PRIMARY KEY,
   segment INTEGER NOT NULL REFERENCES segments(id),
+  at      INTEGER NOT NULL,
   by_size INTEGER NOT NULL,
   record  TEXT NOT NULL
 );
@@ -38,7 +49,6 @@ CREATE TABLE IF NOT EXISTS strings (
   id    INTEGER PRIMARY KEY,
   value TEXT NOT NULL UNIQUE
 );
-
 
 CREATE TABLE IF NOT EXISTS events (
   id          TEXT PRIMARY KEY,
@@ -58,12 +68,3 @@ CREATE TABLE IF NOT EXISTS events (
   segment     INTEGER NOT NULL REFERENCES segments(id),
   offset      INTEGER NOT NULL
 );
-
-CREATE INDEX IF NOT EXISTS events_by_ts            ON events(ts);
-CREATE INDEX IF NOT EXISTS events_by_session_level ON events(session_id, level, ts);
-CREATE INDEX IF NOT EXISTS events_by_agent         ON events(agent, level, ts);
-CREATE INDEX IF NOT EXISTS events_by_model         ON events(provider, model, level, ts);
-CREATE INDEX IF NOT EXISTS events_by_level         ON events(level, score, ts);
-CREATE INDEX IF NOT EXISTS events_by_path          ON events(path);
-CREATE INDEX IF NOT EXISTS events_by_host          ON events(remote_host) WHERE remote_host IS NOT NULL;
-CREATE INDEX IF NOT EXISTS events_by_segment       ON events(segment);

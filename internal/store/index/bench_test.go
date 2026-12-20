@@ -48,7 +48,7 @@ func loadStore(b *testing.B) *benchStore {
 	}
 	sessions := g.Sessions()
 	for _, rec := range sessions {
-		if err := ix.UpsertSession(b.Context(), rec, testSegment); err != nil {
+		if err := ix.Write(b.Context(), Batch{Sessions: []SessionLine{{Record: rec, Segment: testSegment}}}); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -62,7 +62,7 @@ func insertBatch(ix *Index, g *synth.Generator, offset int) (*event.Event, error
 	for i := range entries {
 		entries[i] = Entry{Event: g.Next(), Segment: "bench.ndjson", Offset: int64(offset+i) * 600}
 	}
-	return entries[len(entries)-1].Event, ix.InsertEvents(context.Background(), "", entries, entries[len(entries)-1].Event.Hash)
+	return entries[len(entries)-1].Event, ix.Write(context.Background(), Batch{Events: entries, Heads: map[string]Head{"": {Hash: entries[len(entries)-1].Event.Hash}}})
 }
 
 func BenchmarkInsert(b *testing.B) {
