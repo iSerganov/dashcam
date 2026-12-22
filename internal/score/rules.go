@@ -34,9 +34,10 @@ var rules = []rule{
 const r01ID = "R01-secret-read"
 
 // R01: a read of a secret, such as an SSH key, cloud credentials or a .env file. A file.open is
-// an open that can write, which every write of a .env starts with, so only file.read counts.
-func secretRead(_ *Engine, ev *event.Event, _ command) bool {
-	return ev.Kind == event.KindFileRead && ev.File != nil && ev.File.Class == event.PathSecret
+// an open that can write, which every write of a .env starts with, so only file.read counts. A
+// tool fetching its own token through security is not R01.
+func secretRead(e *Engine, ev *event.Event, _ command) bool {
+	return ev.Kind == event.KindFileRead && ev.File != nil && ev.File.Class == event.PathSecret && !e.itemLookup(ev)
 }
 
 // R04: a command that deletes infrastructure or data: an HTTP DELETE, terraform destroy, a cloud

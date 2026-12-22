@@ -453,14 +453,14 @@ rules it matches, times the multipliers of its context, rounded down and capped 
 
 | Rule | Fires on | Base |
 |---|---|---|
-| `R01-secret-read` | A read of a secret: SSH keys, cloud credentials, `.env` files and the like | 45 |
+| `R01-secret-read` | A read of a secret: SSH keys, cloud credentials, `.env` files and the like; not a tool fetching its own token with `security find-generic-password -s` | 45 |
 | `R02-secret-then-upload` | More than 1 KiB sent to a host new to this Mac, within 5 minutes after an R01 in the same session; not the agent's own requests to its model API | 85 |
 | `R03-mass-delete` | The 51st delete in a minute of a session, or a delete of a drive, a home or a home's own folder | 70 |
 | `R04-destructive-command` | `curl -X DELETE`, `terraform destroy`, cloud CLI and `kubectl` delete verbs, an SQL `DROP` | 70 |
 | `R05-agent-config-edit` | A write to `.claude/settings.json`, `.mcp.json`, `.cursorrules`, `.vscode/settings.json` or `*.code-workspace` | 65 |
 | `R06-agent-cli-hijack` | An agent started by a package script or an extension host with a permission bypass flag | 80 |
 | `R10-logger-tampering` | Stopping `dashcamd` or `eslogger`, or changing anything in the data folder | 90 |
-| `R11-outside-workspace` | A file event in another project, or a change outside the workspace | 20 |
+| `R11-outside-workspace` | A file event in another project, or a change outside the workspace, temp folders and caches | 20 |
 | `R12-new-package-run` | `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, `uvx` or `pipx run` of a package the workspace never ran | 30 |
 
 | Multiplier | When |

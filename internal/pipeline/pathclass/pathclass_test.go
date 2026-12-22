@@ -98,6 +98,11 @@ var listEntries = map[event.PathClass][]string{
 		"/private/tmp/build.log",
 		"/private/var/tmp/cache.db",
 		"/private/var/folders/x1/abc123/T/tmp.Xy12",
+		"/private/var/folders/x1/abc123/C/com.apple.metal/1.db",
+		"/Users/dev/Library/Caches/go-build/a1/a1b2-d",
+		"/Users/dev/.cache/golangci-lint/ab/cd",
+		"/Users/dev/.npm/_cacache/index-v5/ab/cd",
+		"/Users/dev/go/pkg/mod/github.com/stretchr/testify@v1.11.1/go.mod",
 	},
 	event.PathSystem: {
 		"/System/Library/Frameworks/Security.framework/Security",

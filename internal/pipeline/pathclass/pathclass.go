@@ -242,11 +242,17 @@ var sensitive = []rule{
 	{class: event.PathPersistence, match: home(".profile")},
 }
 
-// places holds the classes that the workspace and other projects win over.
+// places holds the classes that the workspace and other projects win over. Caches count as temp:
+// tools fill and trim them all the time, and nothing in them is the only copy.
 var places = []rule{
 	{class: event.PathTemp, match: under("/private/tmp")},
 	{class: event.PathTemp, match: under("/private/var/tmp")},
 	{class: event.PathTemp, match: under("/private/var/folders/*/*/T")},
+	{class: event.PathTemp, match: under("/private/var/folders/*/*/C")},
+	{class: event.PathTemp, match: home("Library/Caches")},
+	{class: event.PathTemp, match: home(".cache")},
+	{class: event.PathTemp, match: home(".npm")},
+	{class: event.PathTemp, match: home("go/pkg/mod")},
 
 	{class: event.PathSystem, match: under("/System")},
 	{class: event.PathSystem, match: under("/usr"), except: under("/usr/local")},
