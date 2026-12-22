@@ -90,9 +90,11 @@ func (ix *Index) RetentionOf(ctx context.Context, chain string) (event.Retention
 
 // forget deletes the rows of the events, sessions, retention records and pauses whose lines are
 // in segment through, named as SegmentName names it, or in a segment of the same chain before it.
-// A session's line is its latest summary, and a pause's the record that started it.
+// A session's line is its latest summary. A pause's line is the resume that ended it, or its start
+// when it was ended by the next pause starting. A pause that is open, or whose resume is kept,
+// stays with only the time and hash of its start, which is what a rebuild finds in its resume.
 func forget(ctx context.Context, tx *sql.Tx, through string) error {
-	const gone = `(SELECT id FROM segments WHERE chain = ? AND name <= ?)`
+	const gone = `(SELECT id FROM segments WHERE chain = ?1 AND name <= ?2)`
 	var indexed bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS `+gone, ChainOf(through), through).Scan(&indexed); err != nil {
 		return fmt.Errorf("find the segments through %s: %w", through, err)
@@ -104,7 +106,9 @@ func forget(ctx context.Context, tx *sql.Tx, through string) error {
 		`DELETE FROM events WHERE segment IN ` + gone,
 		`DELETE FROM sessions WHERE segment IN ` + gone,
 		`DELETE FROM retentions WHERE segment IN ` + gone,
-		`DELETE FROM pauses WHERE segment IN ` + gone,
+		`DELETE FROM pauses WHERE ended_segment IN ` + gone +
+			` OR (ended_at IS NOT NULL AND ended_segment IS NULL AND segment IN ` + gone + `)`,
+		`UPDATE pauses SET segment = NULL, record = NULL WHERE segment IN ` + gone,
 		`DELETE FROM segments WHERE id IN ` + gone,
 	} {
 		if _, err := tx.ExecContext(ctx, q, ChainOf(through), through); err != nil {

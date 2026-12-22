@@ -36,6 +36,11 @@ type PauseRecord struct {
 	// Requester is the process that asked for the pause or the resume, nil when the timer or a
 	// restart ended it.
 	Requester *Requester `json:"requester,omitempty"`
+	// Paused is the hash of the record that started the pause a resume ends, and Since that
+	// record's time; both are empty on a pause start. The index ends the pause the resume names,
+	// whatever the clock says, and still knows the pause once retention removed its start.
+	Paused string    `json:"paused,omitempty"`
+	Since  time.Time `json:"since,omitzero"`
 	// PrevHash and Hash must stay the last fields: package chain hashes the line up to them.
 	PrevHash string `json:"prev_hash"`
 	Hash     string `json:"hash"`

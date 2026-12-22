@@ -146,10 +146,12 @@ func (s *RebuildSuite) writeStore() {
 	for _, rec := range append(sessions, &updated) {
 		s.Require().NoError(w.Append(s.T().Context(), rec))
 	}
+	resumed := &event.PauseRecord{RecordType: event.RecordTypePause, Time: s.clock, Action: event.PauseStart, By: event.ByApp,
+		Requester: &event.Requester{UID: 501, PID: 812, Exe: "/Applications/Dashcam.app/Contents/MacOS/Dashcam"}}
+	s.Require().NoError(w.Append(s.T().Context(), resumed))
 	s.Require().NoError(w.Append(s.T().Context(),
-		&event.PauseRecord{RecordType: event.RecordTypePause, Time: s.clock, Action: event.PauseStart, By: event.ByApp,
-			Requester: &event.Requester{UID: 501, PID: 812, Exe: "/Applications/Dashcam.app/Contents/MacOS/Dashcam"}},
-		&event.PauseRecord{RecordType: event.RecordTypePause, Time: s.clock.Add(time.Minute), Action: event.PauseEnd, By: event.ByTimer},
+		&event.PauseRecord{RecordType: event.RecordTypePause, Time: s.clock.Add(time.Minute), Action: event.PauseEnd, By: event.ByTimer,
+			Paused: resumed.Hash, Since: resumed.Time},
 		&event.PauseRecord{RecordType: event.RecordTypePause, Time: s.clock.Add(2 * time.Minute), Action: event.PauseStart, By: event.ByCLI,
 			Requester: &event.Requester{PID: 4100, Exe: "/usr/local/bin/dashcam"}},
 	))

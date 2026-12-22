@@ -24,10 +24,11 @@ func (s *IndexSuite) TestPausesFindsThePausesThatOverlapTheWindow() {
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
+			ended := pauseRecord("sha256:ended", at(10, 0), event.ByApp)
 			s.writePauses(
-				pauseRecord("sha256:ended", at(10, 0), event.PauseStart, event.ByApp),
-				pauseRecord("sha256:resume", at(11, 0), event.PauseEnd, event.ByCLI),
-				pauseRecord("sha256:open", at(12, 0), event.PauseStart, event.ByCLI),
+				ended,
+				resumeRecord(ended, at(11, 0), event.ByCLI),
+				pauseRecord("sha256:open", at(12, 0), event.ByCLI),
 			)
 
 			pauses, err := s.ix.Pauses(s.T().Context(), c.from, c.to)
@@ -42,11 +43,11 @@ func (s *IndexSuite) TestPausesFindsThePausesThatOverlapTheWindow() {
 	}
 }
 
-func (s *IndexSuite) TestAResumeEndsTheLatestPauseBeforeIt() {
+func (s *IndexSuite) TestAResumeEndsThePauseItNames() {
 	const pauseHash, laterHash = "sha256:pause", "sha256:later"
-	pause := pauseRecord(pauseHash, ts, event.PauseStart, event.ByApp)
-	resume := pauseRecord("sha256:resume", ts.Add(time.Hour), event.PauseEnd, event.ByTimer)
-	later := pauseRecord(laterHash, ts.Add(2*time.Hour), event.PauseStart, event.ByCLI)
+	pause := pauseRecord(pauseHash, ts, event.ByApp)
+	resume := resumeRecord(pause, ts.Add(time.Hour), event.ByTimer)
+	later := pauseRecord(laterHash, ts.Add(2*time.Hour), event.ByCLI)
 	cases := []struct {
 		name     string
 		records  []*event.PauseRecord
@@ -63,52 +64,114 @@ func (s *IndexSuite) TestAResumeEndsTheLatestPauseBeforeIt() {
 			wantEnd: map[string]event.PausedBy{pauseHash: event.ByTimer},
 		},
 		{
+			name:    "resume dated before its pause, after the clock went back, still ends it",
+			records: []*event.PauseRecord{pause, resumeRecord(pause, ts.Add(-time.Second), event.ByCLI)},
+			wantEnd: map[string]event.PausedBy{pauseHash: event.ByCLI},
+		},
+		{
 			name: "resume read a second time leaves a later pause open", records: []*event.PauseRecord{pause, resume, later, resume},
 			wantOpen: laterHash, wantEnd: map[string]event.PausedBy{pauseHash: event.ByTimer, laterHash: ""},
 		},
 		{
-			name: "resume with no pause before it changes nothing", records: []*event.PauseRecord{resume, later},
-			wantOpen: laterHash, wantEnd: map[string]event.PausedBy{laterHash: ""},
+			name: "resume with no pause before it adds the pause it names, ended", records: []*event.PauseRecord{resume, later},
+			wantOpen: laterHash, wantEnd: map[string]event.PausedBy{pauseHash: event.ByTimer, laterHash: ""},
 		},
 		{
 			name: "pause read a second time adds no row", records: []*event.PauseRecord{pause, pause},
 			wantOpen: pauseHash, wantEnd: map[string]event.PausedBy{pauseHash: ""},
+		},
+		{
+			name: "pause starting while another is open ends that one", records: []*event.PauseRecord{pause, later},
+			wantOpen: laterHash, wantEnd: map[string]event.PausedBy{pauseHash: event.ByCLI, laterHash: ""},
+		},
+		{
+			name: "pause read a second time after a later one starts leaves the later open", records: []*event.PauseRecord{pause, later, pause},
+			wantOpen: laterHash, wantEnd: map[string]event.PausedBy{pauseHash: event.ByCLI, laterHash: ""},
 		},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			s.writePauses(c.records...)
 
-			open, ok, err := s.ix.OpenPause(s.T().Context())
-			s.Require().NoError(err)
-			gotOpen := ""
-			if ok {
-				gotOpen = open.Start.Hash
-			}
-			s.Equal(c.wantOpen, gotOpen)
-
-			pauses, err := s.ix.Pauses(s.T().Context(), ts.Add(-time.Hour), ts.Add(3*time.Hour))
-			s.Require().NoError(err)
-			ended := map[string]event.PausedBy{}
-			for _, p := range pauses {
-				ended[p.Start.Hash] = p.EndedBy
-				s.Equal(p.EndedBy == "", p.End.IsZero(), "a pause has an end time when it has what ended it")
-			}
-			s.Equal(c.wantEnd, ended)
+			s.assertPauses(c.wantOpen, c.wantEnd)
 		})
 	}
 }
 
-func (s *IndexSuite) TestARetentionRecordForgetsThePausesOfTheSegmentsItRemoved() {
-	removed := pauseRecord("sha256:removed", ts, event.PauseStart, event.ByApp)
-	kept := pauseRecord("sha256:kept", ts.Add(time.Hour), event.PauseStart, event.ByApp)
-	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Pauses: []PauseLine{
-		{Record: removed, Segment: firstSegment}, {Record: kept, Segment: secondSegment},
-	}}))
+// assertPauses checks the hash of the open pause, "" for none, and what ended each pause, by the
+// hash of its start.
+func (s *IndexSuite) assertPauses(wantOpen string, wantEnd map[string]event.PausedBy) {
+	open, ok, err := s.ix.OpenPause(s.T().Context())
+	s.Require().NoError(err)
+	gotOpen := ""
+	if ok {
+		gotOpen = open.Start.Hash
+	}
+	s.Equal(wantOpen, gotOpen)
 
-	s.writeRetentionThrough(firstSegment)
+	pauses, err := s.ix.Pauses(s.T().Context(), ts.Add(-time.Hour), ts.Add(3*time.Hour))
+	s.Require().NoError(err)
+	ended := map[string]event.PausedBy{}
+	for _, p := range pauses {
+		ended[p.Start.Hash] = p.EndedBy
+		s.Equal(p.EndedBy == "", p.End.IsZero(), "a pause has an end time when it has what ended it")
+	}
+	s.Equal(wantEnd, ended)
+}
 
-	s.Equal([]string{"sha256:kept"}, s.column("SELECT hash FROM pauses"))
+func (s *IndexSuite) TestARetentionRecordForgetsThePausesWhoseResumeItRemoved() {
+	pause := pauseRecord("sha256:pause", ts, event.ByApp)
+	resume := resumeRecord(pause, ts.Add(time.Hour), event.ByTimer)
+	later := pauseRecord("sha256:later", ts.Add(2*time.Hour), event.ByCLI)
+	startOnly := event.PauseRecord{RecordType: event.RecordTypePause, Time: ts, Action: event.PauseStart, Hash: pause.Hash}
+	cases := []struct {
+		name string
+		// together writes the pause lines and the retention record in one batch.
+		together bool
+		lines    []PauseLine
+		want     []Pause
+	}{
+		{
+			name:  "pause started and resumed in removed segments is forgotten",
+			lines: []PauseLine{{Record: pause, Segment: firstSegment}, {Record: resume, Segment: firstSegment}},
+			want:  []Pause{},
+		},
+		{
+			name: "pause in the same batch as the retention record that removed it is forgotten", together: true,
+			lines: []PauseLine{{Record: pause, Segment: firstSegment}, {Record: resume, Segment: firstSegment}},
+			want:  []Pause{},
+		},
+		{
+			name:  "pause whose resume is kept keeps the time and hash of its start",
+			lines: []PauseLine{{Record: pause, Segment: firstSegment}, {Record: resume, Segment: secondSegment}},
+			want:  []Pause{{Start: startOnly, End: resume.Time, EndedBy: event.ByTimer}},
+		},
+		{
+			name:  "open pause whose start is removed stays open",
+			lines: []PauseLine{{Record: pause, Segment: firstSegment}},
+			want:  []Pause{{Start: startOnly}},
+		},
+		{
+			name:  "pause ended by the next one starting is forgotten with its start",
+			lines: []PauseLine{{Record: pause, Segment: firstSegment}, {Record: later, Segment: secondSegment}},
+			want:  []Pause{{Start: *later}},
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			if c.together {
+				s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Pauses: c.lines, Retentions: []RetentionLine{retentionThrough(firstSegment)}}))
+			} else {
+				s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Pauses: c.lines}))
+				s.writeRetentionThrough(firstSegment)
+			}
+
+			pauses, err := s.ix.Pauses(s.T().Context(), ts.Add(-time.Hour), ts.Add(3*time.Hour))
+			s.Require().NoError(err)
+			s.Equal(c.want, append([]Pause{}, pauses...))
+			s.NotContains(s.column("SELECT name FROM segments"), firstSegment)
+		})
+	}
 }
 
 // writePauses writes each record in a batch of its own, all into the first segment.
@@ -118,6 +181,13 @@ func (s *IndexSuite) writePauses(records ...*event.PauseRecord) {
 	}
 }
 
-func pauseRecord(hash string, at time.Time, action event.PauseAction, by event.PausedBy) *event.PauseRecord {
-	return &event.PauseRecord{RecordType: event.RecordTypePause, Time: at, Action: action, By: by, Hash: hash}
+func pauseRecord(hash string, at time.Time, by event.PausedBy) *event.PauseRecord {
+	return &event.PauseRecord{RecordType: event.RecordTypePause, Time: at, Action: event.PauseStart, By: by, Hash: hash}
+}
+
+func resumeRecord(pause *event.PauseRecord, at time.Time, by event.PausedBy) *event.PauseRecord {
+	return &event.PauseRecord{
+		RecordType: event.RecordTypePause, Time: at, Action: event.PauseEnd, By: by,
+		Paused: pause.Hash, Since: pause.Time, Hash: "sha256:resume-" + pause.Hash,
+	}
 }

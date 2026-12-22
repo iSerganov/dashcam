@@ -212,9 +212,10 @@ type Batch struct {
 // head without the records before it. A session record replaces any earlier one of the same
 // session, the later of two in b winning. A retention record forgets what its segments held:
 // Write deletes the rows of the lines in the segments it removed, as a rebuild from the kept
-// segments would not find them. A pause record starts a pause, or ends the latest one. Writing a
-// session, retention or pause record again changes nothing, as when catching the index up reads it
-// a second time.
+// segments would not find them. A pause record starts a pause, or ends the one it names. Every record
+// goes in before the retention records, which in a batch come after the lines they removed. Writing
+// a session, retention or pause record again changes nothing, as when catching the index up reads
+// it a second time.
 func (ix *Index) Write(ctx context.Context, b Batch) error {
 	return ix.inTx(ctx, func(tx *sql.Tx) error {
 		if err := insertEvents(ctx, tx, b.Events); err != nil {
@@ -225,13 +226,13 @@ func (ix *Index) Write(ctx context.Context, b Batch) error {
 				return err
 			}
 		}
-		for _, r := range b.Retentions {
-			if err := insertRetention(ctx, tx, r); err != nil {
+		for _, p := range b.Pauses {
+			if err := insertPause(ctx, tx, p); err != nil {
 				return err
 			}
 		}
-		for _, p := range b.Pauses {
-			if err := insertPause(ctx, tx, p); err != nil {
+		for _, r := range b.Retentions {
+			if err := insertRetention(ctx, tx, r); err != nil {
 				return err
 			}
 		}
