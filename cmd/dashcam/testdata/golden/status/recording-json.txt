@@ -7,6 +7,7 @@
   "disk_bytes": 114391,
   "chain_head": "sha256:b1f93201ee0ff9dc30e301d7ebb851ad4b31a4cad5d8de933537740cadcdd8ff",
   "latest_retention": null,
+  "retention_settings": "INFO 24 hours, LOW 24 hours, MEDIUM 7 days, HIGH 14 days, CRITICAL and sessions 14 days, within 2.5 GiB",
   "recording": {
     "state": "recording",
     "dashcamd": {

@@ -40,7 +40,10 @@ type statusView struct {
 	ChainHead string                 `json:"chain_head,omitempty"`
 	Retention *event.RetentionRecord `json:"latest_retention"`
 	Notices   []string               `json:"notices,omitempty"`
-	Recording recordingView          `json:"recording"`
+	// Settings and Warning come from the retention dashcamd applies, or the default.
+	Settings  string        `json:"retention_settings"`
+	Warning   string        `json:"warning,omitempty"`
+	Recording recordingView `json:"recording"`
 }
 
 func (a *app) status(ctx context.Context, format output) (err error) {
@@ -61,10 +64,11 @@ func (a *app) status(ctx context.Context, format output) (err error) {
 	if err != nil {
 		return err
 	}
+	settings := a.storeRetention()
 	v := statusView{
 		DataDir: a.dataDir, Events: st.Events, Sessions: st.Sessions, Oldest: st.Oldest, Newest: st.Newest,
 		DiskBytes: disk, ChainHead: st.Head, Retention: latest, Notices: a.sizeCapNotices(cuts),
-		Recording: a.recording(),
+		Settings: settings.String(), Warning: settings.Warning(), Recording: a.recording(),
 	}
 	if st.Observed != st.Events {
 		v.Observed = st.Observed
@@ -102,10 +106,14 @@ func (a *app) statusFields(v statusView) []field {
 		{"Sessions", []string{thousands(v.Sessions)}},
 		{"Disk use", []string{byteSize(v.DiskBytes)}},
 		{"Chain head", []string{orDash(v.ChainHead)}},
+		{"Retention", []string{v.Settings}},
 		{"Last retention", []string{retention}},
 	}
 	if len(v.Notices) > 0 {
 		fields = append(fields, field{"Notice", v.Notices})
+	}
+	if v.Warning != "" {
+		fields = append(fields, field{"Warning", []string{v.Warning}})
 	}
 	return append(fields, a.recordingFields(v.Recording)...)
 }

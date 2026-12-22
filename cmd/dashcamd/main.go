@@ -20,6 +20,7 @@ import (
 
 	"github.com/mattn/go-isatty"
 
+	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/termcolor"
 )
@@ -75,7 +76,10 @@ func start(args []string) int {
 		now:       time.Now,
 		host:      host,
 	}
-	logger.InfoContext(ctx, "dashcamd started", "pid", os.Getpid())
+	logger.InfoContext(ctx, "dashcamd started", "pid", os.Getpid(), "retention", cfg.retention.String())
+	if warning := cfg.retention.Warning(); warning != "" {
+		logger.WarnContext(ctx, warning)
+	}
 	if err := r.run(ctx); err != nil {
 		logger.ErrorContext(ctx, "dashcamd stopped", "err", err)
 		return 1
@@ -100,12 +104,13 @@ func parseFlags(args []string) (config, error) {
 	fs.StringVar(&cfg.nettop, "nettop", "", "nettop binary to run on macOS (default /usr/bin/nettop)")
 	fs.BoolVar(&cfg.noNetwork, "no-network", false, "do not record network flows")
 	agents := fs.String("agents", strings.Join(defaultAgents, ","), "comma-separated command names of the agents to record")
-	days := fs.Int("retention-days", 14, "days to keep HIGH and CRITICAL events and the sessions; no level is kept longer")
-	fs.Func("retention-size", "most disk space the store may use, such as 500MiB (default 2560MiB, 2.5 GiB)", func(v string) error {
+	days := fs.Int("retention-days", 14, "days to keep CRITICAL events and the sessions; no level is kept longer")
+	fs.Func("retention-size", "most disk space the store may use, such as 500MiB or 2.5GiB (default 2.5GiB)", func(v string) error {
 		size, err := parseSize(v)
 		cfg.retention.MaxBytes = size
 		return err
 	})
+	levelFlags(fs, &cfg.retention)
 	if err := fs.Parse(args); err != nil {
 		return config{}, err
 	}
@@ -113,6 +118,9 @@ func parseFlags(args []string) (config, error) {
 		return config{}, fmt.Errorf("--retention-days must be positive, not %d", *days)
 	}
 	cfg.retention.MaxAge = time.Duration(*days) * 24 * time.Hour
+	if err := checkLevelFlags(fs, cfg.retention); err != nil {
+		return config{}, err
+	}
 	for name := range strings.SplitSeq(*agents, ",") {
 		if name = strings.TrimSpace(name); name != "" {
 			cfg.agents = append(cfg.agents, name)
@@ -124,12 +132,71 @@ func parseFlags(args []string) (config, error) {
 	return cfg, nil
 }
 
+// levelFlags adds a --retention-<level> flag for each level below CRITICAL, which sets its period
+// in r.
+func levelFlags(fs *flag.FlagSet, r *store.Retention) {
+	for level := range r.LevelAge {
+		name := event.Level(level).String()
+		usage := fmt.Sprintf("how long to keep %s events, in whole hours or days such as 36h or 7d (default %s)",
+			name, periodFlag(r.LevelAge[level]))
+		fs.Func(levelFlag(event.Level(level)), usage, func(v string) error {
+			period, err := parsePeriod(v)
+			r.LevelAge[level] = period
+			return err
+		})
+	}
+}
+
+func levelFlag(level event.Level) string {
+	return "retention-" + strings.ToLower(level.String())
+}
+
+// checkLevelFlags refuses a level flag set longer than --retention-days: that level's events would
+// outlive the session records that describe them. A level left at its default is kept no longer
+// than --retention-days instead.
+func checkLevelFlags(fs *flag.FlagSet, r store.Retention) error {
+	var err error
+	fs.Visit(func(f *flag.Flag) {
+		for level, period := range r.LevelAge {
+			if f.Name == levelFlag(event.Level(level)) && period > r.MaxAge && err == nil {
+				err = fmt.Errorf("--%s %s keeps %s events longer than --retention-days %d keeps the sessions they belong to",
+					f.Name, periodFlag(period), event.Level(level), int(r.MaxAge.Hours()/24))
+			}
+		}
+	})
+	return err
+}
+
+// parsePeriod reads a positive whole number of hours or days, such as 36h or 7d.
+func parsePeriod(s string) (time.Duration, error) {
+	unit := time.Hour
+	num, ok := strings.CutSuffix(s, "h")
+	if !ok {
+		num, ok = strings.CutSuffix(s, "d")
+		unit = 24 * time.Hour
+	}
+	n, err := strconv.ParseInt(num, 10, 64)
+	if !ok || err != nil || n <= 0 || n > int64(math.MaxInt64/unit) {
+		return 0, fmt.Errorf("period %q: want a positive whole number of hours or days, such as 36h or 7d", s)
+	}
+	return time.Duration(n) * unit, nil
+}
+
+// periodFlag writes d as parsePeriod reads it, in days when it is more than one.
+func periodFlag(d time.Duration) string {
+	if d%(24*time.Hour) == 0 && d > 24*time.Hour {
+		return strconv.FormatInt(int64(d/(24*time.Hour)), 10) + "d"
+	}
+	return strconv.FormatInt(int64(d/time.Hour), 10) + "h"
+}
+
 var sizeUnits = []struct {
 	suffix string
 	shift  uint
 }{{"KiB", 10}, {"MiB", 20}, {"GiB", 30}, {"TiB", 40}}
 
-// parseSize reads a byte count with an optional binary unit, such as 20GiB.
+// parseSize reads a byte count with an optional binary unit, such as 500MiB or 2.5GiB. A part of a
+// byte is dropped.
 func parseSize(s string) (int64, error) {
 	num, shift := s, uint(0)
 	for _, u := range sizeUnits {
@@ -138,9 +205,16 @@ func parseSize(s string) (int64, error) {
 			break
 		}
 	}
-	n, err := strconv.ParseInt(num, 10, 64)
-	if err != nil || n <= 0 || n > math.MaxInt64>>shift {
-		return 0, fmt.Errorf("size %q: want a positive whole number of bytes, KiB, MiB, GiB or TiB", s)
+	whole, frac, _ := strings.Cut(num, ".")
+	n, err := strconv.ParseFloat(num, 64)
+	bytes := math.Ldexp(n, int(shift))
+	if err != nil || !digits(whole) || !digits(frac) || bytes < 1 || bytes >= math.MaxInt64 {
+		return 0, fmt.Errorf("size %q: want a positive number of bytes, KiB, MiB, GiB or TiB, such as 2.5GiB", s)
 	}
-	return n << shift, nil
+	return int64(bytes), nil
+}
+
+// digits reports whether s holds only the digits 0 to 9.
+func digits(s string) bool {
+	return strings.Trim(s, "0123456789") == ""
 }
