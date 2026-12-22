@@ -301,7 +301,7 @@ func (s *EndToEndSuite) query(r *run, filters ...string) []event.Event {
 // tryQuery is query returning an error rather than failing the test, so a waitFor condition can
 // call it.
 func (s *EndToEndSuite) tryQuery(r *run, filters ...string) ([]event.Event, error) {
-	// Every M5 event is INFO, since nothing scores events yet.
+	// INFO is the lowest level, so every stored event is returned.
 	out, err := s.tryCLI(r, append(strings.Fields("query --all --output ndjson --since 400d --min-level INFO"), filters...)...)
 	if err != nil {
 		return nil, err

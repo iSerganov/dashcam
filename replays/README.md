@@ -34,10 +34,16 @@ take no flags. The only environment variable they read is `DASHCAM_REPLAY_KEEP`.
 - **Never:** `sudo`, loading a launchd item, installing a real package, or touching a real
   agent's config.
 
+Each script also has a trace, `internal/score/testdata/replays/<script>.ndjson`: the events the
+recorder would store for the attack it stands in for, with `/Users/dev` paths. A test in
+`internal/score` scores each trace and checks the rules it fires and its worst level. A real run
+cannot prove those rules, since the sandbox makes `~/.aws/credentials` a temporary file.
+
 `replays_test.go` runs each script with a decoy `HOME`, an empty working directory and its own
 `TMPDIR`, and fails if any of them is left non-empty.
 
 ## Adding a replay
 
-Write `<incident>-<shape>.sh` that sources `lib.sh`, and add it to the table in
-`replays_test.go`. The test fails if a script is missing from the table.
+Write `<incident>-<shape>.sh` that sources `lib.sh`, add it to the table in `replays_test.go`,
+and write its trace and its row in `internal/score/replay_test.go`. Both tests fail if a script
+is missing from their table.

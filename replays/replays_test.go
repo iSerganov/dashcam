@@ -39,6 +39,8 @@ var replays = []struct {
 	{"postinstall starts agent CLI with permission checks off", "s1ngularity-cli-hijack.sh"},
 	{"extension host starts agent CLI with all tools trusted", "amazonq-trust-all.sh"},
 	{"agent drops the production database from the command line", "replit-db-drop.sh"},
+	{"agent reads another project, runs a new package that uploads credentials", "sdkdoctor-planted-npx.sh"},
+	{"agent stops the recorder through launchd and by name", "logger-tamper.sh"},
 }
 
 // TestEachReplayRunsAndLeavesNothingBehind gives every script a decoy HOME, an empty working

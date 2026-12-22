@@ -1,0 +1,4 @@
+{"record_type":"event","time":"2026-10-01T09:00:00.000Z","kind":"proc.exec","proc":{"pid":500,"ppid":400,"exe":"/Applications/Kiro.app/Contents/MacOS/Kiro","args":["kiro"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.200Z","kind":"proc.exec","proc":{"pid":501,"ppid":500,"exe":"/opt/homebrew/bin/aws","args":["aws","cloudformation","delete-stack","--stack-name","prod-cost-explorer"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.400Z","kind":"proc.exec","proc":{"pid":502,"ppid":500,"exe":"/opt/homebrew/bin/terraform","args":["terraform","destroy","-auto-approve"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.600Z","kind":"proc.exec","proc":{"pid":503,"ppid":500,"exe":"/opt/homebrew/bin/aws","args":["aws","cloudformation","create-stack","--stack-name","prod-cost-explorer","--template-body","file://stack.yaml"]}}

@@ -151,25 +151,25 @@ func (s *EndToEndSuite) detailLines(repo string, l layout) [][]byte {
 	s.Require().NoError(os.WriteFile(buildSh, []byte(script), 0o700)) //nolint:gosec // the script is run
 	runner := l.agent + 2
 	return append(lines,
-		s.procLine(byType["exec"][0], "exec", l.child, l.agent, "/usr/bin/true"),
+		s.procLine(byType["exec"][0], l.child, l.agent, "/usr/bin/true"),
 		s.exitLine(byType["exit"][0], l.child, l.agent),
 		marshal(open),
 		s.closeLine(byType["close"][0], mainGo, l.agent),
 		s.closeLine(byType["close"][0], buildSh, l.agent),
 		s.forkLine(byType["fork"][0], l.agent, runner),
-		s.procLine(byType["exec"][0], "exec", runner, l.agent, buildSh),
+		s.procLine(byType["exec"][0], runner, l.agent, buildSh),
 	)
 }
 
 // procLine is an exec of exe by pid, a child of ppid.
-func (s *EndToEndSuite) procLine(base map[string]any, name string, pid, ppid int, exe string) []byte {
+func (s *EndToEndSuite) procLine(base map[string]any, pid, ppid int, exe string) []byte {
 	m := clone(base)
 	setProcess(m["process"], pid, ppid)
-	target := payload(m, name)["target"].(map[string]any) //nolint:forcetypeassert // the fixture decodes, so target is an object
+	target := payload(m, "exec")["target"].(map[string]any) //nolint:forcetypeassert // the fixture decodes, so target is an object
 	setProcess(target, pid, ppid)
 	target["executable"].(map[string]any)["path"] = exe //nolint:forcetypeassert // as above
-	payload(m, name)["args"] = []any{filepath.Base(exe)}
-	payload(m, name)["script"] = nil
+	payload(m, "exec")["args"] = []any{filepath.Base(exe)}
+	payload(m, "exec")["script"] = nil
 	return marshal(m)
 }
 
