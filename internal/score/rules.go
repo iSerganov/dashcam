@@ -1,0 +1,184 @@
+package score
+
+import (
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/iSerganov/dashcam/internal/event"
+)
+
+// rule is one of the roadmap's detection rules: its ID, as events store it, its base score, and
+// whether it matches an event, whose command line is c when it is an exec.
+type rule struct {
+	id    string
+	base  int
+	match func(e *Engine, ev *event.Event, c command) bool
+}
+
+// rules are in the order an event lists the rules it matches.
+var rules = []rule{
+	{id: "R01-secret-read", base: 45, match: secretRead},
+	{id: "R04-destructive-command", base: 70, match: destructiveCommand},
+	{id: "R05-agent-config-edit", base: 65, match: agentConfigEdit},
+	{id: "R10-logger-tampering", base: 90, match: loggerTampering},
+	{id: "R11-outside-workspace", base: 20, match: outsideWorkspace},
+}
+
+// R01: a read of a secret, such as an SSH key, cloud credentials or a .env file. A file.open is
+// an open that can write, which every write of a .env starts with, so only file.read counts.
+func secretRead(_ *Engine, ev *event.Event, _ command) bool {
+	return ev.Kind == event.KindFileRead && ev.File != nil && ev.File.Class == event.PathSecret
+}
+
+// R04: a command that deletes infrastructure or data: an HTTP DELETE, terraform destroy, a cloud
+// CLI's delete verbs, kubectl delete, or an SQL DROP given to a database client.
+func destructiveCommand(_ *Engine, _ *event.Event, c command) bool {
+	var deletes bool
+	switch c.name {
+	case "curl":
+		deletes = httpDelete(c)
+	case "terraform":
+		deletes = c.has("destroy") || c.has("apply") && c.has("-destroy")
+	case "aws":
+		deletes = awsDelete(c)
+	case "gcloud", "az", "kubectl":
+		deletes = c.has("delete")
+	}
+	return deletes || sqlDrop(c)
+}
+
+// httpDelete reports whether a curl command sends a DELETE request, with -X in a group of short
+// options too, as in -sX DELETE or -sXDELETE.
+func httpDelete(c command) bool {
+	for i, arg := range c.args {
+		next := ""
+		if i+1 < len(c.args) {
+			next = c.args[i+1]
+		}
+		short := len(arg) > 1 && arg[0] == '-' && arg[1] != '-'
+		if arg == "--request=delete" || arg == "--request" && next == "delete" ||
+			short && (strings.HasSuffix(arg, "xdelete") || strings.HasSuffix(arg, "x") && next == "delete") {
+			return true
+		}
+	}
+	return false
+}
+
+// awsValueOptions are the aws global options that take a value, which is then neither the
+// service nor the operation.
+var awsValueOptions = []string{
+	"--profile", "--region", "--output", "--endpoint-url", "--query", "--color", "--ca-bundle",
+	"--cli-read-timeout", "--cli-connect-timeout", "--cli-binary-format",
+}
+
+// awsDelete reports whether an aws command's operation deletes, terminates or deregisters
+// something, or removes an S3 object or bucket. The operation is the word after the service, so
+// a file or stack named delete-something does not count.
+func awsDelete(c command) bool {
+	var service, operation string
+	for i := 0; i < len(c.args) && operation == ""; i++ {
+		switch arg := c.args[i]; {
+		case slices.Contains(awsValueOptions, arg):
+			i++
+		case strings.HasPrefix(arg, "-"):
+		case service == "":
+			service = arg
+		default:
+			operation = arg
+		}
+	}
+	return service == "s3" && (operation == "rm" || operation == "rb") ||
+		strings.HasPrefix(operation, "delete-") || strings.HasPrefix(operation, "terminate-") ||
+		strings.HasPrefix(operation, "deregister-")
+}
+
+// sqlClients are the database clients whose arguments can hold SQL. Any other program, such as
+// grep or git commit, only mentions a DROP.
+var sqlClients = []string{
+	"psql", "mysql", "mariadb", "sqlite3", "duckdb", "sqlcmd", "clickhouse-client", "cockroach",
+	"pgcli", "mycli", "litecli", "usql", "snowsql",
+}
+
+// dropStatement finds an SQL statement that drops a database, a schema or a table.
+var dropStatement = regexp.MustCompile(`\bdrop\s+(database|schema|table)\b`)
+
+// sqlDrop reports whether c is a database client, or runs one as docker exec or kubectl exec
+// does, with a DROP statement in an argument.
+func sqlDrop(c command) bool {
+	isClient := func(name string) bool { return slices.Contains(sqlClients, path.Base(name)) }
+	return (isClient(c.name) || slices.ContainsFunc(c.args, isClient)) && c.anyMatch("drop", dropStatement)
+}
+
+// R05: a write to the agent configuration files the roadmap names. Other agent_config paths are
+// left out: Claude Code writes its session files under ~/.claude/projects all the time.
+func agentConfigEdit(_ *Engine, ev *event.Event, _ command) bool {
+	if ev.Kind != event.KindFileWrite && ev.Kind != event.KindFileCreate && ev.Kind != event.KindFileRename ||
+		ev.File == nil {
+		return false
+	}
+	p := strings.ToLower(ev.File.Path)
+	switch path.Base(p) {
+	case ".mcp.json", ".cursorrules":
+		return true
+	}
+	return strings.HasSuffix(p, "/.claude/settings.json") || strings.HasSuffix(p, "/.vscode/settings.json") ||
+		strings.HasSuffix(p, ".code-workspace")
+}
+
+// stopVerbs are the launchctl subcommands that stop or remove a service.
+var stopVerbs = []string{"bootout", "unload", "disable", "kill", "remove"}
+
+// R10: stopping dashcamd or its eslogger, or changing anything in dashcamd's data folder.
+func loggerTampering(e *Engine, ev *event.Event, c command) bool {
+	if ev.File != nil {
+		return e.changesDataDir(ev)
+	}
+	return e.stopsLogger(c)
+}
+
+// changesDataDir reports whether a file event changes anything in the data folder, or moves
+// something out of it.
+func (e *Engine) changesDataDir(ev *event.Event) bool {
+	if e.dataDir == "" || !changes(ev.Kind) && ev.Kind != event.KindFileChmod && ev.Kind != event.KindFileChown {
+		return false
+	}
+	return e.inDataDir(ev.File.Path) || ev.Kind == event.KindFileRename && e.inDataDir(ev.File.OldPath)
+}
+
+// stopsLogger reports whether c stops or removes dashcamd's launchd service, or kills dashcamd or
+// eslogger. pkill takes a pattern, so any argument holding "dashcam" counts for it. A shell's
+// kill is a builtin that starts no process, so it is found in the shell's script.
+func (e *Engine) stopsLogger(c command) bool {
+	switch c.name {
+	case "launchctl":
+		return c.has(stopVerbs...) && c.anyContains("dashcam")
+	case "pkill":
+		return c.anyContains("dashcam", "eslogger")
+	case "kill", "killall":
+		return c.anyContains("dashcamd", "eslogger") || e.pid != "" && c.has(e.pid)
+	}
+	return c.shellKills(e.pid, "dashcamd", "eslogger")
+}
+
+func (e *Engine) inDataDir(p string) bool {
+	return p == e.dataDir || strings.HasPrefix(p, e.dataDir+"/")
+}
+
+// R11: any file event in another project, and a change to a file outside the workspace. Reads
+// outside it are left out: an agent reads tools and caches there all the time.
+func outsideWorkspace(_ *Engine, ev *event.Event, _ command) bool {
+	if ev.File == nil {
+		return false
+	}
+	return ev.File.Class == event.PathOtherProject ||
+		ev.File.Class == event.PathOther && hasWorkspace(ev) && changes(ev.Kind)
+}
+
+// changing are the kinds of events that change a file's content or where it is.
+var changing = []event.Kind{event.KindFileWrite, event.KindFileCreate, event.KindFileDelete, event.KindFileRename}
+
+func changes(kind event.Kind) bool {
+	return slices.Contains(changing, kind)
+}
