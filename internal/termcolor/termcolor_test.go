@@ -1,6 +1,7 @@
 package termcolor
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -50,6 +51,37 @@ func (s *TermcolorSuite) TestPaint() {
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			s.Equal(c.want, Paint(c.text, c.color, c.on))
+		})
+	}
+}
+
+func (s *TermcolorSuite) TestIsTerminal() {
+	pipeReader, pipeWriter, err := os.Pipe()
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = pipeReader.Close(); _ = pipeWriter.Close() })
+	devNull, err := os.Open(os.DevNull)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = devNull.Close() })
+	regular, err := os.Create(s.T().TempDir() + "/out")
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = regular.Close() })
+	closed, err := os.Open(os.DevNull)
+	s.Require().NoError(err)
+	s.Require().NoError(closed.Close())
+
+	cases := []struct {
+		name string
+		file *os.File
+		want bool
+	}{
+		{name: "pipe is not a terminal", file: pipeWriter},
+		{name: "regular file is not a terminal", file: regular},
+		{name: "character device is a terminal", file: devNull, want: true},
+		{name: "closed file is not a terminal", file: closed},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, IsTerminal(c.file))
 		})
 	}
 }

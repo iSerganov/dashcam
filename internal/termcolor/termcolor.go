@@ -1,6 +1,8 @@
 // Package termcolor paints text for a terminal in Dashcam's palette.
 package termcolor
 
+import "os"
+
 const reset = "\x1b[0m"
 
 // The palette, in ANSI 256-colour codes. The tones are soft enough to read on dark and light
@@ -32,4 +34,11 @@ func Paint(text, color string, on bool) string {
 		return text
 	}
 	return color + text + reset
+}
+
+// IsTerminal reports whether f is a character device, which is what a terminal is. /dev/null is
+// one too, so output sent there still counts as a terminal.
+func IsTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }

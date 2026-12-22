@@ -10,7 +10,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 
 	"github.com/iSerganov/dashcam/internal/store"
@@ -60,7 +59,7 @@ func processEnv() env {
 		now:       time.Now,
 		loc:       time.Local, //nolint:gosmopolitan // tables show times in the viewer's own zone on purpose
 		home:      home,
-		color:     termcolor.Enabled(isatty.IsTerminal(os.Stdout.Fd()), os.Getenv),
+		color:     termcolor.Enabled(termcolor.IsTerminal(os.Stdout), os.Getenv),
 		batch:     2000,
 		retention: store.DefaultRetention,
 		poll:      time.Second,
