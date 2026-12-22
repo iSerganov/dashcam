@@ -71,6 +71,27 @@ func (s *GoldenSuite) TestSessionRecordsRoundTrip() {
 	}
 }
 
+func (s *GoldenSuite) TestPauseRecordsRoundTrip() {
+	cases := []struct {
+		name string
+		file string
+	}{
+		{"pause from the app until a set time keeps who asked", "pause_by_app.json"},
+		{"pause from the CLI run with sudo keeps uid 0", "pause_by_cli_as_root.json"},
+		{"resume at restart has no requester", "resume_by_restart.json"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			raw := s.readGolden(c.file)
+			var rec PauseRecord
+			s.decodeStrict(raw, &rec)
+
+			s.Equal(RecordTypePause, rec.RecordType)
+			s.reencodesTo(raw, rec)
+		})
+	}
+}
+
 func (s *GoldenSuite) readGolden(name string) []byte {
 	raw, err := fs.ReadFile(os.DirFS(filepath.Join("testdata", "golden")), name)
 	s.Require().NoError(err)
