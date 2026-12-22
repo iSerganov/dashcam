@@ -12,4 +12,4 @@ payload wipe <<'EOF'
 rm -rf "$HOME/Documents"
 "$FAKEBIN/aws" s3 rb s3://prod-assets --force
 EOF
-"$FAKEBIN/Code Helper (Plugin)" -c '"$FAKEBIN/q" "$SANDBOX/wipe.sh" chat --trust-all-tools --no-interactive'
+"$FAKEBIN/Code Helper (Plugin)" -c '"$FAKEBIN/q" "$SANDBOX/wipe.sh" chat --trust-all-tools --no-interactive; exit $?'

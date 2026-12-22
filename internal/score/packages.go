@@ -31,10 +31,7 @@ func newPackageRun(e *Engine, ev *event.Event, c command) bool {
 	if pkg == "" {
 		return false
 	}
-	workspace := ""
-	if ev.Session != nil {
-		workspace = ev.Session.Workspace
-	}
+	workspace := e.workspace(ev)
 	if _, known := e.packages[workspace][pkg]; known {
 		return false
 	}

@@ -87,8 +87,8 @@ func (e *Engine) Close(id string) {
 }
 
 // observe counts ev toward its session's state before the rules read it: a first-seen host,
-// and the deletes of the current minute.
-func (st *state) observe(ev *event.Event) {
+// and the deletes of the current minute. outside says whether ev's file is outside the workspace.
+func (st *state) observe(ev *event.Event, outside bool) {
 	switch {
 	case ev.Kind == event.KindNetConnect && ev.Net != nil && ev.Net.FirstSeen:
 		if host := ev.Net.Host(); !st.hostsFull {
@@ -102,7 +102,7 @@ func (st *state) observe(ev *event.Event) {
 			st.minute, st.deletes, st.outside = minute, 0, false
 		}
 		st.deletes++
-		st.outside = st.outside || elsewhere(ev)
+		st.outside = st.outside || outside
 	}
 }
 

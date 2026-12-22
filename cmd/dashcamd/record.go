@@ -91,7 +91,10 @@ type recorder struct {
 }
 
 func (r *recorder) run(ctx context.Context) (err error) {
-	r.scorer, err = score.New(score.Config{DataDir: r.cfg.dataDir, PID: os.Getpid()})
+	r.scorer, err = score.New(score.Config{
+		DataDir: r.cfg.dataDir, PID: os.Getpid(),
+		Workspace: func(id string) string { return r.sessions.Workspace(id) },
+	})
 	if err != nil {
 		return err
 	}

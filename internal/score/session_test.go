@@ -350,3 +350,37 @@ func renamedExe(ev *event.Event, exe string) *event.Event {
 	ev.Proc.Exe = exe
 	return ev
 }
+
+func (s *ScoreSuite) TestTheWorkspaceComesFromConfigWhenTheEventNamesNone() {
+	cases := []struct {
+		name      string
+		known     string
+		ev        *event.Event
+		wantRules []string
+		wantScore int
+	}{
+		{
+			name: "a change outside a workspace Config knows is R11 at 26", known: workspace,
+			ev: fileEvent(event.KindFileWrite, "/Users/dev/notes.txt", event.PathOther), wantRules: []string{r11}, wantScore: 26,
+		},
+		{
+			name: "a drive deleted outside it is R03 at 91", known: workspace,
+			ev: fileEvent(event.KindFileDelete, "/Volumes/D", event.PathOther), wantRules: []string{r03, r11}, wantScore: 91,
+		},
+		{name: "with no workspace known yet a change is left out", ev: fileEvent(event.KindFileWrite, "/Users/dev/notes.txt", event.PathOther)},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			e, err := New(Config{Workspace: func(id string) string {
+				s.Equal("s_1", id)
+				return c.known
+			}})
+			s.Require().NoError(err)
+			ev := withoutWorkspace(c.ev)
+			e.Score(ev)
+
+			s.Equal(c.wantRules, ev.Rules)
+			s.Equal(c.wantScore, ev.Score)
+		})
+	}
+}
