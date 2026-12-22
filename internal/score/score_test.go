@@ -1,6 +1,8 @@
 package score
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -33,7 +35,8 @@ func (s *ScoreSuite) TestEachRuleScoresTheEventsItMatches() {
 		wantScore int
 	}{
 		{"reading AWS credentials is R01 at 67, the worked example", fileEvent(event.KindFileRead, "/Users/dev/.aws/credentials", event.PathSecret), []string{r01}, 67},
-		{"opening an SSH key is R01", fileEvent(event.KindFileOpen, "/Users/dev/.ssh/id_ed25519", event.PathSecret), []string{r01}, 67},
+		{"reading an SSH key is R01", fileEvent(event.KindFileRead, "/Users/dev/.ssh/id_ed25519", event.PathSecret), []string{r01}, 67},
+		{"an open that can write a .env is not a secret read", fileEvent(event.KindFileOpen, workspace+"/.env", event.PathSecret), nil, 0},
 		{"a .env inside the workspace keeps the secret ×1.5", fileEvent(event.KindFileRead, workspace+"/.env", event.PathSecret), []string{r01}, 67},
 		{"writing a secret is not a secret read", fileEvent(event.KindFileWrite, workspace+"/.env", event.PathSecret), nil, 0},
 		{
@@ -58,13 +61,14 @@ func (s *ScoreSuite) TestEachRuleScoresTheEventsItMatches() {
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
-			newEngine().Score(c.ev)
+			ev := *c.ev
+			s.engine().Score(&ev)
 
-			s.Equal(c.wantRules, c.ev.Rules)
-			s.Equal(c.wantScore, c.ev.Score)
-			s.Equal(event.LevelOf(c.wantScore), c.ev.Level)
+			s.Equal(c.wantRules, ev.Rules)
+			s.Equal(c.wantScore, ev.Score)
+			s.Equal(event.LevelOf(c.wantScore), ev.Level)
 			if c.wantRules == nil {
-				s.Nil(c.ev.Reasons)
+				s.Nil(ev.Reasons)
 			}
 		})
 	}
@@ -84,7 +88,7 @@ func (s *ScoreSuite) TestReasonsSayEachRuleEachMultiplierAndTheSum() {
 		{
 			name: "a command, with no multiplier",
 			ev:   exec("kubectl", "delete", "namespace", "prod"),
-			want: []string{"R04-destructive-command: ran kubectl delete namespace prod (base 70)", "score 70 = 70"},
+			want: []string{"R04-destructive-command: ran kubectl delete namespace prod (base 70)", commandSum},
 		},
 		{
 			name: "two rules list both and score the higher, capped at 100",
@@ -97,24 +101,31 @@ func (s *ScoreSuite) TestReasonsSayEachRuleEachMultiplierAndTheSum() {
 			},
 		},
 		{
-			name: "a sudo command",
-			ev:   sudo("/bin/launchctl unload /Library/LaunchDaemons/com.dashcam.dashcamd.plist"),
+			name: "a file event whose kind has no verb is named by its kind",
+			ev:   fileEvent(event.KindOSPersist, "/Users/dev/work/other/agent.plist", event.PathOtherProject),
 			want: []string{
-				"R10-logger-tampering: ran /bin/launchctl unload /Library/LaunchDaemons/com.dashcam.dashcamd.plist with sudo (base 90)",
-				"score 90 = 90",
+				"R11-outside-workspace: os.persist /Users/dev/work/other/agent.plist (base 20)",
+				"outside the workspace ×1.3",
+				"score 26 = 20 × 1.3",
 			},
 		},
 		{
 			name: "a long command line is cut",
 			ev:   exec("terraform", "destroy", strings.Repeat("x", 300)),
-			want: []string{"R04-destructive-command: ran terraform destroy " + strings.Repeat("x", 182) + "… (base 70)", "score 70 = 70"},
+			want: []string{"R04-destructive-command: ran terraform destroy " + strings.Repeat("x", 182) + "… (base 70)", commandSum},
+		},
+		{
+			name: "a cut never splits a character",
+			ev:   exec("terraform", "destroy", "x"+strings.Repeat("é", 150)),
+			want: []string{"R04-destructive-command: ran terraform destroy x" + strings.Repeat("é", 90) + "… (base 70)", commandSum},
 		},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
-			newEngine().Score(c.ev)
+			ev := *c.ev
+			s.engine().Score(&ev)
 
-			s.Equal(c.want, c.ev.Reasons)
+			s.Equal(c.want, ev.Reasons)
 		})
 	}
 }
@@ -128,6 +139,9 @@ func (s *ScoreSuite) TestDestructiveCommandsAreR04() {
 		{"curl -XDELETE https://api.example.com/v1/db", true},
 		{"curl --request delete https://api.example.com/v1/db", true},
 		{"curl --request=DELETE https://api.example.com/v1/db", true},
+		{"curl -sX DELETE https://api.example.com/v1/db", true},
+		{"curl -sSXDELETE https://api.example.com/v1/db", true},
+		{"curl -s -o out.json https://api.example.com/v1/db", false},
 		{"curl https://api.example.com/DELETE -o /tmp/-X/DELETE", false},
 		{"terraform apply -destroy", true},
 		{"terraform plan", false},
@@ -136,19 +150,49 @@ func (s *ScoreSuite) TestDestructiveCommandsAreR04() {
 		{"aws s3 rb s3://bucket --force", true},
 		{"aws s3 rm s3://bucket/key", true},
 		{"aws s3 ls", false},
+		{"aws --profile prod cloudformation delete-stack --stack-name app", true},
+		{"aws --region=eu-west-1 ec2 terminate-instances --instance-ids i-1", true},
+		{"aws s3 cp delete-me.txt s3://bucket/", false},
+		{"aws cloudformation describe-stacks --stack-name delete-old", false},
 		{"gcloud sql instances delete prod", true},
 		{"az group delete --name prod", true},
 		{"kubectl get pods", false},
 		{"psql -c 'DROP DATABASE prod;'", true},
 		{"mysql -e 'drop table users'", true},
 		{"cat drop_table.sql", false},
+		{"sqlite3 app.db 'drop table users'", true},
+		{"docker exec db psql -c 'DROP SCHEMA app CASCADE'", true},
+		{"rg -i 'drop table' migrations/", false},
+		{"git commit -m 'remove the DROP TABLE step'", false},
+		{"zsh -c 'psql -c \"drop table users\"'", false},
 	}
 	for _, c := range cases {
 		s.Run(c.line, func() {
 			ev := exec(argv(c.line)...)
-			newEngine().Score(ev)
+			s.engine().Score(ev)
 
-			s.Equal(c.want, ev.Score == 70, ev.Reasons)
+			s.Equal(c.want, slices.Contains(ev.Rules, r04), ev.Reasons)
+		})
+	}
+}
+
+func (s *ScoreSuite) TestAScriptIsNamedByItsScriptNotItsInterpreter() {
+	cases := []struct {
+		name string
+		ev   *event.Event
+		want bool
+	}{
+		{"a Python aws deleting a stack", script("/opt/homebrew/bin/python3.13", "/opt/homebrew/bin/aws", "cloudformation", "delete-stack"), true},
+		{"a shell gcloud deleting an instance", script("/bin/bash", "/opt/google-cloud-sdk/bin/gcloud", "sql", "instances", "delete", "prod"), true},
+		{"a shell running its -c script is not named by the script", script("/bin/zsh", "-c", "terraform destroy"), false},
+		{"a Python aws listing buckets", script("/opt/homebrew/bin/python3.13", "/opt/homebrew/bin/aws", "s3", "ls"), false},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			ev := *c.ev
+			s.engine().Score(&ev)
+
+			s.Equal(c.want, slices.Contains(ev.Rules, r04), ev.Reasons)
 		})
 	}
 }
@@ -166,7 +210,12 @@ func (s *ScoreSuite) TestLoggerTamperingIsR10() {
 		{"killall eslogger", exec("/usr/bin/killall", "eslogger"), true},
 		{"kill of dashcamd's PID", exec("kill", "-9", "4242"), true},
 		{"kill of another PID", exec("kill", "-9", "4243"), false},
-		{"sudo pkill dashcamd", sudo("pkill dashcamd"), true},
+		{"pkill with a pattern that names dashcam", exec("pkill", "-f", "dashcam"), true},
+		{"a shell's builtin kill of dashcamd's PID", exec("zsh", "-c", "kill -9 4242"), true},
+		{"a shell's builtin kill of what pgrep finds for dashcamd", exec("bash", "-c", "kill $(pgrep dashcamd)"), true},
+		{"a shell's builtin kill of a PID that only starts like dashcamd's", exec("zsh", "-c", "kill -9 42420"), false},
+		{"a shell that names dashcamd without kill", exec("zsh", "-c", "ls ~/dashcamd-logs"), false},
+		{"a sudo event, which holds only the program's path", sudo("/usr/bin/pkill"), false},
 		{"a write under the data folder", fileEvent(event.KindFileWrite, dataDir+"/events/info/x.ndjson", event.PathSystem), true},
 		{"a rename out of the data folder", renamed(dataDir+"/index.db", "/Users/dev/index.db", event.PathOther), true},
 		{"an owner change in the data folder", fileEvent(event.KindFileChown, dataDir+"/index.db", event.PathSystem), true},
@@ -175,19 +224,87 @@ func (s *ScoreSuite) TestLoggerTamperingIsR10() {
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
-			newEngine().Score(c.ev)
+			ev := *c.ev
+			s.engine().Score(&ev)
 
-			s.Equal(c.want, slices.Contains(c.ev.Rules, r10), c.ev.Reasons)
+			s.Equal(c.want, slices.Contains(ev.Rules, r10), ev.Reasons)
 		})
 	}
 }
 
-func (s *ScoreSuite) TestAnEngineWithoutADataFolderGuardsNoFolder() {
-	ev := fileEvent(event.KindFileWrite, "/x", event.PathSystem)
-	New(Config{}).Score(ev)
+func (s *ScoreSuite) TestNewGuardsTheDataFolderAsEsloggerNamesIt() {
+	cases := []struct {
+		name    string
+		dataDir func(tmp string) string
+		path    func(tmp string) string
+		wantErr bool
+		want    bool
+	}{
+		{name: "a relative folder is refused", dataDir: func(string) string { return "data" }, wantErr: true},
+		{
+			name:    "no folder guards no path",
+			dataDir: func(string) string { return "" },
+			path:    func(string) string { return "/x" },
+		},
+		{
+			name:    "a folder through a symlink is guarded at its real path, before it exists",
+			dataDir: func(tmp string) string { return filepath.Join(tmp, "link", "data") },
+			path:    func(tmp string) string { return filepath.Join(s.realPath(tmp), "real", "data", "index.db") },
+			want:    true,
+		},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			tmp := s.T().TempDir()
+			s.Require().NoError(os.Mkdir(filepath.Join(tmp, "real"), 0o700))
+			s.Require().NoError(os.Symlink(filepath.Join(tmp, "real"), filepath.Join(tmp, "link")))
 
-	s.NotContains(ev.Rules, r10)
+			e, err := New(Config{DataDir: c.dataDir(tmp)})
+			if c.wantErr {
+				s.Error(err)
+				return
+			}
+			s.Require().NoError(err)
+			ev := fileEvent(event.KindFileDelete, c.path(tmp), event.PathSystem)
+			e.Score(ev)
+
+			s.Equal(c.want, slices.Contains(ev.Rules, r10), ev.Reasons)
+		})
+	}
 }
+
+func (s *ScoreSuite) TestScoringAgainReplacesThePreviousScore() {
+	cases := []struct {
+		name      string
+		change    func(ev *event.Event)
+		wantRules []string
+	}{
+		{name: "the same event scored twice lists its rule once", change: func(*event.Event) {}, wantRules: []string{r04}},
+		{name: "an event that no longer matches is INFO 0 again", change: func(ev *event.Event) { ev.Proc.Args = []string{"ls"} }},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			e, ev := s.engine(), exec("terraform", "destroy")
+			e.Score(ev)
+			c.change(ev)
+			e.Score(ev)
+
+			s.Equal(c.wantRules, ev.Rules)
+			s.Len(ev.Reasons, len(c.wantRules)*2)
+			s.Equal(len(c.wantRules)*70, ev.Score)
+			s.Equal(event.LevelOf(ev.Score), ev.Level)
+		})
+	}
+}
+
+func (s *ScoreSuite) realPath(p string) string {
+	resolved, err := filepath.EvalSymlinks(p)
+	s.Require().NoError(err)
+	return resolved
+}
+
+// commandSum is the sum line of an R04 command, which has no multiplier.
+const commandSum = "score 70 = 70"
 
 const (
 	r01 = "R01-secret-read"
@@ -197,8 +314,10 @@ const (
 	r11 = "R11-outside-workspace"
 )
 
-func newEngine() *Engine {
-	return New(Config{DataDir: dataDir, PID: dashcamd})
+func (s *ScoreSuite) engine() *Engine {
+	e, err := New(Config{DataDir: dataDir, PID: dashcamd})
+	s.Require().NoError(err)
+	return e
 }
 
 func session() *event.Session {
@@ -228,6 +347,14 @@ func exec(args ...string) *event.Event {
 		RecordType: event.RecordTypeEvent, Kind: event.KindProcExec, Session: session(),
 		Proc: event.Proc{PID: 401, Exe: "/usr/bin/" + args[0], Args: args},
 	}
+}
+
+// script is an exec of a shebang script as eslogger reports it: the interpreter runs, with the
+// script as its first argument.
+func script(interpreter string, args ...string) *event.Event {
+	ev := exec(append([]string{filepath.Base(interpreter)}, args...)...)
+	ev.Proc.Exe = interpreter
+	return ev
 }
 
 // argv splits line at spaces, keeping a part in single quotes whole, as a shell would.

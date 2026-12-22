@@ -5,17 +5,19 @@ package score
 
 import (
 	"fmt"
-	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
 // Config is what the rules need to know about dashcamd.
 type Config struct {
-	// DataDir is the folder that holds dashcamd's store.
+	// DataDir is the folder that holds dashcamd's store, as an absolute path. Symlinks in it are
+	// resolved, since eslogger reports paths without them: /tmp is /private/tmp.
 	DataDir string
 	// PID is dashcamd's process ID, or 0 when it is not known.
 	PID int
@@ -27,25 +29,44 @@ type Engine struct {
 	pid     string
 }
 
-// New returns an Engine for the dashcamd that cfg describes.
-func New(cfg Config) *Engine {
-	e := &Engine{dataDir: path.Clean(cfg.DataDir)}
-	if cfg.DataDir == "" {
-		e.dataDir = ""
+// New returns an Engine for the dashcamd that cfg describes. It fails when the data folder is
+// not an absolute path, which no path eslogger reports could be inside.
+func New(cfg Config) (*Engine, error) {
+	e := &Engine{}
+	if cfg.DataDir != "" {
+		if !filepath.IsAbs(cfg.DataDir) {
+			return nil, fmt.Errorf("data folder %q is not an absolute path", cfg.DataDir)
+		}
+		e.dataDir = resolve(filepath.Clean(cfg.DataDir))
 	}
 	if cfg.PID > 0 {
 		e.pid = strconv.Itoa(cfg.PID)
 	}
-	return e
+	return e, nil
 }
 
-// Score sets ev's Score, Level, Rules and Reasons from the rules it matches. The reasons hold one
-// line per rule, then one per multiplier, then how the score adds up. An event no rule matches
-// is left as it is: INFO, 0, with no reasons.
+// resolve returns dir with the symlinks in its existing part resolved. The rest, which dashcamd
+// creates later, is kept as it is.
+func resolve(dir string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(dir)
+	if parent == dir {
+		return dir
+	}
+	return filepath.Join(resolve(parent), filepath.Base(dir))
+}
+
+// Score sets ev's Score, Level, Rules and Reasons from the rules it matches, replacing what they
+// held. The reasons hold one line per rule, then one per multiplier, then how the score adds up.
+// An event no rule matches is INFO, 0, with no reasons.
 func (e *Engine) Score(ev *event.Event) {
+	ev.Score, ev.Level, ev.Rules, ev.Reasons = 0, event.LevelInfo, nil, nil
+	c := commandOf(ev)
 	var matched []*rule
 	for i := range rules {
-		if rules[i].match(e, ev) {
+		if rules[i].match(e, ev, c) {
 			matched = append(matched, &rules[i])
 		}
 	}
@@ -91,17 +112,17 @@ func multipliers(ev *event.Event) []multiplier {
 	}
 	switch ev.File.Class {
 	case event.PathSecret:
-		return []multiplier{{15, "secret path"}}
+		return []multiplier{{tenths: 15, reason: "secret path"}}
 	case event.PathAgentConfig:
-		return []multiplier{{14, "agent config path"}}
+		return []multiplier{{tenths: 14, reason: "agent config path"}}
 	case event.PathWorkspace:
-		return []multiplier{{5, "inside the workspace"}}
+		return []multiplier{{tenths: 5, reason: "inside the workspace"}}
 	case event.PathOtherProject, event.PathSystem, event.PathPersistence:
-		return []multiplier{{13, "outside the workspace"}}
+		return []multiplier{{tenths: 13, reason: "outside the workspace"}}
 	case event.PathOther:
 		// With no workspace known, inside and outside cannot be told apart.
 		if hasWorkspace(ev) {
-			return []multiplier{{13, "outside the workspace"}}
+			return []multiplier{{tenths: 13, reason: "outside the workspace"}}
 		}
 	case event.PathTemp:
 		// A temporary file is neither the project's nor someone else's.
@@ -123,21 +144,29 @@ var verbs = map[event.Kind]string{
 }
 
 // describe says what ev did, quoting only what it stores: its path or its redacted command line.
+// An event with a file whose kind has no verb, such as os.persist, is named by its kind.
 func describe(ev *event.Event) string {
 	switch {
 	case ev.Kind == event.KindFileRename && ev.File != nil:
 		return "renamed " + ev.File.OldPath + " to " + ev.File.Path
 	case ev.File != nil:
-		return verbs[ev.Kind] + " " + ev.File.Path
-	case ev.Kind == event.KindPrivSudo && ev.Priv != nil:
-		return "ran " + quote(ev.Priv.Command) + " with sudo"
+		verb, ok := verbs[ev.Kind]
+		if !ok {
+			verb = string(ev.Kind)
+		}
+		return verb + " " + ev.File.Path
 	}
 	return "ran " + quote(strings.Join(ev.Proc.Args, " "))
 }
 
+// quote cuts line to maxQuoted bytes, at the start of a character, so a cut never splits one.
 func quote(line string) string {
-	if len(line) > maxQuoted {
-		line = line[:maxQuoted] + "…"
+	if len(line) <= maxQuoted {
+		return line
 	}
-	return line
+	cut := maxQuoted
+	for cut > 0 && !utf8.RuneStart(line[cut]) {
+		cut--
+	}
+	return line[:cut] + "…"
 }
