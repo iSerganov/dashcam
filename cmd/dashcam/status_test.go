@@ -35,11 +35,11 @@ var (
 )
 
 // retention is how a status case's store lost its oldest segment, if it did. The segment holds
-// fillerEvent, at CRITICAL in the main chain when critical is set.
+// fillerEvent, at CRITICAL in the main chain when critical is set, at INFO when info is.
 type retention struct {
 	segmentAt, retainAt time.Time
 	r                   store.Retention
-	critical            bool
+	critical, info      bool
 }
 
 type statusGoldenCase struct {
@@ -102,6 +102,11 @@ func statusGoldenCases() []statusGoldenCase {
 		{
 			golden:    "status/after-a-size-cap-older-than-the-retention-period",
 			retention: &retention{segmentAt: daysAgo(20), retainAt: daysAgo(20).Add(2 * time.Hour), r: tinyCap},
+		},
+		{
+			golden:    "status/info-kept-two-weeks-and-cut-by-the-size-cap",
+			retention: &retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap, info: true},
+			health:    keptTwoWeeks(event.LevelInfo),
 		},
 		{
 			golden:    "status/output-json",
@@ -202,9 +207,15 @@ func withNetwork(state string, problems ...string) *health.File {
 // lowTwoWeeks is a running dashcamd's health file, from one that keeps LOW events as long as the
 // main chain, 14 days.
 func lowTwoWeeks() *health.File {
+	return keptTwoWeeks(event.LevelLow)
+}
+
+// keptTwoWeeks is a running dashcamd's health file, from one that keeps the events of level as
+// long as the main chain, 14 days.
+func keptTwoWeeks(level event.Level) *health.File {
 	f := dashcamdHealth(eslogger.StateRunning, testNow, time.Time{})
 	r := store.DefaultRetention
-	r.LevelAge[event.LevelLow] = r.MaxAge
+	r.LevelAge[level] = r.MaxAge
 	f.Retention = health.RetentionOf(r)
 	return f
 }
@@ -224,8 +235,11 @@ func (s *StatusSuite) writeHealth(f *health.File) {
 func (s *StatusSuite) writeRetained(rt *retention) {
 	if rt != nil {
 		filler := fillerEvent(rt.segmentAt)
-		if rt.critical {
+		switch {
+		case rt.critical:
 			filler.Score, filler.Level = 95, event.LevelCritical
+		case rt.info:
+			filler.Score, filler.Level = 5, event.LevelInfo
 		}
 		s.appendAt(rt.segmentAt, filler)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/iSerganov/dashcam/internal/bytesize"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store"
 )
@@ -40,7 +41,10 @@ type statusView struct {
 	ChainHead string                 `json:"chain_head,omitempty"`
 	Retention *event.RetentionRecord `json:"latest_retention"`
 	Notices   []string               `json:"notices,omitempty"`
-	Recording recordingView          `json:"recording"`
+	// Settings and Warning come from the retention dashcamd applies, or the default.
+	Settings  string        `json:"retention_settings"`
+	Warning   string        `json:"warning,omitempty"`
+	Recording recordingView `json:"recording"`
 }
 
 func (a *app) status(ctx context.Context, format output) (err error) {
@@ -61,10 +65,11 @@ func (a *app) status(ctx context.Context, format output) (err error) {
 	if err != nil {
 		return err
 	}
+	settings := a.storeRetention()
 	v := statusView{
 		DataDir: a.dataDir, Events: st.Events, Sessions: st.Sessions, Oldest: st.Oldest, Newest: st.Newest,
 		DiskBytes: disk, ChainHead: st.Head, Retention: latest, Notices: a.sizeCapNotices(cuts),
-		Recording: a.recording(),
+		Settings: settings.String(), Warning: settings.Warning(), Recording: a.recording(),
 	}
 	if st.Observed != st.Events {
 		v.Observed = st.Observed
@@ -94,18 +99,22 @@ func (a *app) statusFields(v statusView) []field {
 			segments = "segment"
 		}
 		retention = fmt.Sprintf("%s: removed %d %s of %s (%s) %s, history from %s", rec.Time.In(a.loc).Format(fullTime),
-			rec.Segments, segments, chainEvents(rec), byteSize(rec.Bytes), cause, rec.HistoryFrom.In(a.loc).Format(fullTime))
+			rec.Segments, segments, chainEvents(rec), bytesize.Format(rec.Bytes), cause, rec.HistoryFrom.In(a.loc).Format(fullTime))
 	}
 	fields := []field{
 		{"Data folder", []string{v.DataDir}},
 		{"Events", []string{events}},
 		{"Sessions", []string{thousands(v.Sessions)}},
-		{"Disk use", []string{byteSize(v.DiskBytes)}},
+		{"Disk use", []string{bytesize.Format(v.DiskBytes)}},
 		{"Chain head", []string{orDash(v.ChainHead)}},
+		{"Retention", []string{v.Settings}},
 		{"Last retention", []string{retention}},
 	}
 	if len(v.Notices) > 0 {
 		fields = append(fields, field{"Notice", v.Notices})
+	}
+	if v.Warning != "" {
+		fields = append(fields, field{"Warning", []string{v.Warning}})
 	}
 	return append(fields, a.recordingFields(v.Recording)...)
 }
@@ -137,7 +146,7 @@ func (a *app) sizeCapNotice(bySize *event.RetentionRecord, period time.Duration,
 		history, events = level+" history", level+" events"
 	}
 	return fmt.Sprintf("%s starts %s: the %s size cap removed older %s (retention is %s %s)", history,
-		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), byteSize(maxBytes), events, days, unit)
+		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), bytesize.Format(maxBytes), events, days, unit)
 }
 
 // chainEvents names what the chain of rec holds.

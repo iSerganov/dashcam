@@ -6,10 +6,15 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store"
 )
 
-const sizeFlag = "--retention-size"
+const (
+	sizeFlag = "--retention-size"
+	daysFlag = "--retention-days"
+	infoFlag = "--retention-info"
+)
 
 type FlagsSuite struct {
 	suite.Suite
@@ -32,11 +37,22 @@ func (s *FlagsSuite) TestFlagsSetTheConfig() {
 		}},
 		{"every flag is read, and agent names are trimmed", []string{
 			"--data-dir", "/tmp/dc", "--eslogger", "/tmp/fake", "--agents", "claude, codex,,",
-			"--retention-days", "3", sizeFlag, "500MiB",
+			daysFlag, "3", sizeFlag, "500MiB",
 		}, config{
 			dataDir: "/tmp/dc", eslogger: "/tmp/fake", agents: []string{claude, "codex"},
 			retention: store.Retention{MaxAge: 3 * 24 * time.Hour, LevelAge: store.DefaultRetention.LevelAge, MaxBytes: 500 << 20},
 			timing:    defaultTiming,
+		}},
+		{"each level's period is read in hours or days, and the size in a decimal unit", []string{
+			infoFlag, "36h", "--retention-low", "2d", "--retention-medium", "10d", "--retention-high", "14d",
+			sizeFlag, "2.5GiB",
+		}, config{
+			dataDir: store.DefaultDataDir, agents: defaultAgents, timing: defaultTiming,
+			retention: store.Retention{
+				MaxAge:   14 * 24 * time.Hour,
+				LevelAge: [event.LevelCritical]time.Duration{36 * time.Hour, 48 * time.Hour, 10 * 24 * time.Hour, 14 * 24 * time.Hour},
+				MaxBytes: 5 << 29,
+			},
 		}},
 	}
 	for _, c := range cases {
@@ -53,8 +69,15 @@ func (s *FlagsSuite) TestBadFlagsAreRefused() {
 		name string
 		args []string
 	}{
-		{"zero retention days", []string{"--retention-days", "0"}},
+		{"zero retention days", []string{daysFlag, "0"}},
 		{"a decimal size unit", []string{sizeFlag, "20GB"}},
+		{"a size in exponent form", []string{sizeFlag, "1e3MiB"}},
+		{"a size below one byte", []string{sizeFlag, "0.5"}},
+		{"a level kept longer than the sessions", []string{daysFlag, "7", "--retention-high", "8d"}},
+		{"a period without a unit", []string{infoFlag, "24"}},
+		{"a period in weeks", []string{"--retention-medium", "2w"}},
+		{"a period of zero", []string{"--retention-low", "0h"}},
+		{"a period in part of an hour", []string{infoFlag, "1.5h"}},
 		{"a size of zero", []string{sizeFlag, "0GiB"}},
 		{"a size too large for int64", []string{sizeFlag, "9000000TiB"}},
 		{"an agent list with no names", []string{"--agents", " , "}},

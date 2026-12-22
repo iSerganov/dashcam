@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/iSerganov/dashcam/internal/bytesize"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/termcolor"
 )
@@ -224,9 +225,9 @@ func writeDigest(ev *event.Event) string {
 	if ev.Kind != event.KindFileWrite || f.Stat == nil {
 		return ""
 	}
-	size := byteSize(f.Stat.Size)
+	size := bytesize.Format(f.Stat.Size)
 	if f.SizeBefore != nil {
-		size = byteSize(*f.SizeBefore) + " → " + size
+		size = bytesize.Format(*f.SizeBefore) + " → " + size
 	}
 	return joinDetails(size, diffText(f.Diff))
 }
@@ -286,7 +287,7 @@ func netDigest(kind event.Kind, n *event.Net) string {
 		s += " (SNI " + n.TLSSNI + ")"
 	}
 	if kind != event.KindNetConnect {
-		s = "↑" + byteSize(n.BytesOut) + " ↓" + byteSize(n.BytesIn) + " " + s
+		s = "↑" + bytesize.Format(n.BytesOut) + " ↓" + bytesize.Format(n.BytesIn) + " " + s
 		if n.DurationMS > 0 {
 			s += " · " + flowDuration(n.DurationMS)
 		}
@@ -315,20 +316,6 @@ func cutMiddle(s string, width int) string {
 	}
 	head := (width - 1) / 2
 	return string(r[:head]) + "…" + string(r[len(r)-(width-1-head):])
-}
-
-// byteSize writes a byte count in binary units with at most one decimal, such as 1.3 KiB or 20 GiB.
-func byteSize(n int64) string {
-	if n < 1024 {
-		return strconv.FormatInt(n, 10) + " B"
-	}
-	v := float64(n) / 1024
-	units := []string{"KiB", "MiB", "GiB", "TiB"}
-	unit := 0
-	for ; v >= 1023.95 && unit < len(units)-1; v /= 1024 {
-		unit++
-	}
-	return strings.TrimSuffix(strconv.FormatFloat(v, 'f', 1, 64), ".0") + " " + units[unit]
 }
 
 // writeObject writes v as one indented JSON object, or with ndjson on one line.

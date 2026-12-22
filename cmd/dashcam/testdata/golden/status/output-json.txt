@@ -22,6 +22,8 @@
   "notices": [
     "LOW history starts 2026-11-25: the 2.5 GiB size cap removed older LOW events (retention is 14 days)"
   ],
+  "retention_settings": "INFO 24 hours, LOW 14 days, MEDIUM 7 days, HIGH 14 days, CRITICAL and sessions 14 days, within 2.5 GiB",
+  "warning": "keeping LOW events 14 days can take about 0.9 GB at 50 events a second for 8 hours a day, within the 2.5 GiB size cap",
   "recording": {
     "state": "recording",
     "dashcamd": {

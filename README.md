@@ -255,8 +255,12 @@ sudo ./bin/dashcamd --data-dir /tmp/dashcam
 |---|---|---|
 | `--data-dir` | `/Library/Application Support/Dashcam` | Where the store is |
 | `--agents` | `claude,codex,gemini,cursor-agent,grok,aider` | Command names of the agents to record |
-| `--retention-days` | `14` | Days to keep HIGH and CRITICAL events and the sessions; no level is kept longer |
-| `--retention-size` | `2560MiB` | Most disk space the store may use, in whole `KiB`, `MiB`, `GiB` or `TiB` |
+| `--retention-days` | `14` | Days to keep CRITICAL events and the sessions; no level is kept longer |
+| `--retention-info` | `24h` | How long to keep INFO events, in whole hours or days, such as `36h` or `7d` |
+| `--retention-low` | `24h` | How long to keep LOW events |
+| `--retention-medium` | `7d` | How long to keep MEDIUM events |
+| `--retention-high` | `14d` | How long to keep HIGH events |
+| `--retention-size` | `2.5GiB` | Most disk space the store may use, in `KiB`, `MiB`, `GiB` or `TiB`, such as `500MiB` |
 | `--eslogger` | `/usr/bin/eslogger` | The `eslogger` to run |
 | `--nettop` | `/usr/bin/nettop` | The `nettop` to run |
 | `--no-network` | off | Record no network events |
@@ -371,6 +375,7 @@ Events             20, from 2026-11-25 08:31:10 UTC-8 to 2026-11-27 02:12:00 UTC
 Sessions           7
 Disk use           91.5 KiB
 Chain head         sha256:1544de2e65844758157f5eb9235e65a1e94905d133643f282181cfc2dba020a9
+Retention          INFO 24 hours, LOW 24 hours, MEDIUM 7 days, HIGH 14 days, CRITICAL and sessions 14 days, within 2.5 GiB
 Last retention     none yet
 Recording          recording
 dashcamd           pid 4242, started 2026-11-27 03:00:00 UTC-8
@@ -389,6 +394,9 @@ because too many connections were open, and the DNS names it holds. `dashcamd` r
 
 When `dashcamd` merged repeated reads, `Events` says how many are stored and how many they stand
 for, as `2,241 stored, 5,900 observed`.
+
+`Retention` is each level's period and the size cap `dashcamd` runs with, and a `Warning` line
+follows when INFO or LOW is kept longer than 24 hours, with the disk it can take.
 
 If the size cap removed history younger than a level's retention period, `status` adds a notice
 for that level with the date its history now starts, as in `LOW history starts 2026-11-25`.
@@ -448,6 +456,19 @@ a score, and the reasons.
   within 2.5 GiB, checked every 10 minutes. The oldest hours go first; over the size cap, the lowest
   level's go first. Each removal is itself written into that level's hash chain, so a gap in the
   history is always explained.
+- **Disk use:** at 50 stored events a second, each event takes about 393 bytes, and about 1 in
+  100 is above LOW. Seven days at the defaults take:
+
+  | Agent work | Stored events a second | Disk |
+  |---|---|---|
+  | 8 hours a day | 50 | about 0.7 GB |
+  | 24 hours a day | 50 | about 2 GB |
+  | 24 hours a day | 150 | 2.5 GiB, the cap: INFO and LOW keep about the last 8 hours |
+
+  Keeping INFO and LOW longer takes most of the space: 14 days of INFO events at 50 a second for
+  8 hours a day is about 7.7 GB. dashcamd and `dashcam status` warn when INFO or LOW is kept more
+  than 24 hours and say how much it can take; raise `--retention-size` to keep it all. A level is
+  never kept longer than `--retention-days`, and dashcamd refuses a level flag that asks for more.
 - **Privacy:** Dashcam sends nothing off your Mac.
 
 ## How it works
