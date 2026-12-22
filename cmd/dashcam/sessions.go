@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/iSerganov/dashcam/internal/bytesize"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store/index"
 )
@@ -133,7 +134,7 @@ func netTotals(n event.NetTotals) string {
 	if n.Hosts == 1 {
 		hosts = "host"
 	}
-	return fmt.Sprintf("%d %s ↑%s ↓%s", n.Hosts, hosts, byteSize(n.BytesOut), byteSize(n.BytesIn))
+	return fmt.Sprintf("%d %s ↑%s ↓%s", n.Hosts, hosts, bytesize.Format(n.BytesOut), bytesize.Format(n.BytesIn))
 }
 
 // modelName names the session's first named model, or the first provider in brackets when no

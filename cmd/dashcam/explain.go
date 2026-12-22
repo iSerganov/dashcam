@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/iSerganov/dashcam/internal/bytesize"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/termcolor"
 )
@@ -187,7 +188,7 @@ func usageLine(e *event.Exit, exited time.Time) string {
 		n     int64
 	}{{"peak memory", e.PeakMem}, {"read", e.DiskRead}, {"wrote", e.DiskWritten}} {
 		if u.n > 0 {
-			parts = append(parts, u.label+" "+byteSize(u.n))
+			parts = append(parts, u.label+" "+bytesize.Format(u.n))
 		}
 	}
 	if len(parts) > 0 && !e.SampledAt.IsZero() {
@@ -211,9 +212,9 @@ func fileStatLine(f *event.File) string {
 		return ""
 	}
 	st := f.Stat
-	size := byteSize(st.Size)
+	size := bytesize.Format(st.Size)
 	if f.SizeBefore != nil {
-		size += " (was " + byteSize(*f.SizeBefore) + ")"
+		size += " (was " + bytesize.Format(*f.SizeBefore) + ")"
 	}
 	return fmt.Sprintf("%s, mode %04o, uid %d gid %d", size, st.Mode&permBits, st.UID, st.GID)
 }

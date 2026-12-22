@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iSerganov/dashcam/internal/bytesize"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
@@ -49,9 +50,9 @@ func (r Retention) Warning() string {
 	msg := fmt.Sprintf("keeping %s can take about %s GB at %d events a second for %d hours a day",
 		strings.Join(long, " and "), oneDecimal(float64(estimate)/1e9), EstimateRate, EstimateHours)
 	if estimate <= r.MaxBytes {
-		return msg + ", within the " + gibText(r.MaxBytes) + " size cap"
+		return msg + ", within the " + bytesize.Format(r.MaxBytes) + " size cap"
 	}
-	return msg + "; the " + gibText(r.MaxBytes) + " size cap removes the oldest INFO events first, so raise " +
+	return msg + "; the " + bytesize.Format(r.MaxBytes) + " size cap removes the oldest INFO events first, so raise " +
 		"the size cap to keep them"
 }
 
@@ -65,7 +66,7 @@ func (r Retention) String() string {
 		}
 		parts = append(parts, name+" "+periodText(r.Period(chains[level])))
 	}
-	return strings.Join(parts, ", ") + ", within " + gibText(r.MaxBytes)
+	return strings.Join(parts, ", ") + ", within " + bytesize.Format(r.MaxBytes)
 }
 
 // periodText says d in whole days when it is more than one, else in hours.
@@ -78,10 +79,6 @@ func periodText(d time.Duration) string {
 		unit += "s"
 	}
 	return strconv.FormatInt(n, 10) + " " + unit
-}
-
-func gibText(n int64) string {
-	return oneDecimal(float64(n)/(1<<30)) + " GiB"
 }
 
 // oneDecimal writes x rounded to one decimal, without a trailing ".0".

@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/iSerganov/dashcam/internal/bytesize"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store"
 )
@@ -98,13 +99,13 @@ func (a *app) statusFields(v statusView) []field {
 			segments = "segment"
 		}
 		retention = fmt.Sprintf("%s: removed %d %s of %s (%s) %s, history from %s", rec.Time.In(a.loc).Format(fullTime),
-			rec.Segments, segments, chainEvents(rec), byteSize(rec.Bytes), cause, rec.HistoryFrom.In(a.loc).Format(fullTime))
+			rec.Segments, segments, chainEvents(rec), bytesize.Format(rec.Bytes), cause, rec.HistoryFrom.In(a.loc).Format(fullTime))
 	}
 	fields := []field{
 		{"Data folder", []string{v.DataDir}},
 		{"Events", []string{events}},
 		{"Sessions", []string{thousands(v.Sessions)}},
-		{"Disk use", []string{byteSize(v.DiskBytes)}},
+		{"Disk use", []string{bytesize.Format(v.DiskBytes)}},
 		{"Chain head", []string{orDash(v.ChainHead)}},
 		{"Retention", []string{v.Settings}},
 		{"Last retention", []string{retention}},
@@ -145,7 +146,7 @@ func (a *app) sizeCapNotice(bySize *event.RetentionRecord, period time.Duration,
 		history, events = level+" history", level+" events"
 	}
 	return fmt.Sprintf("%s starts %s: the %s size cap removed older %s (retention is %s %s)", history,
-		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), byteSize(maxBytes), events, days, unit)
+		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), bytesize.Format(maxBytes), events, days, unit)
 }
 
 // chainEvents names what the chain of rec holds.

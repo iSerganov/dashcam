@@ -17,6 +17,8 @@ func (s *RetainSuite) TestWarningSaysWhenINFOOrLOWIsKeptLongerThanADay() {
 	big.MaxBytes = 20 << 30
 	short := DefaultRetention
 	short.MaxAge = 3 * day
+	small := DefaultRetention
+	small.MaxBytes = 50 << 20
 	cases := []struct {
 		name string
 		r    Retention
@@ -29,6 +31,12 @@ func (s *RetainSuite) TestWarningSaysWhenINFOOrLOWIsKeptLongerThanADay() {
 			r:    with(DefaultRetention, map[event.Level]time.Duration{event.LevelInfo: 14 * day}),
 			want: "keeping INFO events 14 days can take about 7.7 GB at 50 events a second for 8 hours a day; " +
 				"the 2.5 GiB size cap removes the oldest INFO events first, so raise the size cap to keep them",
+		},
+		{
+			name: "a cap under 1 GiB is named in MiB",
+			r:    with(small, map[event.Level]time.Duration{event.LevelInfo: 14 * day}),
+			want: "keeping INFO events 14 days can take about 7.7 GB at 50 events a second for 8 hours a day; " +
+				"the 50 MiB size cap removes the oldest INFO events first, so raise the size cap to keep them",
 		},
 		{
 			name: "LOW kept a week fits the cap",
@@ -62,6 +70,20 @@ func (s *RetainSuite) TestTheDefaultsFitInLessThan3GB() {
 }
 
 func (s *RetainSuite) TestStringNamesEachLevelsPeriodAndTheCap() {
-	s.Equal("INFO 24 hours, LOW 24 hours, MEDIUM 7 days, HIGH 14 days, CRITICAL and sessions 14 days, within 2.5 GiB",
-		DefaultRetention.String())
+	small := DefaultRetention
+	small.MaxBytes = 500 << 20
+	const periods = "INFO 24 hours, LOW 24 hours, MEDIUM 7 days, HIGH 14 days, CRITICAL and sessions 14 days"
+	cases := []struct {
+		name string
+		r    Retention
+		want string
+	}{
+		{name: "the defaults name a cap in GiB", r: DefaultRetention, want: periods + ", within 2.5 GiB"},
+		{name: "a cap under 1 GiB is named in MiB", r: small, want: periods + ", within 500 MiB"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, c.r.String())
+		})
+	}
 }
