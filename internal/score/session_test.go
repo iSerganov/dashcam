@@ -213,7 +213,10 @@ func (s *ScoreSuite) TestProvenanceMultipliersReachEveryEventOfTheSession() {
 		},
 		{name: "a package script is ×1.5", session: &Session{Launcher: LauncherPackageScript}, wantScore: 39, wantReasons: []string{"agent started by a package script ×1.5"}},
 		{name: "cron is ×1.5", session: &Session{Launcher: LauncherCron}, wantScore: 39, wantReasons: []string{"agent started by cron ×1.5"}},
-		{name: "an extension host counts only inside R06", session: &Session{Launcher: LauncherExtensionHost}, wantScore: 26},
+		{
+			name: "an extension host is ×1.5", session: &Session{Launcher: LauncherExtensionHost}, wantScore: 39,
+			wantReasons: []string{"agent started by an extension host ×1.5"},
+		},
 		{
 			name: "both multiply", session: &Session{Args: []string{claude, "--trust-all-tools"}, Launcher: LauncherPackageScript}, wantScore: 50,
 			wantReasons: []string{"agent runs with a permission bypass flag ×1.3", "agent started by a package script ×1.5"},
