@@ -52,6 +52,10 @@ bench.append:
 bench.size:
 	$(GO) test -run '^$$' -bench BenchmarkSize -benchtime 1x -timeout 30m ./internal/store/
 
+.PHONY: bench.score
+bench.score:
+	$(GO) test -run '^$$' -bench BenchmarkScore -benchmem ./internal/score/
+
 .PHONY: bench.rebuild
 bench.rebuild:
 	$(GO) test -run '^$$' -bench BenchmarkRebuild -benchtime 3x -timeout 30m ./internal/store/
