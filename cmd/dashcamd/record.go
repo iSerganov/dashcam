@@ -43,7 +43,7 @@ type timing struct {
 }
 
 var defaultTiming = timing{
-	batch: 1000, pollEvery: 250 * time.Millisecond, flushEvery: 250 * time.Millisecond, retainEvery: time.Hour, healthEvery: 10 * time.Second,
+	batch: 1000, pollEvery: 250 * time.Millisecond, flushEvery: 250 * time.Millisecond, retainEvery: 10 * time.Minute, healthEvery: 10 * time.Second,
 	retryWait: time.Second, tries: 3,
 }
 

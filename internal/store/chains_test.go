@@ -17,7 +17,8 @@ func (s *RebuildSuite) TestEachLevelIsWrittenToItsOwnChain() {
 	s.writeStore()
 
 	chainOfLevel := map[event.Level]string{
-		event.LevelInfo: "info", event.LevelLow: "low", event.LevelMedium: "medium", event.LevelHigh: "high", event.LevelCritical: "",
+		event.LevelInfo: infoChain, event.LevelLow: lowChain, event.LevelMedium: mediumChain, event.LevelHigh: highChain,
+		event.LevelCritical: mainChain,
 	}
 	heads := s.snapshot().heads
 	for _, c := range chains {

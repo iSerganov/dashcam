@@ -1,7 +1,7 @@
 Data folder        DATA
 Events             20, from 2026-11-25 08:31:10 UTC-8 to 2026-11-27 02:12:00 UTC-8
 Sessions           7
-Disk use           111.6 KiB
+Disk use           111.7 KiB
 Chain head         sha256:b1f93201ee0ff9dc30e301d7ebb851ad4b31a4cad5d8de933537740cadcdd8ff
 Last retention     none yet
 Recording          stopped: dashcamd last reported at 2026-11-27 03:58:00 UTC-8

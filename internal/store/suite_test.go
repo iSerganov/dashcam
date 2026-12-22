@@ -43,11 +43,12 @@ type rowView struct {
 }
 
 type indexSnapshot struct {
-	rows      []rowView
-	counts    map[index.GroupBy][]index.Group
-	sessions  []event.SessionRecord
-	heads     map[string]index.Head
-	retention [2]*event.RetentionRecord
+	rows     []rowView
+	counts   map[index.GroupBy][]index.Group
+	sessions []event.SessionRecord
+	heads    map[string]index.Head
+	latest   *event.RetentionRecord
+	cuts     []event.RetentionRecord
 }
 
 func (s *storeSuite) snapshot() indexSnapshot {
@@ -80,7 +81,7 @@ func (s *storeSuite) snapshot() indexSnapshot {
 		snap.heads[c], err = ix.Head(ctx, c)
 		s.Require().NoError(err)
 	}
-	snap.retention[0], snap.retention[1], err = ix.Retention(ctx)
+	snap.latest, snap.cuts, err = ix.Retention(ctx)
 	s.Require().NoError(err)
 	return snap
 }

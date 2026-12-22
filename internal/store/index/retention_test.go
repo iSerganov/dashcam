@@ -15,10 +15,10 @@ const (
 )
 
 func (s *IndexSuite) TestRetentionKeepsTheLastSizeCapNoticeThroughLaterRetentions() {
-	latest, bySize, err := s.ix.Retention(s.T().Context())
+	latest, cuts, err := s.ix.Retention(s.T().Context())
 	s.Require().NoError(err)
 	s.Nil(latest)
-	s.Nil(bySize)
+	s.Empty(cuts)
 
 	capped := retention("sha256:capped", ts, true)
 	aged := retention("sha256:aged", ts.Add(time.Hour), false)
@@ -26,10 +26,10 @@ func (s *IndexSuite) TestRetentionKeepsTheLastSizeCapNoticeThroughLaterRetention
 		s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Retentions: []RetentionLine{{Record: rec, Segment: secondSegment}}}))
 	}
 
-	latest, bySize, err = s.ix.Retention(s.T().Context())
+	latest, cuts, err = s.ix.Retention(s.T().Context())
 	s.Require().NoError(err)
 	s.Equal(aged, latest)
-	s.Equal(capped, bySize)
+	s.Equal([]event.RetentionRecord{*capped}, cuts)
 	s.Equal(2, s.count("retentions"), "recording a record again adds no row")
 }
 
@@ -92,21 +92,23 @@ func (s *IndexSuite) TestARetentionRecordForgetsTheRowsOfTheSegmentsItRemoved() 
 	}
 }
 
-func (s *IndexSuite) TestTheLatestRetentionIsTheNewestRecordOfAnyChain() {
+func (s *IndexSuite) TestTheLatestRetentionIsTheNewestRecordOfAnyChainAndEachChainKeepsItsLatestCut() {
 	newer := retention("sha256:newer", ts.Add(time.Hour), true)
 	older := retention("sha256:older", ts, true)
+	replacedCut := retention("sha256:replaced-cut", ts.Add(-time.Hour), true)
 	sameTime := retention("sha256:same-time", ts.Add(time.Hour), false)
 	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Retentions: []RetentionLine{
 		{Record: newer, Segment: "info/" + secondSegment},
 		{Record: older, Segment: secondSegment},
+		{Record: replacedCut, Segment: firstSegment},
 		{Record: sameTime, Segment: thirdSegment},
 	}}))
 
-	latest, bySize, err := s.ix.Retention(s.T().Context())
+	latest, cuts, err := s.ix.Retention(s.T().Context())
 
 	s.Require().NoError(err)
 	s.Equal(sameTime, latest, "of two records with one time, the one written last")
-	s.Equal(newer, bySize, "the newest record, not the one written last")
+	s.Equal([]event.RetentionRecord{*older, *newer}, cuts, "the newest cut of each chain, by time, not the one written last")
 }
 
 func (s *IndexSuite) TestSizeLeavesOutTheFreePagesThatDeletedRowsLeave() {

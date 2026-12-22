@@ -4,7 +4,7 @@
   "sessions": 7,
   "oldest": "2026-11-25T16:31:10Z",
   "newest": "2026-11-27T10:12:00Z",
-  "disk_bytes": 114271,
+  "disk_bytes": 114391,
   "chain_head": "sha256:b1f93201ee0ff9dc30e301d7ebb851ad4b31a4cad5d8de933537740cadcdd8ff",
   "latest_retention": null,
   "recording": {
@@ -34,7 +34,13 @@
       },
       "retention": {
         "max_age_seconds": 1209600,
-        "max_bytes": 21474836480
+        "level_age_seconds": {
+          "HIGH": 1209600,
+          "INFO": 86400,
+          "LOW": 86400,
+          "MEDIUM": 604800
+        },
+        "max_bytes": 2684354560
       },
       "last_batch": "2026-11-27T11:59:55Z"
     }

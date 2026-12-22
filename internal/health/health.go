@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store"
 )
 
@@ -111,20 +112,36 @@ type Filter struct {
 	Tracked int   `json:"tracked"`
 }
 
-// Retention is the retention dashcamd applies.
+// Retention is the retention dashcamd applies. LevelAgeSeconds holds the period of each level
+// below CRITICAL that has one of its own, by the level's name.
 type Retention struct {
-	MaxAgeSeconds int64 `json:"max_age_seconds"`
-	MaxBytes      int64 `json:"max_bytes"`
+	MaxAgeSeconds   int64            `json:"max_age_seconds"`
+	LevelAgeSeconds map[string]int64 `json:"level_age_seconds,omitempty"`
+	MaxBytes        int64            `json:"max_bytes"`
 }
 
 // RetentionOf returns r as the health file stores it.
 func RetentionOf(r store.Retention) Retention {
-	return Retention{MaxAgeSeconds: int64(r.MaxAge / time.Second), MaxBytes: r.MaxBytes}
+	out := Retention{MaxAgeSeconds: int64(r.MaxAge / time.Second), MaxBytes: r.MaxBytes}
+	for level, age := range r.LevelAge {
+		if age > 0 {
+			if out.LevelAgeSeconds == nil {
+				out.LevelAgeSeconds = map[string]int64{}
+			}
+			out.LevelAgeSeconds[event.Level(level).String()] = int64(age / time.Second)
+		}
+	}
+	return out
 }
 
-// Store returns r as the store takes it.
+// Store returns r as the store takes it. A level the file gives no period keeps its events as long
+// as the main chain, as dashcamd did before the levels had periods of their own.
 func (r Retention) Store() store.Retention {
-	return store.Retention{MaxAge: time.Duration(r.MaxAgeSeconds) * time.Second, MaxBytes: r.MaxBytes}
+	out := store.Retention{MaxAge: time.Duration(r.MaxAgeSeconds) * time.Second, MaxBytes: r.MaxBytes}
+	for level := range out.LevelAge {
+		out.LevelAge[level] = time.Duration(r.LevelAgeSeconds[event.Level(level).String()]) * time.Second
+	}
+	return out
 }
 
 // Write replaces the health file in dataDir. It writes a temp file and renames it, so a reader

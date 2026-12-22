@@ -27,7 +27,7 @@ const argQueryJSON = "query --output json"
 
 // sizeCapNotice is what the CLI says after a size cap removed the segment of fillerEvent, two
 // days before testNow; that segment ended at 05:00 on the 25th in testZone.
-const sizeCapNotice = "LOW history starts 2026-11-25: the 20 GiB size cap removed older LOW events (retention is 14 days)\n"
+const sizeCapNotice = "LOW history starts 2026-11-25: the 2.5 GiB size cap removed older LOW events (retention is 14 days)\n"
 
 var (
 	tinyCap = store.Retention{MaxAge: store.DefaultRetention.MaxAge, MaxBytes: 1}
@@ -42,13 +42,28 @@ type retention struct {
 	critical            bool
 }
 
+type statusGoldenCase struct {
+	golden    string
+	retention *retention
+	health    *health.File
+	args      string
+}
+
 func (s *StatusSuite) TestStatusMatchesItsGoldens() {
-	cases := []struct {
-		golden    string
-		retention *retention
-		health    *health.File
-		args      string
-	}{
+	for _, c := range statusGoldenCases() {
+		s.Run(c.golden, func() {
+			s.writeRetained(c.retention)
+			s.writeHealth(c.health)
+			out, errOut, err := s.run(false, strings.Fields("status "+c.args)...)
+			s.Require().NoError(err)
+			s.Empty(errOut)
+			s.golden(c.golden, strings.ReplaceAll(out, s.dir, "DATA"))
+		})
+	}
+}
+
+func statusGoldenCases() []statusGoldenCase {
+	return []statusGoldenCase{
 		{golden: "status/no-retention-yet"},
 		{golden: "status/recording", health: dashcamdHealth(eslogger.StateRunning, testNow.Add(-5*time.Second), time.Time{})},
 		{
@@ -82,6 +97,7 @@ func (s *StatusSuite) TestStatusMatchesItsGoldens() {
 		{
 			golden:    "status/after-the-size-cap-shortened-the-history",
 			retention: &retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap},
+			health:    lowTwoWeeks(),
 		},
 		{
 			golden:    "status/after-a-size-cap-older-than-the-retention-period",
@@ -90,18 +106,9 @@ func (s *StatusSuite) TestStatusMatchesItsGoldens() {
 		{
 			golden:    "status/output-json",
 			retention: &retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap},
+			health:    lowTwoWeeks(),
 			args:      argJSON,
 		},
-	}
-	for _, c := range cases {
-		s.Run(c.golden, func() {
-			s.writeRetained(c.retention)
-			s.writeHealth(c.health)
-			out, errOut, err := s.run(false, strings.Fields("status "+c.args)...)
-			s.Require().NoError(err)
-			s.Empty(errOut)
-			s.golden(c.golden, strings.ReplaceAll(out, s.dir, "DATA"))
-		})
 	}
 }
 
@@ -116,23 +123,28 @@ func (s *StatusSuite) TestOtherCommandsSayTheSizeCapNoticeOnStderrAndKeepJSONWho
 		{
 			name:      "query",
 			retention: retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap},
-			args:      argQueryJSON, wantErr: sizeCapNotice,
+			health:    lowTwoWeeks(), args: argQueryJSON, wantErr: sizeCapNotice,
 		},
 		{
 			name:      "query grouped",
 			retention: retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap},
-			args:      "query --group-by agent --output json", wantErr: sizeCapNotice,
+			health:    lowTwoWeeks(), args: "query --group-by agent --output json", wantErr: sizeCapNotice,
 		},
 		{
 			name:      "sessions",
 			retention: retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap},
-			args:      "sessions --output json", wantErr: sizeCapNotice,
+			health:    lowTwoWeeks(), args: "sessions --output json", wantErr: sizeCapNotice,
+		},
+		{
+			name:      "query after a size cap cut LOW history older than the day LOW is kept",
+			retention: retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap},
+			args:      argQueryJSON,
 		},
 		{
 			name:      "query after the size cap cut the main chain",
 			retention: retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap, critical: true},
 			args:      argQueryJSON,
-			wantErr:   "history starts 2026-11-25: the 20 GiB size cap removed older events (retention is 14 days)\n",
+			wantErr:   "history starts 2026-11-25: the 2.5 GiB size cap removed older events (retention is 14 days)\n",
 		},
 		{
 			name:      "query after a retention by age",
@@ -184,6 +196,16 @@ func withNetwork(state string, problems ...string) *health.File {
 		State: state, Problems: problems, Flows: 3, Connects: 1250, Dropped: 40, NettopRestarts: 1,
 		DNSInterfaces: 2, Names: 310,
 	}
+	return f
+}
+
+// lowTwoWeeks is a running dashcamd's health file, from one that keeps LOW events as long as the
+// main chain, 14 days.
+func lowTwoWeeks() *health.File {
+	f := dashcamdHealth(eslogger.StateRunning, testNow, time.Time{})
+	r := store.DefaultRetention
+	r.LevelAge[event.LevelLow] = r.MaxAge
+	f.Retention = health.RetentionOf(r)
 	return f
 }
 

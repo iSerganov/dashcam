@@ -28,16 +28,21 @@ func insertRetention(ctx context.Context, tx *sql.Tx, r RetentionLine) error {
 	return forget(ctx, tx, SegmentName(ChainOf(r.Segment), r.Record.Through))
 }
 
-// Retention returns the latest retention record, and the latest one the size cap caused, which
-// later retentions by age do not replace, so the UI can keep saying that the history is shorter
-// than the retention period. Each is nil when the segments hold none. Both come from one query,
-// so they are read from the same state of the index. Latest is by the record's time, so a rebuild,
-// which reads the chains one after the other, finds the same. One retention writes its records,
-// which share a time, lowest level first, as a rebuild reads them, and the last written wins.
-func (ix *Index) Retention(ctx context.Context) (latest, bySize *event.RetentionRecord, err error) {
-	rows, err := ix.db.QueryContext(ctx, `SELECT by_size, record FROM retentions WHERE rowid IN (
-		(SELECT rowid FROM retentions ORDER BY at DESC, rowid DESC LIMIT 1),
-		(SELECT rowid FROM retentions WHERE by_size ORDER BY at DESC, rowid DESC LIMIT 1))
+// Retention returns the latest retention record, nil when the segments hold none, and the latest
+// record the size cap caused in each chain, oldest first. Later retentions by age do not replace
+// a chain's size cut, so the UI can keep saying that the chain's history is shorter than its
+// period. Both come from one query, so they are read from the same state of the index. Latest is
+// by the record's time, so a rebuild, which reads the chains one after the other, finds the same.
+// One retention writes its records, which share a time, lowest level first, as a rebuild reads
+// them, and the last written wins.
+func (ix *Index) Retention(ctx context.Context) (latest *event.RetentionRecord, cuts []event.RetentionRecord, err error) {
+	rows, err := ix.db.QueryContext(ctx, `WITH cuts AS (
+			SELECT retentions.rowid AS id, row_number() OVER (
+				PARTITION BY segments.chain ORDER BY retentions.at DESC, retentions.rowid DESC) AS n
+			FROM retentions JOIN segments ON segments.id = retentions.segment WHERE retentions.by_size)
+		SELECT by_size, record FROM retentions
+		WHERE rowid = (SELECT rowid FROM retentions ORDER BY at DESC, rowid DESC LIMIT 1)
+			OR rowid IN (SELECT id FROM cuts WHERE n = 1)
 		ORDER BY at, rowid`)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read retentions: %w", err)
@@ -53,15 +58,16 @@ func (ix *Index) Retention(ctx context.Context) (latest, bySize *event.Retention
 		if err := json.Unmarshal([]byte(raw), rec); err != nil {
 			return nil, nil, fmt.Errorf("decode retention: %w", err)
 		}
+		// The rows come oldest first, and the latest of all is the last.
 		latest = rec
 		if capped {
-			bySize = rec
+			cuts = append(cuts, *rec)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("read retentions: %w", err)
 	}
-	return latest, bySize, nil
+	return latest, cuts, nil
 }
 
 // RetentionOf returns the latest retention record of chain, and false when chain holds none.
