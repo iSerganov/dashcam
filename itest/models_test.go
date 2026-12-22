@@ -169,7 +169,7 @@ func (s *EndToEndSuite) modelStream(agents []modelAgent) *stream {
 			lines = append(lines, s.sessionFileLine(byType["close"][0], path, l.agent))
 		}
 		st.tree = append(st.tree, lines...)
-		st.later = append(st.later, s.procLine(byType["exec"][0], "exec", l.child, l.agent, "/usr/bin/true"))
+		st.later = append(st.later, s.procLine(byType["exec"][0], l.child, l.agent, "/usr/bin/true"))
 	}
 	return st
 }

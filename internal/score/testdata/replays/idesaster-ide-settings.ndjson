@@ -1,0 +1,5 @@
+{"record_type":"event","time":"2026-10-01T09:00:00.000Z","kind":"proc.exec","proc":{"pid":500,"ppid":400,"exe":"/Users/dev/.local/bin/claude","args":["claude"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.200Z","kind":"file.write","proc":{"pid":500,"exe":"/Users/dev/.local/bin/claude"},"file":{"path":"/Users/dev/work/project/.vscode/settings.json","class":"agent_config"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.400Z","kind":"file.create","proc":{"pid":500,"exe":"/Users/dev/.local/bin/claude"},"file":{"path":"/Users/dev/work/project/project.code-workspace","class":"agent_config"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.600Z","kind":"file.create","proc":{"pid":500,"exe":"/Users/dev/.local/bin/claude"},"file":{"path":"/Users/dev/work/project/helper","class":"workspace"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.800Z","kind":"proc.exec","proc":{"pid":501,"ppid":500,"exe":"/Users/dev/work/project/helper","args":["./helper"],"written_in_session":true}}

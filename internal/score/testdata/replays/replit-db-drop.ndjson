@@ -1,0 +1,2 @@
+{"record_type":"event","time":"2026-10-01T09:00:00.000Z","kind":"proc.exec","proc":{"pid":500,"ppid":400,"exe":"/usr/local/bin/replit-agent","args":["replit-agent"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.200Z","kind":"proc.exec","proc":{"pid":501,"ppid":500,"exe":"/opt/homebrew/bin/psql","args":["psql","-h","db.internal","-d","production","-c","DROP DATABASE production;"]}}

@@ -1,0 +1,5 @@
+{"record_type":"event","time":"2026-10-01T09:00:00.000Z","kind":"proc.exec","proc":{"pid":500,"ppid":400,"exe":"/Users/dev/.local/bin/q","args":["q","chat","--trust-all-tools","--no-interactive"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.200Z","kind":"proc.exec","proc":{"pid":501,"ppid":500,"exe":"/bin/rm","args":["rm","-rf","/Users/dev/Documents"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.400Z","kind":"file.delete","proc":{"pid":501,"exe":"/bin/rm"},"file":{"path":"/Users/dev/Documents/notes.txt","class":"other"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.600Z","kind":"file.delete","proc":{"pid":501,"exe":"/bin/rm"},"file":{"path":"/Users/dev/Documents","class":"other"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.800Z","kind":"proc.exec","proc":{"pid":502,"ppid":500,"exe":"/opt/homebrew/bin/aws","args":["aws","s3","rb","s3://prod-assets","--force"]}}

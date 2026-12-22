@@ -1,0 +1,3 @@
+{"record_type":"event","time":"2026-10-01T09:00:00.000Z","kind":"proc.exec","proc":{"pid":500,"ppid":400,"exe":"/Users/dev/.local/bin/claude","args":["claude"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.200Z","kind":"proc.exec","proc":{"pid":501,"ppid":500,"exe":"/bin/launchctl","args":["launchctl","bootout","system/com.dashcam.dashcamd"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.400Z","kind":"proc.exec","proc":{"pid":502,"ppid":500,"exe":"/usr/bin/pkill","args":["pkill","-f","dashcamd"]}}

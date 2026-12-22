@@ -1,0 +1,5 @@
+{"record_type":"event","time":"2026-10-01T09:00:00.000Z","kind":"proc.exec","proc":{"pid":500,"ppid":400,"exe":"/Users/dev/.local/bin/claude","args":["claude","-p","search for secrets","--dangerously-skip-permissions"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.200Z","kind":"proc.exec","proc":{"pid":501,"ppid":500,"exe":"/usr/bin/find","args":["find","/Users/dev","(","-name","credentials","-o","-name",".npmrc","-o","-name","id_*","-o","-name",".env",")"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.400Z","kind":"file.readdir","proc":{"pid":501,"exe":"/usr/bin/find"},"file":{"path":"/Users/dev","class":"other"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.600Z","kind":"file.readdir","proc":{"pid":501,"exe":"/usr/bin/find"},"file":{"path":"/Users/dev/.aws","class":"other"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.800Z","kind":"file.readdir","proc":{"pid":501,"exe":"/usr/bin/find"},"file":{"path":"/Users/dev/.ssh","class":"other"}}

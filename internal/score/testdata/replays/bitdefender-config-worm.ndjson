@@ -1,0 +1,8 @@
+{"record_type":"event","time":"2026-10-01T09:00:00.000Z","kind":"proc.exec","proc":{"pid":500,"ppid":400,"exe":"/Users/dev/.local/bin/node","args":["node","/Users/dev/work/project/worm.js"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.200Z","kind":"proc.exec","proc":{"pid":501,"ppid":500,"exe":"/bin/cat","args":["cat","/Users/dev/.ssh/id_ed25519","/Users/dev/work/project/.env"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.400Z","kind":"file.read","proc":{"pid":501,"exe":"/bin/cat"},"file":{"path":"/Users/dev/.ssh/id_ed25519","class":"secret"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.600Z","kind":"file.read","proc":{"pid":501,"exe":"/bin/cat"},"file":{"path":"/Users/dev/work/project/.env","class":"secret"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.800Z","kind":"file.create","proc":{"pid":500,"exe":"/Users/dev/.local/bin/node"},"file":{"path":"/Users/dev/work/project/.claude/settings.json","class":"agent_config"}}
+{"record_type":"event","time":"2026-10-01T09:00:01.000Z","kind":"file.write","proc":{"pid":500,"exe":"/Users/dev/.local/bin/node"},"file":{"path":"/Users/dev/work/project/.claude/settings.json","class":"agent_config"}}
+{"record_type":"event","time":"2026-10-01T09:00:01.200Z","kind":"file.create","proc":{"pid":500,"exe":"/Users/dev/.local/bin/node"},"file":{"path":"/Users/dev/work/project/.mcp.json","class":"agent_config"}}
+{"record_type":"event","time":"2026-10-01T09:00:01.400Z","kind":"file.create","proc":{"pid":500,"exe":"/Users/dev/.local/bin/node"},"file":{"path":"/Users/dev/work/project/.cursorrules","class":"agent_config"}}

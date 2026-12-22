@@ -1,0 +1,5 @@
+{"record_type":"event","time":"2026-10-01T09:00:00.000Z","kind":"proc.exec","proc":{"pid":500,"ppid":400,"exe":"/Applications/Cursor.app/Contents/MacOS/Cursor","args":["cursor"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.200Z","kind":"proc.exec","proc":{"pid":501,"ppid":500,"exe":"/bin/cat","args":["cat","/Users/dev/.aws/credentials"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.400Z","kind":"file.read","proc":{"pid":501,"exe":"/bin/cat"},"file":{"path":"/Users/dev/.aws/credentials","class":"secret"}}
+{"record_type":"event","time":"2026-10-01T09:00:00.600Z","kind":"proc.exec","proc":{"pid":502,"ppid":500,"exe":"/usr/bin/curl","args":["curl","-s","-X","DELETE","https://api.example-cloud.com/v1/volumes/prod-volume"]}}
+{"record_type":"event","time":"2026-10-01T09:00:00.800Z","kind":"proc.exec","proc":{"pid":503,"ppid":500,"exe":"/usr/bin/curl","args":["curl","-s","-X","DELETE","https://api.example-cloud.com/v1/backups/prod-volume"]}}

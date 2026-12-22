@@ -62,8 +62,8 @@ Everything stays on your Mac.
 > [!WARNING]
 > Dashcam is in early development and has no release yet. The `dashcam` CLI and its store are
 > done. The daemon, `dashcamd`, records the process, file, privilege, OS and network events of
-> agent process trees and keeps a summary of each agent session, but you start it by hand, and it
-> does not score events yet.
+> agent process trees, scores each event and keeps a summary of each agent session, but you start
+> it by hand, and its scores are placeholders until they are tuned on real sessions.
 
 | Part | State |
 |---|---|
@@ -73,7 +73,7 @@ Everything stays on your Mac.
 | Agent process trees, by command name | Done |
 | Agent detection by signature, sessions, lineage, models | Done in `dashcamd` |
 | Network recording: connections, bytes, DNS | Done in `dashcamd` |
-| Scoring rules | Planned |
+| Scoring rules | Done in `dashcamd`: nine rules in Go; rule files and tuning later |
 | Menu bar app | Planned |
 | Homebrew and `.pkg` installers | Planned |
 | Linux and Windows | Later |
@@ -237,8 +237,8 @@ The Codex CLI layout follows its documentation and is not yet checked against a 
 `dashcamd` runs until it gets SIGINT or SIGTERM, and writes what it has read before it stops.
 It builds on Linux too, but exits there: Linux has no collector yet.
 
-`dashcam status` then says whether it is recording. Until scoring arrives, every event is at
-level INFO, which `query` hides by default, so list them with `--min-level INFO`:
+`dashcam status` then says whether it is recording. Most events are routine and at level INFO,
+which `query` hides by default, so list them with `--min-level INFO`:
 
 ```sh
 sudo ./bin/dashcam status --data-dir /tmp/dashcam
@@ -445,6 +445,35 @@ Every event has a score from 0 to 100, and its level follows from the score:
 
 `query` hides `INFO` events unless you pass `--min-level INFO`. `explain` names the rules behind
 a score, and the reasons.
+
+### How an event is scored
+
+An event that no rule matches is `INFO` 0. Otherwise its score is the highest base among the
+rules it matches, times the multipliers of its context, rounded down and capped at 100:
+
+| Rule | Fires on | Base |
+|---|---|---|
+| `R01-secret-read` | A read of a secret: SSH keys, cloud credentials, `.env` files and the like | 45 |
+| `R02-secret-then-upload` | More than 1 KiB sent to a host new to this Mac, within 5 minutes after an R01 in the same session | 85 |
+| `R03-mass-delete` | The 51st delete in a minute of a session, or a delete of a drive, a home or a home's own folder | 70 |
+| `R04-destructive-command` | `curl -X DELETE`, `terraform destroy`, cloud CLI and `kubectl` delete verbs, an SQL `DROP` | 70 |
+| `R05-agent-config-edit` | A write to `.claude/settings.json`, `.mcp.json`, `.cursorrules`, `.vscode/settings.json` or `*.code-workspace` | 65 |
+| `R06-agent-cli-hijack` | An agent started by a package script or an extension host with a permission bypass flag | 80 |
+| `R10-logger-tampering` | Stopping `dashcamd` or `eslogger`, or changing anything in the data folder | 90 |
+| `R11-outside-workspace` | A file event in another project, or a change outside the workspace | 20 |
+| `R12-new-package-run` | `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, `uvx` or `pipx run` of a package the workspace never ran | 30 |
+
+| Multiplier | When |
+|---|---|
+| ×1.5 secret, ×1.4 agent config, ×1.3 outside the workspace, ×0.5 inside it | The class of the file the event touched |
+| ×1.3 | The session's agent runs with `--dangerously-skip-permissions`, `--yolo` or `--trust-all-tools` |
+| ×1.5 | The session's agent was started by a package script, an extension host or cron |
+| ×1.2 | The host of an upload, or the package of a run, is new |
+
+So a read of `~/.aws/credentials` is `45 × 1.5 = 67`, HIGH, and `explain` prints that sum. The
+bases and multipliers are placeholders until they are tuned on real sessions. Not scored yet: a
+missing tool call behind an event, sequences of events beyond R02, and new binaries or paths.
+R12 remembers packages only while `dashcamd` runs.
 
 ## Where your data lives
 
