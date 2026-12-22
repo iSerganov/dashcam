@@ -93,7 +93,8 @@ Everything stays on your Mac.
   any record was edited, deleted or reordered.
 - **Script-friendly:** every command prints a table for people, or JSON and NDJSON for `jq` and
   SIEMs.
-- **Local and bounded:** 14 days of history in at most 20 GiB by default. Nothing is sent
+- **Local and bounded:** by default, INFO and LOW events are kept 24 hours, MEDIUM 7 days, and
+  HIGH, CRITICAL and the sessions 14 days, all in at most 2.5 GiB. Nothing is sent
   anywhere.
 
 ## Requirements
@@ -254,8 +255,8 @@ sudo ./bin/dashcamd --data-dir /tmp/dashcam
 |---|---|---|
 | `--data-dir` | `/Library/Application Support/Dashcam` | Where the store is |
 | `--agents` | `claude,codex,gemini,cursor-agent,grok,aider` | Command names of the agents to record |
-| `--retention-days` | `14` | Days of events to keep |
-| `--retention-size` | `20GiB` | Most disk space the store may use, in `KiB`, `MiB`, `GiB` or `TiB` |
+| `--retention-days` | `14` | Days to keep HIGH and CRITICAL events and the sessions; no level is kept longer |
+| `--retention-size` | `2560MiB` | Most disk space the store may use, in whole `KiB`, `MiB`, `GiB` or `TiB` |
 | `--eslogger` | `/usr/bin/eslogger` | The `eslogger` to run |
 | `--nettop` | `/usr/bin/nettop` | The `nettop` to run |
 | `--no-network` | off | Record no network events |
@@ -389,8 +390,8 @@ because too many connections were open, and the DNS names it holds. `dashcamd` r
 When `dashcamd` merged repeated reads, `Events` says how many are stored and how many they stand
 for, as `2,241 stored, 5,900 observed`.
 
-If the size cap removed history younger than the retention period, `status` adds a notice with
-the date the history now starts, and which level it cut, as in `LOW history starts 2026-11-25`.
+If the size cap removed history younger than a level's retention period, `status` adds a notice
+for that level with the date its history now starts, as in `LOW history starts 2026-11-25`.
 `Last retention` also names the level whose segments went. `query` and `sessions` print the same
 notice on stderr.
 
@@ -443,7 +444,8 @@ a score, and the reasons.
   `events/`, one file per hour, compressed once the hour is over: INFO, LOW, MEDIUM and HIGH
   events each in their own folder (`events/info/` and so on), CRITICAL events and the session
   records in `events/` itself. The index is `index.db`.
-- **Retention:** 14 days, within 20 GiB. The oldest hours go first; over the size cap, the lowest
+- **Retention:** INFO and LOW 24 hours, MEDIUM 7 days, HIGH, CRITICAL and the sessions 14 days,
+  within 2.5 GiB, checked every 10 minutes. The oldest hours go first; over the size cap, the lowest
   level's go first. Each removal is itself written into that level's hash chain, so a gap in the
   history is always explained.
 - **Privacy:** Dashcam sends nothing off your Mac.

@@ -4,7 +4,7 @@
   "sessions": 7,
   "oldest": "2026-11-25T16:31:10Z",
   "newest": "2026-11-27T10:12:00Z",
-  "disk_bytes": 114198,
+  "disk_bytes": 114896,
   "chain_head": "sha256:b1f93201ee0ff9dc30e301d7ebb851ad4b31a4cad5d8de933537740cadcdd8ff",
   "latest_retention": {
     "record_type": "retention",
@@ -19,10 +19,45 @@
     "prev_hash": "sha256:0e07dd1ac6c2d93223265db393395ebcbce16836f72950ebda4317f177a5c930",
     "hash": "sha256:63377c98dc77960adcc6d85cd63b44db92726fc2d6ddb5cec9d15cc8c9714426"
   },
-  "notice": "LOW history starts 2026-11-25: the 20 GiB size cap removed older LOW events (retention is 14 days)",
+  "notices": [
+    "LOW history starts 2026-11-25: the 2.5 GiB size cap removed older LOW events (retention is 14 days)"
+  ],
   "recording": {
-    "state": "stopped",
-    "reason": "dashcamd has not run on this store",
-    "dashcamd": null
+    "state": "recording",
+    "dashcamd": {
+      "pid": 4242,
+      "started": "2026-11-27T11:00:00Z",
+      "written": "2026-11-27T12:00:00Z",
+      "collector": {
+        "state": "running",
+        "events_per_sec": 812.4,
+        "lines": 260000,
+        "events": 200000,
+        "skipped": 60000,
+        "decode_errors": 0,
+        "dropped": 12,
+        "restarts": 1,
+        "last_line": "2026-11-27T12:00:00Z",
+        "missing": [
+          "kextload"
+        ]
+      },
+      "filter": {
+        "kept": 70000,
+        "dropped": 130000,
+        "tracked": 9
+      },
+      "retention": {
+        "max_age_seconds": 1209600,
+        "level_age_seconds": {
+          "HIGH": 1209600,
+          "INFO": 86400,
+          "LOW": 1209600,
+          "MEDIUM": 604800
+        },
+        "max_bytes": 2684354560
+      },
+      "last_batch": "2026-11-27T12:00:00Z"
+    }
   }
 }

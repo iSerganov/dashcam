@@ -35,7 +35,8 @@ func (s *FlagsSuite) TestFlagsSetTheConfig() {
 			"--retention-days", "3", sizeFlag, "500MiB",
 		}, config{
 			dataDir: "/tmp/dc", eslogger: "/tmp/fake", agents: []string{claude, "codex"},
-			retention: store.Retention{MaxAge: 3 * 24 * time.Hour, MaxBytes: 500 << 20}, timing: defaultTiming,
+			retention: store.Retention{MaxAge: 3 * 24 * time.Hour, LevelAge: store.DefaultRetention.LevelAge, MaxBytes: 500 << 20},
+			timing:    defaultTiming,
 		}},
 	}
 	for _, c := range cases {

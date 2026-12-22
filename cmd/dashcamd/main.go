@@ -100,8 +100,8 @@ func parseFlags(args []string) (config, error) {
 	fs.StringVar(&cfg.nettop, "nettop", "", "nettop binary to run on macOS (default /usr/bin/nettop)")
 	fs.BoolVar(&cfg.noNetwork, "no-network", false, "do not record network flows")
 	agents := fs.String("agents", strings.Join(defaultAgents, ","), "comma-separated command names of the agents to record")
-	days := fs.Int("retention-days", 14, "days of events to keep")
-	fs.Func("retention-size", "most disk space the store may use, such as 500MiB (default 20GiB)", func(v string) error {
+	days := fs.Int("retention-days", 14, "days to keep HIGH and CRITICAL events and the sessions; no level is kept longer")
+	fs.Func("retention-size", "most disk space the store may use, such as 500MiB (default 2560MiB, 2.5 GiB)", func(v string) error {
 		size, err := parseSize(v)
 		cfg.retention.MaxBytes = size
 		return err

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"github.com/iSerganov/dashcam/internal/event"
@@ -56,11 +57,16 @@ func (r *Reader) Close() error {
 	return errors.Join(r.ix.Close(), r.segments.Close())
 }
 
-// Retention returns the latest retention record, and the latest one the size cap caused; each is
-// nil when there has been none. When bySize is not nil and its HistoryFrom is later than the
-// retention period allows, the UI must tell the user the size cap shortened the history.
-func (r *Reader) Retention(ctx context.Context) (latest, bySize *event.RetentionRecord, err error) {
-	return r.ix.Retention(ctx)
+// Retention returns the latest retention record, nil when there has been none, and the latest
+// record the size cap caused in each chain, lowest level first. When a cut's HistoryFrom is later
+// than its chain's Retention.Period allows, the UI must tell the user the size cap shortened
+// that chain's history.
+func (r *Reader) Retention(ctx context.Context) (latest *event.RetentionRecord, cuts []event.RetentionRecord, err error) {
+	latest, cuts, err = r.ix.Retention(ctx)
+	slices.SortStableFunc(cuts, func(a, b event.RetentionRecord) int {
+		return slices.Index(chains, a.Chain) - slices.Index(chains, b.Chain)
+	})
+	return latest, cuts, err
 }
 
 // Sessions returns the summaries of the sessions f selects, the latest started first.

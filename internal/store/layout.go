@@ -28,7 +28,16 @@ func EventsDir(dataDir string) string {
 // chains are the hash chains of a store, lowest level first: one per level below CRITICAL, each
 // in its own folder under EventsDir, then the main chain, "", in EventsDir itself. The main chain
 // holds CRITICAL events and every record that is not an event. chainOf indexes it by level.
-var chains = []string{"info", "low", "medium", "high", ""}
+var chains = []string{infoChain, lowChain, mediumChain, highChain, mainChain}
+
+// The names of the chains, as their folders and the index name them.
+const (
+	infoChain   = "info"
+	lowChain    = "low"
+	mediumChain = "medium"
+	highChain   = "high"
+	mainChain   = ""
+)
 
 // chainOf returns the chain rec is written to. A retention record names its own.
 func chainOf(rec chain.Record) string {

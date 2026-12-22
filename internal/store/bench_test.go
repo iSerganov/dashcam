@@ -2,6 +2,9 @@ package store
 
 import (
 	"fmt"
+	"io/fs"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +102,53 @@ func BenchmarkQueryFullRecords(b *testing.B) {
 			}
 			b.ReportMetric(float64(n), "events")
 		})
+	}
+}
+
+// BenchmarkSize writes six hours of the generator's mix of levels at 50 events a second, the
+// target, through the writer, and reports the bytes an event takes in the index and in the
+// compressed segments of the hours that are over, to check the estimates of the disk the defaults
+// use. Each chain's last hour is left out, as it stays plain until the hour ends.
+func BenchmarkSize(b *testing.B) {
+	const rate, hours = 50, 6
+	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	for b.Loop() {
+		dir := b.TempDir()
+		clock := start
+		w, err := OpenWriter(b.Context(), dir, func() time.Time { return clock })
+		if err != nil {
+			b.Fatal(err)
+		}
+		g := synth.New(1, start)
+		for range rate * hours * 3600 / benchBatch {
+			recs := make([]chain.Record, benchBatch)
+			for i := range recs {
+				ev := g.Next()
+				ev.Time = clock
+				recs[i] = ev
+			}
+			if err := w.Append(b.Context(), recs...); err != nil {
+				b.Fatal(err)
+			}
+			clock = clock.Add(benchBatch * time.Second / rate)
+		}
+		if err := w.Close(); err != nil {
+			b.Fatal(err)
+		}
+		segments, err := DiskSize(EventsDir(dir))
+		if err != nil {
+			b.Fatal(err)
+		}
+		all, err := DiskSize(dir)
+		if err != nil {
+			b.Fatal(err)
+		}
+		compressed, err := compressedSize(EventsDir(dir))
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.ReportMetric(float64(all-segments)/(rate*hours*3600), "index-B/event")
+		b.ReportMetric(float64(compressed)/(rate*(hours-1)*3600), "segment-B/event")
 	}
 }
 
@@ -216,4 +266,18 @@ func appendAndIndex(b *testing.B, w *segment.Writer, ix *index.Index, evs []*eve
 		entries[i] = index.Entry{Event: ev, Segment: locs[i].Segment, Offset: locs[i].Offset}
 	}
 	return ix.Write(b.Context(), index.Batch{Events: entries, Heads: map[string]index.Head{"": {Hash: w.Head()}}})
+}
+
+// compressedSize returns the bytes the compressed segments under dir take.
+func compressedSize(dir string) (int64, error) {
+	var size int64
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || !strings.HasSuffix(d.Name(), ".zst") {
+			return err
+		}
+		n, err := fileSize(d)
+		size += n
+		return err
+	})
+	return size, err
 }

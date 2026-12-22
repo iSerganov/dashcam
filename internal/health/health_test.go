@@ -50,3 +50,14 @@ func (s *HealthSuite) TestReadReportsAMissingFile() {
 	_, err := Read(s.T().TempDir())
 	s.Require().ErrorIs(err, ErrNoFile)
 }
+
+func (s *HealthSuite) TestAFileWithoutLevelPeriodsKeepsEveryLevelAsLongAsTheMainChain() {
+	dir := s.T().TempDir()
+	s.Require().NoError(os.WriteFile(filepath.Join(dir, FileName),
+		[]byte(`{"pid":1,"retention":{"max_age_seconds":86400,"max_bytes":1073741824}}`), 0o600))
+
+	got, err := Read(dir)
+
+	s.Require().NoError(err)
+	s.Equal(store.Retention{MaxAge: 24 * time.Hour, MaxBytes: 1 << 30}, got.Retention.Store())
+}

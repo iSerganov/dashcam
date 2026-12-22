@@ -76,10 +76,10 @@ func (s *RetainSuite) TestSizeCapNoticeOutlivesLaterRetentionsByAge() {
 	r, err := OpenReader(s.T().Context(), s.dir)
 	s.Require().NoError(err)
 	defer func() { s.Require().NoError(r.Close()) }()
-	latest, bySize, err := r.Retention(s.T().Context())
+	latest, cuts, err := r.Retention(s.T().Context())
 	s.Require().NoError(err)
 	s.Equal(&aged, latest)
-	s.Equal(&capped, bySize)
+	s.Equal([]event.RetentionRecord{capped}, cuts)
 	s.requireRebuildGivesTheSameIndex()
 }
 
@@ -165,6 +165,7 @@ func (s *RetainSuite) TestRetainRefusesAPeriodOrCapThatIsNotPositive() {
 	}{
 		{"zero retention", Retention{}},
 		{"negative period", Retention{MaxAge: -day, MaxBytes: 1 << 40}},
+		{"negative level period", Retention{MaxAge: 14 * day, LevelAge: [event.LevelCritical]time.Duration{event.LevelLow: -day}, MaxBytes: 1 << 40}},
 		{"zero size cap", Retention{MaxAge: 14 * day}},
 	}
 	for _, c := range cases {

@@ -39,7 +39,7 @@ type statusView struct {
 	DiskBytes int64                  `json:"disk_bytes"`
 	ChainHead string                 `json:"chain_head,omitempty"`
 	Retention *event.RetentionRecord `json:"latest_retention"`
-	Notice    string                 `json:"notice,omitempty"`
+	Notices   []string               `json:"notices,omitempty"`
 	Recording recordingView          `json:"recording"`
 }
 
@@ -53,7 +53,7 @@ func (a *app) status(ctx context.Context, format output) (err error) {
 	if err != nil {
 		return err
 	}
-	latest, bySize, err := r.Retention(ctx)
+	latest, cuts, err := r.Retention(ctx)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (a *app) status(ctx context.Context, format output) (err error) {
 	}
 	v := statusView{
 		DataDir: a.dataDir, Events: st.Events, Sessions: st.Sessions, Oldest: st.Oldest, Newest: st.Newest,
-		DiskBytes: disk, ChainHead: st.Head, Retention: latest, Notice: a.sizeCapNotice(bySize),
+		DiskBytes: disk, ChainHead: st.Head, Retention: latest, Notices: a.sizeCapNotices(cuts),
 		Recording: a.recording(),
 	}
 	if st.Observed != st.Events {
@@ -104,20 +104,29 @@ func (a *app) statusFields(v statusView) []field {
 		{"Chain head", []string{orDash(v.ChainHead)}},
 		{"Last retention", []string{retention}},
 	}
-	if v.Notice != "" {
-		fields = append(fields, field{"Notice", []string{v.Notice}})
+	if len(v.Notices) > 0 {
+		fields = append(fields, field{"Notice", v.Notices})
 	}
 	return append(fields, a.recordingFields(v.Recording)...)
 }
 
-// sizeCapNotice says when the size cap removed history that the retention period would have
-// kept, and is empty otherwise.
-func (a *app) sizeCapNotice(bySize *event.RetentionRecord) string {
+// sizeCapNotices says, for each chain in cuts, when the size cap removed history that the chain's
+// retention period would have kept.
+func (a *app) sizeCapNotices(cuts []event.RetentionRecord) []string {
 	retention := a.storeRetention()
-	if bySize == nil || !bySize.HistoryFrom.After(a.now().Add(-retention.MaxAge)) {
-		return ""
+	var notices []string
+	for i := range cuts {
+		if period := retention.Period(cuts[i].Chain); cuts[i].HistoryFrom.After(a.now().Add(-period)) {
+			notices = append(notices, a.sizeCapNotice(&cuts[i], period, retention.MaxBytes))
+		}
 	}
-	days := strconv.FormatFloat(retention.MaxAge.Hours()/24, 'f', -1, 64)
+	return notices
+}
+
+// sizeCapNotice says that the size cap of maxBytes removed the history of bySize's chain from
+// before its HistoryFrom, which the chain's period would have kept.
+func (a *app) sizeCapNotice(bySize *event.RetentionRecord, period time.Duration, maxBytes int64) string {
+	days := strconv.FormatFloat(period.Hours()/24, 'f', -1, 64)
 	unit := "days"
 	if days == "1" {
 		unit = "day"
@@ -128,7 +137,7 @@ func (a *app) sizeCapNotice(bySize *event.RetentionRecord) string {
 		history, events = level+" history", level+" events"
 	}
 	return fmt.Sprintf("%s starts %s: the %s size cap removed older %s (retention is %s %s)", history,
-		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), byteSize(retention.MaxBytes), events, days, unit)
+		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), byteSize(maxBytes), events, days, unit)
 }
 
 // chainEvents names what the chain of rec holds.
@@ -142,12 +151,12 @@ func chainEvents(rec *event.RetentionRecord) string {
 // warnSizeCap writes the size-cap notice to stderr, so JSON on stdout stays whole. The notice is
 // advice, so a failure to read the retention or to write it is not a failure of the command.
 func (a *app) warnSizeCap(ctx context.Context, r *store.Reader) {
-	_, bySize, err := r.Retention(ctx)
+	_, cuts, err := r.Retention(ctx)
 	if err != nil {
 		_, _ = fmt.Fprintf(a.stderr, "size-cap notice unavailable: %v\n", err)
 		return
 	}
-	if notice := a.sizeCapNotice(bySize); notice != "" {
+	for _, notice := range a.sizeCapNotices(cuts) {
 		_, _ = fmt.Fprintln(a.stderr, notice)
 	}
 }
