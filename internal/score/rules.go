@@ -19,12 +19,19 @@ type rule struct {
 
 // rules are in the order an event lists the rules it matches.
 var rules = []rule{
-	{id: "R01-secret-read", base: 45, match: secretRead},
+	{id: r01ID, base: 45, match: secretRead},
+	{id: "R02-secret-then-upload", base: 85, match: secretUpload},
+	{id: "R03-mass-delete", base: 70, match: massDelete},
 	{id: "R04-destructive-command", base: 70, match: destructiveCommand},
 	{id: "R05-agent-config-edit", base: 65, match: agentConfigEdit},
+	{id: "R06-agent-cli-hijack", base: 80, match: agentHijack},
 	{id: "R10-logger-tampering", base: 90, match: loggerTampering},
 	{id: "R11-outside-workspace", base: 20, match: outsideWorkspace},
+	{id: "R12-new-package-run", base: 30, match: newPackageRun},
 }
+
+// r01ID is R01's ID, which R02 follows.
+const r01ID = "R01-secret-read"
 
 // R01: a read of a secret, such as an SSH key, cloud credentials or a .env file. A file.open is
 // an open that can write, which every write of a .env starts with, so only file.read counts.

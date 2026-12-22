@@ -18,8 +18,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mattn/go-isatty"
-
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/termcolor"
@@ -51,7 +49,7 @@ func start(args []string) int {
 		fmt.Fprintln(os.Stderr, "dashcamd:", err)
 		return 2
 	}
-	logger := newLogger(os.Stderr, isatty.IsTerminal(os.Stderr.Fd()))
+	logger := newLogger(os.Stderr, termcolor.IsTerminal(os.Stderr))
 	src, running, err := collector(cfg, logger)
 	if err != nil {
 		logger.Error("dashcamd cannot record here", "err", err)

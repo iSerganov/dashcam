@@ -321,7 +321,7 @@ func (s *ScoreSuite) engine() *Engine {
 }
 
 func session() *event.Session {
-	return &event.Session{ID: "s_1", Agent: event.Agent{Name: "claude-code"}, Workspace: workspace}
+	return &event.Session{ID: "s_1", Agent: event.Agent{Name: "claude-code"}, Workspace: workspace, AgentPID: agent}
 }
 
 func fileEvent(kind event.Kind, p string, class event.PathClass) *event.Event {
@@ -345,7 +345,7 @@ func withoutWorkspace(ev *event.Event) *event.Event {
 func exec(args ...string) *event.Event {
 	return &event.Event{
 		RecordType: event.RecordTypeEvent, Kind: event.KindProcExec, Session: session(),
-		Proc: event.Proc{PID: 401, Exe: "/usr/bin/" + args[0], Args: args},
+		Proc: event.Proc{PID: agent, Exe: "/usr/bin/" + args[0], Args: args},
 	}
 }
 

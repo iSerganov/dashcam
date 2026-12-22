@@ -4,12 +4,16 @@
 package score
 
 import (
+	"crypto/rand"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/oklog/ulid/v2"
 
 	"github.com/iSerganov/dashcam/internal/event"
 )
@@ -25,14 +29,36 @@ type Config struct {
 
 // Engine scores events. It is not safe for concurrent use.
 type Engine struct {
-	dataDir string
-	pid     string
+	dataDir  string
+	pid      string
+	entropy  *ulid.MonotonicEntropy
+	sessions map[string]*state
+	// packages are the packages each workspace ran, for R12; remembered counts them all.
+	packages   map[string]map[string]struct{}
+	remembered int
+	// current is the state of the session of the event being scored, nil when it is not open.
+	current *state
+	found   found
+}
+
+// found is what the session rules learned about the event being scored.
+type found struct {
+	// related is the ID of the R01 event that R02 follows.
+	related string
+	// novelty says what was new, for the ×1.2 of R02 and R12.
+	novelty string
+	// burst is the target multiplier of an R03 burst, which replaces the file's.
+	burst *multiplier
 }
 
 // New returns an Engine for the dashcamd that cfg describes. It fails when the data folder is
 // not an absolute path, which no path eslogger reports could be inside.
 func New(cfg Config) (*Engine, error) {
-	e := &Engine{}
+	e := &Engine{
+		entropy:  ulid.Monotonic(rand.Reader, 0),
+		sessions: map[string]*state{},
+		packages: map[string]map[string]struct{}{},
+	}
 	if cfg.DataDir != "" {
 		if !filepath.IsAbs(cfg.DataDir) {
 			return nil, fmt.Errorf("data folder %q is not an absolute path", cfg.DataDir)
@@ -58,18 +84,23 @@ func resolve(dir string) string {
 	return filepath.Join(resolve(parent), filepath.Base(dir))
 }
 
-// Score sets ev's Score, Level, Rules and Reasons from the rules it matches, replacing what they
-// held. The reasons hold one line per rule, then one per multiplier, then how the score adds up.
-// An event no rule matches is INFO, 0, with no reasons.
+// Score gives ev an ID when it has none, and sets its Score, Level, Rules, Reasons and Related
+// from the rules it matches, replacing what they held. The reasons hold one line per rule, then
+// one per multiplier, then how the score adds up. An event no rule matches is INFO, 0, with no
+// reasons. Score counts ev toward its session's state, so each event is scored once.
 func (e *Engine) Score(ev *event.Event) {
-	ev.Score, ev.Level, ev.Rules, ev.Reasons = 0, event.LevelInfo, nil, nil
-	c := commandOf(ev)
-	var matched []*rule
-	for i := range rules {
-		if rules[i].match(e, ev, c) {
-			matched = append(matched, &rules[i])
-		}
+	if ev.ID == "" {
+		ev.ID = e.newID(ev.Time)
 	}
+	ev.Score, ev.Level, ev.Rules, ev.Reasons, ev.Related = 0, event.LevelInfo, nil, nil, nil
+	e.current, e.found = nil, found{}
+	if ev.Session != nil {
+		e.current = e.sessions[ev.Session.ID]
+	}
+	if e.current != nil {
+		e.current.observe(ev)
+	}
+	matched := e.match(ev)
 	if len(matched) == 0 {
 		return
 	}
@@ -80,7 +111,10 @@ func (e *Engine) Score(ev *event.Event) {
 	}
 	best := slices.MaxFunc(matched, func(a, b *rule) int { return a.base - b.base })
 	num, den, sum := best.base, 1, strconv.Itoa(best.base)
-	for _, m := range multipliers(ev) {
+	if e.found.related != "" {
+		ev.Related = []string{e.found.related}
+	}
+	for _, m := range e.multipliers(ev) {
 		ev.Reasons = append(ev.Reasons, m.reason+" ×"+m.text())
 		num, den, sum = num*m.tenths, den*10, sum+" × "+m.text()
 	}
@@ -90,6 +124,31 @@ func (e *Engine) Score(ev *event.Event) {
 	}
 	ev.Reasons = append(ev.Reasons, fmt.Sprintf("score %d = %s", ev.Score, sum))
 	ev.Level = event.LevelOf(ev.Score)
+}
+
+// newID returns a ULID for an event at t. A time before 1970 or after the year 10889 has none, and
+// gets one for now.
+func (e *Engine) newID(t time.Time) string {
+	id, err := ulid.New(ulid.Timestamp(t), e.entropy)
+	if err != nil {
+		return ulid.Make().String()
+	}
+	return id.String()
+}
+
+// match returns the rules ev matches, and keeps an R01 event for R02.
+func (e *Engine) match(ev *event.Event) []*rule {
+	c := commandOf(ev)
+	var matched []*rule
+	for i := range rules {
+		if rules[i].match(e, ev, c) {
+			matched = append(matched, &rules[i])
+		}
+	}
+	if e.current != nil && len(matched) > 0 && matched[0].id == r01ID {
+		e.current.remember(ev)
+	}
+	return matched
 }
 
 // multiplier scales a score by tenths/10, so that 65 × 1.4 is 91 exactly, not 90.99… rounded
@@ -103,31 +162,51 @@ func (m multiplier) text() string {
 	return strconv.Itoa(m.tenths/10) + "." + strconv.Itoa(m.tenths%10)
 }
 
-// multipliers returns the multipliers of ev's context. In Phase 1 that is the class of the file
-// an event touched: no tool call is ever linked yet, so the multiplier for a missing one would
-// scale every score alike.
-func multipliers(ev *event.Event) []multiplier {
+// multipliers returns the multipliers of ev's context: the class of the file it touched, or an
+// R03 burst's, then how its session's agent started, then what was new. No tool call is ever
+// linked in Phase 1, so the multiplier for a missing one would scale every score alike.
+func (e *Engine) multipliers(ev *event.Event) []multiplier {
+	ms := target(ev)
+	if e.found.burst != nil {
+		ms = []multiplier{*e.found.burst}
+	}
+	if e.current != nil {
+		ms = append(ms, e.current.provenance()...)
+	}
+	if e.found.novelty != "" {
+		ms = append(ms, multiplier{tenths: 12, reason: e.found.novelty})
+	}
+	return ms
+}
+
+// targets are the multipliers of the file classes that have their own. temp has none: a
+// temporary file is neither the project's nor someone else's.
+var targets = map[event.PathClass]multiplier{
+	event.PathSecret:      {tenths: 15, reason: "secret path"},
+	event.PathAgentConfig: {tenths: 14, reason: "agent config path"},
+	event.PathWorkspace:   {tenths: 5, reason: "inside the workspace"},
+}
+
+func target(ev *event.Event) []multiplier {
 	if ev.File == nil {
 		return nil
 	}
-	switch ev.File.Class {
-	case event.PathSecret:
-		return []multiplier{{tenths: 15, reason: "secret path"}}
-	case event.PathAgentConfig:
-		return []multiplier{{tenths: 14, reason: "agent config path"}}
-	case event.PathWorkspace:
-		return []multiplier{{tenths: 5, reason: "inside the workspace"}}
-	case event.PathOtherProject, event.PathSystem, event.PathPersistence:
+	if m, ok := targets[ev.File.Class]; ok {
+		return []multiplier{m}
+	}
+	if elsewhere(ev) {
 		return []multiplier{{tenths: 13, reason: "outside the workspace"}}
-	case event.PathOther:
-		// With no workspace known, inside and outside cannot be told apart.
-		if hasWorkspace(ev) {
-			return []multiplier{{tenths: 13, reason: "outside the workspace"}}
-		}
-	case event.PathTemp:
-		// A temporary file is neither the project's nor someone else's.
 	}
 	return nil
+}
+
+// outsideClasses are the classes of files outside the workspace, besides other.
+var outsideClasses = []event.PathClass{event.PathOtherProject, event.PathSystem, event.PathPersistence}
+
+// elsewhere reports whether ev's file is outside the workspace. With no workspace known, inside
+// and outside cannot be told apart for a file of class other.
+func elsewhere(ev *event.Event) bool {
+	return slices.Contains(outsideClasses, ev.File.Class) || ev.File.Class == event.PathOther && hasWorkspace(ev)
 }
 
 func hasWorkspace(ev *event.Event) bool {
@@ -143,12 +222,15 @@ var verbs = map[event.Kind]string{
 	event.KindFileChown: "changed the owner of", event.KindFileReaddir: "listed",
 }
 
-// describe says what ev did, quoting only what it stores: its path or its redacted command line.
+// describe says what ev did, quoting only what it stores: its path, its host and the bytes it
+// sent, or its redacted command line.
 // An event with a file whose kind has no verb, such as os.persist, is named by its kind.
 func describe(ev *event.Event) string {
 	switch {
 	case ev.Kind == event.KindFileRename && ev.File != nil:
 		return "renamed " + ev.File.OldPath + " to " + ev.File.Path
+	case ev.Net != nil:
+		return fmt.Sprintf("sent %d bytes to %s", ev.Net.BytesOut, ev.Net.Host())
 	case ev.File != nil:
 		verb, ok := verbs[ev.Kind]
 		if !ok {
