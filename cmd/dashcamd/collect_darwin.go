@@ -44,6 +44,11 @@ func snapshot(pids []int) []flows.Process {
 	return out
 }
 
+// lineageReader returns proctree.Lineage, which reads a process's parents for the scorer.
+func lineageReader() func(pid int) []proctree.Proc {
+	return proctree.Lineage
+}
+
 // Hash workers and queue length: placeholders, to be set from a measured agent session.
 const hashWorkers, hashQueue = 2, 256
 

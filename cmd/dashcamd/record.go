@@ -21,6 +21,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 	"github.com/iSerganov/dashcam/internal/pipeline/session"
 	"github.com/iSerganov/dashcam/internal/pipeline/summary"
+	"github.com/iSerganov/dashcam/internal/score"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
 )
@@ -58,6 +59,8 @@ type recorder struct {
 	src     source
 	net     network
 	running func() ([]proctree.Proc, error)
+	// lineage reads a process and its parents; nil where it cannot.
+	lineage func(pid int) []proctree.Proc
 	logger  *slog.Logger
 	now     func() time.Time
 
@@ -73,6 +76,7 @@ type recorder struct {
 	models    *modelState
 	summaries *summary.Tracker
 	classes   *pathclass.Classifier
+	scorer    *score.Engine
 	entropy   *ulid.MonotonicEntropy
 	restarts  int64
 	netState  netState
@@ -87,21 +91,16 @@ type recorder struct {
 }
 
 func (r *recorder) run(ctx context.Context) (err error) {
+	r.scorer, err = score.New(score.Config{DataDir: r.cfg.dataDir, PID: os.Getpid()})
+	if err != nil {
+		return err
+	}
 	w, err := store.OpenWriter(ctx, r.cfg.dataDir, r.now)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, w.Close()) }()
-	r.tree = proctree.New(r.cfg.agents)
-	r.sessions = session.New(maxSessionPaths)
-	r.merger = merge.New(merge.DefaultWindow)
-	r.writes = merge.NewWrites(merge.WriteWindow, maxSessionPaths)
-	r.pending = newPendingHashes(r.hasher)
-	r.models = newModelState(r.files)
-	r.usage = map[int]usageSample{}
-	r.summaries = summary.New()
-	r.classes = pathclass.New()
-	r.entropy = ulid.Monotonic(rand.Reader, 0)
+	r.startPipeline()
 	r.started = r.now()
 	r.health(ctx, false)
 	r.seed(ctx)
@@ -132,6 +131,20 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	err = r.loop(context.WithoutCancel(ctx), w, recs, net, workers)
 	r.health(ctx, err == nil)
 	return err
+}
+
+// startPipeline makes the stages each event passes through, empty.
+func (r *recorder) startPipeline() {
+	r.tree = proctree.New(r.cfg.agents)
+	r.sessions = session.New(maxSessionPaths)
+	r.merger = merge.New(merge.DefaultWindow)
+	r.writes = merge.NewWrites(merge.WriteWindow, maxSessionPaths)
+	r.pending = newPendingHashes(r.hasher)
+	r.models = newModelState(r.files)
+	r.usage = map[int]usageSample{}
+	r.summaries = summary.New()
+	r.classes = pathclass.New()
+	r.entropy = ulid.Monotonic(rand.Reader, 0)
 }
 
 // results are where the recorder's workers deliver, nil for a worker that does not run. The loop
@@ -214,7 +227,7 @@ func (r *recorder) finish(ctx context.Context, w *store.Writer, batch []chain.Re
 func (r *recorder) attribute(rec *eslogger.Record) []*event.Event {
 	att, keep := r.tree.Keep(rec)
 	changes := r.tree.Changes()
-	r.applyChanges(changes, rec.Event.Time, true)
+	r.applyChanges(changes, &rec.Event, true)
 	var ready []*event.Event
 	if keep {
 		ev := &rec.Event
@@ -236,7 +249,7 @@ func (r *recorder) attribute(rec *eslogger.Record) []*event.Event {
 		// The flows of a session's last process close now, so they count in its last record.
 		flowEvents = r.pollNet()
 	}
-	r.applyChanges(changes, rec.Event.Time, false)
+	r.applyChanges(changes, &rec.Event, false)
 	return append(append(closing, ready...), flowEvents...)
 }
 
@@ -256,8 +269,9 @@ func appendEvents(batch []chain.Record, events []*event.Event) []chain.Record {
 	return batch
 }
 
-// store counts ev and passes it to the merger, and returns the events ready to write. An open of
-// a folder is only counted in the summary: it is not an event of the session.
+// store scores ev, counts it and passes it to the merger, and returns the events ready to write.
+// An open of a folder is only counted in the summary: it is not an event of the session. A
+// scored event is above INFO, so the noise list, the cap and the merger all leave it be.
 func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
 	isRead := ev.Kind == event.KindFileRead
 	if isRead && rec.Directory {
@@ -265,6 +279,7 @@ func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
 		return nil
 	}
 	r.addDetail(rec, ev)
+	r.scorer.Score(ev)
 	r.sessions.Observe(ev.Session.ID, ev)
 	r.followSessionFile(ev)
 	if isRead {
@@ -340,13 +355,25 @@ func cappable(ev *event.Event) bool {
 	return ev.File == nil || !protectedClasses[ev.File.Class]
 }
 
-// applyChanges passes the opened or the closed sessions of changes to the tracker.
-func (r *recorder) applyChanges(changes []proctree.SessionChange, at time.Time, opened bool) {
+// applyChanges passes the opened or the closed sessions of changes, which ev brought, to the
+// tracker and the scorer.
+func (r *recorder) applyChanges(changes []proctree.SessionChange, ev *event.Event, opened bool) {
 	for _, c := range changes {
 		if c.Opened == opened {
-			r.sessions.Apply(c, at)
+			r.apply(c, ev.Time, ev)
 		}
 	}
+}
+
+// apply passes one session change to the tracker and the scorer. opener is the event that
+// brought it, nil for a session found running.
+func (r *recorder) apply(c proctree.SessionChange, at time.Time, opener *event.Event) {
+	r.sessions.Apply(c, at)
+	if !c.Opened {
+		r.scorer.Close(c.ID)
+		return
+	}
+	r.scorer.Open(c.ID, r.scoreSession(c.AgentPID, opener))
 }
 
 // lateGrace is how long after a window ends the recorder waits before it releases the window's
@@ -385,7 +412,7 @@ func (r *recorder) withDue(batch []chain.Record, final bool) []chain.Record {
 	return batch
 }
 
-// write stamps each event with an ID and the host, and appends the batch, trying again after a
+// write stamps each event with the host, and with an ID when scoring gave it none, and appends the batch, trying again after a
 // wait. It returns the last error once every try failed, so dashcamd exits and launchd restarts
 // it, rather than dropping the batch.
 func (r *recorder) write(ctx context.Context, w *store.Writer, batch []chain.Record) error {
@@ -394,11 +421,14 @@ func (r *recorder) write(ctx context.Context, w *store.Writer, batch []chain.Rec
 	}
 	for _, rec := range batch {
 		if ev, isEvent := rec.(*event.Event); isEvent {
-			id, err := ulid.New(ulid.Timestamp(ev.Time), r.entropy)
-			if err != nil {
-				return err
+			if ev.ID == "" {
+				id, err := ulid.New(ulid.Timestamp(ev.Time), r.entropy)
+				if err != nil {
+					return err
+				}
+				ev.ID = id.String()
 			}
-			ev.ID, ev.Host = id.String(), r.host
+			ev.Host = r.host
 		}
 	}
 	var err error
@@ -433,7 +463,7 @@ func (r *recorder) seed(ctx context.Context) {
 	r.tree.Seed(running)
 	now := r.now()
 	for _, c := range r.tree.Changes() {
-		r.sessions.Apply(c, now)
+		r.apply(c, now, nil)
 	}
 }
 

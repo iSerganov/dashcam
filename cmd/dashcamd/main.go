@@ -70,6 +70,7 @@ func start(args []string) int {
 		files:     newModelReader(),
 		readUsage: usageReader(),
 		running:   running,
+		lineage:   lineageReader(),
 		logger:    logger,
 		now:       time.Now,
 		host:      host,

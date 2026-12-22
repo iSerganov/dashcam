@@ -22,6 +22,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 	"github.com/iSerganov/dashcam/internal/pipeline/session"
 	"github.com/iSerganov/dashcam/internal/pipeline/summary"
+	"github.com/iSerganov/dashcam/internal/score"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/index"
 )
@@ -391,10 +392,15 @@ func (s *RecordSuite) TestAnEsloggerRestartSeedsTheTreeAgain() {
 	s.Require().NoError(<-done)
 }
 
+// recorder returns a recorder of src, with a scorer for the tests that do not run it.
 func (s *RecordSuite) recorder(src source) *recorder {
+	dataDir := s.T().TempDir()
+	scorer, err := score.New(score.Config{DataDir: dataDir})
+	s.Require().NoError(err)
 	return &recorder{
+		scorer: scorer,
 		cfg: config{
-			dataDir:   s.T().TempDir(),
+			dataDir:   dataDir,
 			agents:    []string{claude},
 			retention: store.DefaultRetention,
 			timing: timing{

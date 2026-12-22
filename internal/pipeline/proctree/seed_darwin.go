@@ -19,22 +19,48 @@ func Running() ([]Proc, error) {
 	}
 	procs := make([]Proc, 0, len(kps))
 	for i := range kps {
-		kp := &kps[i]
-		pid := int(kp.Proc.P_pid)
-		exe, args := procArgs(pid)
-		procs = append(procs, Proc{
-			PID:   pid,
-			PPID:  int(kp.Eproc.Ppid),
-			Name:  unix.ByteSliceToString(kp.Proc.P_comm[:]),
-			Exe:   exe,
-			Args:  args,
-			Start: time.Unix(kp.Proc.P_starttime.Unix()),
-		})
+		procs = append(procs, procOf(&kps[i], 2))
 	}
 	return procs, nil
 }
 
-func procArgs(pid int) (exe string, args []string) {
+// Lineage depth and arguments: enough to see an npm or editor process above a shell or two.
+const (
+	lineageDepth = 8
+	lineageArgs  = 8
+)
+
+// Lineage returns the process pid, then up to 8 of its parents, nearest first, each with its
+// first 8 arguments. It stops below launchd, and at a process that is already gone.
+func Lineage(pid int) []Proc {
+	var procs []Proc
+	for len(procs) <= lineageDepth && pid > 1 {
+		kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+		if err != nil || int(kp.Proc.P_pid) != pid {
+			break
+		}
+		p := procOf(kp, lineageArgs)
+		procs = append(procs, p)
+		pid = p.PPID
+	}
+	return procs
+}
+
+// procOf returns the process kp describes, with at most maxArgs arguments.
+func procOf(kp *unix.KinfoProc, maxArgs int) Proc {
+	pid := int(kp.Proc.P_pid)
+	exe, args := procArgs(pid, maxArgs)
+	return Proc{
+		PID:   pid,
+		PPID:  int(kp.Eproc.Ppid),
+		Name:  unix.ByteSliceToString(kp.Proc.P_comm[:]),
+		Exe:   exe,
+		Args:  args,
+		Start: time.Unix(kp.Proc.P_starttime.Unix()),
+	}
+}
+
+func procArgs(pid, maxArgs int) (exe string, args []string) {
 	// The kernel refuses another user's process unless dashcamd runs as root, and then the process
 	// is matched by its name only. The buffer holds argc, the executable path, NUL padding, then
 	// the arguments, each ending in a NUL.
@@ -48,7 +74,7 @@ func procArgs(pid int) (exe string, args []string) {
 		return "", nil
 	}
 	rest = bytes.TrimLeft(rest, "\x00")
-	args = make([]string, 0, min(argc, 2))
+	args = make([]string, 0, max(0, min(argc, maxArgs)))
 	for len(args) < cap(args) {
 		arg, after, found := bytes.Cut(rest, []byte{0})
 		if !found {

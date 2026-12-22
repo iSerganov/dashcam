@@ -192,7 +192,7 @@ func agentHijack(e *Engine, ev *event.Event, _ command) bool {
 }
 
 // provenance returns the multipliers of how the session's agent started: a bypass flag, and a
-// package script or cron as its launcher. An extension host counts only inside R06.
+// package script, an extension host or cron as its launcher.
 func (st *state) provenance() []multiplier {
 	var ms []multiplier
 	if st.bypass {
@@ -201,9 +201,11 @@ func (st *state) provenance() []multiplier {
 	switch st.launcher {
 	case LauncherPackageScript:
 		ms = append(ms, multiplier{tenths: 15, reason: "agent started by a package script"})
+	case LauncherExtensionHost:
+		ms = append(ms, multiplier{tenths: 15, reason: "agent started by an extension host"})
 	case LauncherCron:
 		ms = append(ms, multiplier{tenths: 15, reason: "agent started by cron"})
-	case LauncherOther, LauncherExtensionHost:
+	case LauncherOther:
 	}
 	return ms
 }
