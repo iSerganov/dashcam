@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/event/synth"
 	"github.com/iSerganov/dashcam/internal/store/chain"
 	"github.com/iSerganov/dashcam/internal/store/index"
@@ -46,6 +47,7 @@ func (s *RebuildSuite) TestRebuildGivesTheIndexTheWriterBuilt() {
 		s.Run(c.name, func() {
 			s.writeStore()
 			want := s.snapshot()
+			s.Require().Len(want.pauses, 2, "the writer indexed the pause it ended and the one still open")
 			c.damage()
 
 			skipped, err := Rebuild(s.T().Context(), s.dir)
@@ -129,8 +131,8 @@ func (s *RebuildSuite) writeSegment(name string, content []byte) {
 }
 
 // writeStore records synthetic events over a few hours through the store's Writer, as dashcamd
-// would. The session summaries come last, one of them twice, so the index must keep each
-// session's last summary.
+// would. The session summaries come next, one of them twice, so the index must keep each
+// session's last summary, and last a pause that was resumed and one still open.
 func (s *RebuildSuite) writeStore() {
 	w, err := OpenWriter(s.T().Context(), s.dir, s.now)
 	s.Require().NoError(err)
@@ -144,6 +146,13 @@ func (s *RebuildSuite) writeStore() {
 	for _, rec := range append(sessions, &updated) {
 		s.Require().NoError(w.Append(s.T().Context(), rec))
 	}
+	s.Require().NoError(w.Append(s.T().Context(),
+		&event.PauseRecord{RecordType: event.RecordTypePause, Time: s.clock, Action: event.PauseStart, By: event.ByApp,
+			Requester: &event.Requester{UID: 501, PID: 812, Exe: "/Applications/Dashcam.app/Contents/MacOS/Dashcam"}},
+		&event.PauseRecord{RecordType: event.RecordTypePause, Time: s.clock.Add(time.Minute), Action: event.PauseEnd, By: event.ByTimer},
+		&event.PauseRecord{RecordType: event.RecordTypePause, Time: s.clock.Add(2 * time.Minute), Action: event.PauseStart, By: event.ByCLI,
+			Requester: &event.Requester{PID: 4100, Exe: "/usr/local/bin/dashcam"}},
+	))
 	s.Require().NoError(w.Close())
 }
 

@@ -44,6 +44,17 @@ CREATE TABLE IF NOT EXISTS retentions (
   record  TEXT NOT NULL
 );
 
+-- One row per pause, from the record that started it. The record that ends the pause fills in
+-- ended_at and ended_by, which are NULL while it lasts. Times are in nanoseconds.
+CREATE TABLE IF NOT EXISTS pauses (
+  hash       TEXT PRIMARY KEY,
+  segment    INTEGER NOT NULL REFERENCES segments(id),
+  started_at INTEGER NOT NULL,
+  ended_at   INTEGER,
+  ended_by   TEXT,
+  record     TEXT NOT NULL
+);
+
 -- Values repeated on many event rows are stored once, here, and referenced by id.
 CREATE TABLE IF NOT EXISTS strings (
   id    INTEGER PRIMARY KEY,

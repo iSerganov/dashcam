@@ -88,9 +88,9 @@ func (ix *Index) RetentionOf(ctx context.Context, chain string) (event.Retention
 	return rec, true, nil
 }
 
-// forget deletes the rows of the events, sessions and retention records whose lines are in
-// segment through, named as SegmentName names it, or in a segment of the same chain before it. A
-// session's line is its latest summary.
+// forget deletes the rows of the events, sessions, retention records and pauses whose lines are
+// in segment through, named as SegmentName names it, or in a segment of the same chain before it.
+// A session's line is its latest summary, and a pause's the record that started it.
 func forget(ctx context.Context, tx *sql.Tx, through string) error {
 	const gone = `(SELECT id FROM segments WHERE chain = ? AND name <= ?)`
 	var indexed bool
@@ -104,6 +104,7 @@ func forget(ctx context.Context, tx *sql.Tx, through string) error {
 		`DELETE FROM events WHERE segment IN ` + gone,
 		`DELETE FROM sessions WHERE segment IN ` + gone,
 		`DELETE FROM retentions WHERE segment IN ` + gone,
+		`DELETE FROM pauses WHERE segment IN ` + gone,
 		`DELETE FROM segments WHERE id IN ` + gone,
 	} {
 		if _, err := tx.ExecContext(ctx, q, ChainOf(through), through); err != nil {
