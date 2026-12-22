@@ -3,6 +3,7 @@ package main
 import (
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
@@ -12,8 +13,9 @@ import (
 // packageManagers are the programs whose scripts can start an agent.
 var packageManagers = []string{"npm", "npx", "pnpm", "yarn", "bun"}
 
-// npmWords are the arguments that make node a package manager or its install script.
-var npmWords = []string{"npm", "npm-cli.js", "npx-cli.js", "postinstall", "preinstall", "install"}
+// npmWords are the arguments that make node a package manager or its install script, by their
+// base name without a script extension, so postinstall.js and npm-cli.js count.
+var npmWords = []string{"npm", "npm-cli", "npx-cli", "postinstall", "preinstall", "install"}
 
 // extensionHosts are the editors' extension host processes. The process table cuts names to 16
 // bytes, so they are matched by the executable's name.
@@ -29,7 +31,7 @@ func launcherOf(parents []proctree.Proc) score.Launcher {
 		}
 		args := make([]string, len(p.Args))
 		for i, arg := range p.Args {
-			args[i] = path.Base(arg)
+			args[i] = strings.TrimSuffix(path.Base(arg), path.Ext(arg))
 		}
 		switch {
 		case slices.Contains(packageManagers, name),

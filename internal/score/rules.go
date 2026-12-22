@@ -175,12 +175,12 @@ func (e *Engine) inDataDir(p string) bool {
 
 // R11: any file event in another project, and a change to a file outside the workspace. Reads
 // outside it are left out: an agent reads tools and caches there all the time.
-func outsideWorkspace(_ *Engine, ev *event.Event, _ command) bool {
+func outsideWorkspace(e *Engine, ev *event.Event, _ command) bool {
 	if ev.File == nil {
 		return false
 	}
 	return ev.File.Class == event.PathOtherProject ||
-		ev.File.Class == event.PathOther && hasWorkspace(ev) && changes(ev.Kind)
+		ev.File.Class == event.PathOther && e.workspace(ev) != "" && changes(ev.Kind)
 }
 
 // changing are the kinds of events that change a file's content or where it is.

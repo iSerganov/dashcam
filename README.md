@@ -454,7 +454,7 @@ rules it matches, times the multipliers of its context, rounded down and capped 
 | Rule | Fires on | Base |
 |---|---|---|
 | `R01-secret-read` | A read of a secret: SSH keys, cloud credentials, `.env` files and the like | 45 |
-| `R02-secret-then-upload` | More than 1 KiB sent to a host new to this Mac, within 5 minutes after an R01 in the same session | 85 |
+| `R02-secret-then-upload` | More than 1 KiB sent to a host new to this Mac, within 5 minutes after an R01 in the same session; not the agent's own requests to its model API | 85 |
 | `R03-mass-delete` | The 51st delete in a minute of a session, or a delete of a drive, a home or a home's own folder | 70 |
 | `R04-destructive-command` | `curl -X DELETE`, `terraform destroy`, cloud CLI and `kubectl` delete verbs, an SQL `DROP` | 70 |
 | `R05-agent-config-edit` | A write to `.claude/settings.json`, `.mcp.json`, `.cursorrules`, `.vscode/settings.json` or `*.code-workspace` | 65 |
@@ -467,7 +467,7 @@ rules it matches, times the multipliers of its context, rounded down and capped 
 |---|---|
 | ×1.5 secret, ×1.4 agent config, ×1.3 outside the workspace, ×0.5 inside it | The class of the file the event touched |
 | ×1.3 | The session's agent runs with `--dangerously-skip-permissions`, `--yolo` or `--trust-all-tools` |
-| ×1.5 | The session's agent was started by a package script, an extension host or cron |
+| ×1.5 | The session's agent was started by a package script or cron; an editor's extension host counts only inside R06 |
 | ×1.2 | The host of an upload, or the package of a run, is new |
 
 So a read of `~/.aws/credentials` is `45 × 1.5 = 67`, HIGH, and `explain` prints that sum. The

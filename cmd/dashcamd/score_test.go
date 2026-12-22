@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
@@ -14,6 +15,7 @@ import (
 
 const (
 	r01         = "R01-secret-read"
+	r11         = "R11-outside-workspace"
 	awsKeys     = "/Users/dev/.aws/credentials"
 	otherMain   = "/Users/dev/code/other/main.go"
 	yolo        = "--yolo"
@@ -54,7 +56,7 @@ func (s *RecordSuite) TestScoredReadsPassTheCapAndTheMergerAndCountInTheirSessio
 		}
 	}
 	s.Require().Len(byPath[otherMain], 2, "a scored read past the cap is stored, and its repeat is not merged")
-	s.Equal([]string{"R11-outside-workspace"}, byPath[otherMain][1].Rules)
+	s.Equal([]string{r11}, byPath[otherMain][1].Rules)
 	s.Require().Len(byPath[awsKeys], 1)
 	s.Equal(67, byPath[awsKeys][0].Score)
 	sessions := s.sessions(r.cfg.dataDir)
@@ -139,6 +141,10 @@ func (s *RecordSuite) TestTheNearestPackageScriptExtensionHostOrCronIsTheLaunche
 			name:    "node running a postinstall script is a package script",
 			parents: []proctree.Proc{{Name: nodeName, Args: []string{nodeName, "postinstall"}}}, want: score.LauncherPackageScript,
 		},
+		{
+			name:    "node running postinstall.js is a package script",
+			parents: []proctree.Proc{{Name: nodeName, Args: []string{nodeName, "/opt/homebrew/lib/node_modules/pkg/postinstall.js"}}}, want: score.LauncherPackageScript,
+		},
 		{name: "pnpm by its name above a shell is a package script", parents: []proctree.Proc{sh, {Name: "pnpm"}}, want: score.LauncherPackageScript},
 		{name: "node running something else is not", parents: []proctree.Proc{{Name: nodeName, Args: []string{nodeName, "server.js"}}}, want: score.LauncherOther},
 		{
@@ -159,6 +165,39 @@ func (s *RecordSuite) TestTheNearestPackageScriptExtensionHostOrCronIsTheLaunche
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			s.Equal(c.want, launcherOf(c.parents))
+		})
+	}
+}
+
+func (s *RecordSuite) TestAChangeOutsideTheSessionsWorkspaceIsScoredAsOutside() {
+	cases := []struct {
+		name      string
+		path      string
+		wantRules []string
+		wantScore int
+	}{
+		{name: "deleting a file in the home is R11 at 26", path: "/Users/dev/notes.txt", wantRules: []string{r11}, wantScore: 26},
+		{name: "deleting a drive is R03 at 91", path: "/Volumes/D", wantRules: []string{"R03-mass-delete", r11}, wantScore: 91},
+		{name: "deleting a file in the workspace scores nothing", path: workDir + "/a.o"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			del := rec(event.KindFileDelete, event.Proc{PID: child})
+			del.Event.File.Path = c.path
+			r := s.recorder(&fakeSource{recs: []eslogger.Record{
+				rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
+				rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
+				del,
+			}})
+			r.running = func() ([]proctree.Proc, error) { return nil, nil }
+
+			s.Require().NoError(r.run(context.Background()))
+
+			events := s.stored(r.cfg.dataDir)
+			i := slices.IndexFunc(events, func(ev *event.Event) bool { return ev.Kind == event.KindFileDelete })
+			s.Require().GreaterOrEqual(i, 0)
+			s.Equal(c.wantRules, events[i].Rules)
+			s.Equal(c.wantScore, events[i].Score)
 		})
 	}
 }

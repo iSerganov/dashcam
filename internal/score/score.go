@@ -25,14 +25,18 @@ type Config struct {
 	DataDir string
 	// PID is dashcamd's process ID, or 0 when it is not known.
 	PID int
+	// Workspace returns the workspace of a session, or "" when it is not known yet. It is asked
+	// when an event does not name its session's workspace itself, which dashcamd's do not.
+	Workspace func(sessionID string) string
 }
 
 // Engine scores events. It is not safe for concurrent use.
 type Engine struct {
-	dataDir  string
-	pid      string
-	entropy  *ulid.MonotonicEntropy
-	sessions map[string]*state
+	dataDir     string
+	pid         string
+	workspaceOf func(sessionID string) string
+	entropy     *ulid.MonotonicEntropy
+	sessions    map[string]*state
 	// packages are the packages each workspace ran, for R12; remembered counts them all.
 	packages   map[string]map[string]struct{}
 	remembered int
@@ -55,9 +59,10 @@ type found struct {
 // not an absolute path, which no path eslogger reports could be inside.
 func New(cfg Config) (*Engine, error) {
 	e := &Engine{
-		entropy:  ulid.Monotonic(rand.Reader, 0),
-		sessions: map[string]*state{},
-		packages: map[string]map[string]struct{}{},
+		entropy:     ulid.Monotonic(rand.Reader, 0),
+		sessions:    map[string]*state{},
+		packages:    map[string]map[string]struct{}{},
+		workspaceOf: cfg.Workspace,
 	}
 	if cfg.DataDir != "" {
 		if !filepath.IsAbs(cfg.DataDir) {
@@ -98,7 +103,7 @@ func (e *Engine) Score(ev *event.Event) {
 		e.current = e.sessions[ev.Session.ID]
 	}
 	if e.current != nil {
-		e.current.observe(ev)
+		e.current.observe(ev, ev.File != nil && e.elsewhere(ev))
 	}
 	matched := e.match(ev)
 	if len(matched) == 0 {
@@ -166,7 +171,7 @@ func (m multiplier) text() string {
 // R03 burst's, then how its session's agent started, then what was new. No tool call is ever
 // linked in Phase 1, so the multiplier for a missing one would scale every score alike.
 func (e *Engine) multipliers(ev *event.Event) []multiplier {
-	ms := target(ev)
+	ms := e.target(ev)
 	if e.found.burst != nil {
 		ms = []multiplier{*e.found.burst}
 	}
@@ -187,14 +192,14 @@ var targets = map[event.PathClass]multiplier{
 	event.PathWorkspace:   {tenths: 5, reason: "inside the workspace"},
 }
 
-func target(ev *event.Event) []multiplier {
+func (e *Engine) target(ev *event.Event) []multiplier {
 	if ev.File == nil {
 		return nil
 	}
 	if m, ok := targets[ev.File.Class]; ok {
 		return []multiplier{m}
 	}
-	if elsewhere(ev) {
+	if e.elsewhere(ev) {
 		return []multiplier{{tenths: 13, reason: "outside the workspace"}}
 	}
 	return nil
@@ -205,12 +210,22 @@ var outsideClasses = []event.PathClass{event.PathOtherProject, event.PathSystem,
 
 // elsewhere reports whether ev's file is outside the workspace. With no workspace known, inside
 // and outside cannot be told apart for a file of class other.
-func elsewhere(ev *event.Event) bool {
-	return slices.Contains(outsideClasses, ev.File.Class) || ev.File.Class == event.PathOther && hasWorkspace(ev)
+func (e *Engine) elsewhere(ev *event.Event) bool {
+	return slices.Contains(outsideClasses, ev.File.Class) || ev.File.Class == event.PathOther && e.workspace(ev) != ""
 }
 
-func hasWorkspace(ev *event.Event) bool {
-	return ev.Session != nil && ev.Session.Workspace != ""
+// workspace returns the workspace of ev's session: the one ev names, else the one Config.Workspace
+// knows, else "".
+func (e *Engine) workspace(ev *event.Event) string {
+	switch {
+	case ev.Session == nil:
+		return ""
+	case ev.Session.Workspace != "":
+		return ev.Session.Workspace
+	case e.workspaceOf != nil:
+		return e.workspaceOf(ev.Session.ID)
+	}
+	return ""
 }
 
 // maxQuoted is the most of a command line a reason quotes.

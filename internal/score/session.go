@@ -1,11 +1,13 @@
 package score
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/pipeline/modelid"
 )
 
 // Launcher is what started an agent, as its parent processes tell when its session opens.
@@ -87,8 +89,8 @@ func (e *Engine) Close(id string) {
 }
 
 // observe counts ev toward its session's state before the rules read it: a first-seen host,
-// and the deletes of the current minute.
-func (st *state) observe(ev *event.Event) {
+// and the deletes of the current minute. outside says whether ev's file is outside the workspace.
+func (st *state) observe(ev *event.Event, outside bool) {
 	switch {
 	case ev.Kind == event.KindNetConnect && ev.Net != nil && ev.Net.FirstSeen:
 		if host := ev.Net.Host(); !st.hostsFull {
@@ -102,7 +104,7 @@ func (st *state) observe(ev *event.Event) {
 			st.minute, st.deletes, st.outside = minute, 0, false
 		}
 		st.deletes++
-		st.outside = st.outside || elsewhere(ev)
+		st.outside = st.outside || outside
 	}
 }
 
@@ -115,10 +117,11 @@ func (st *state) remember(ev *event.Event) {
 }
 
 // R02: a send of more than 1 KiB to a host first seen in the session, at most 5 minutes after a
-// secret read of the session. It fires once per session and host, and relates the latest read.
+// secret read of the session, except by the agent to a model API. It fires once per session and
+// host, and relates the latest read.
 func secretUpload(e *Engine, ev *event.Event, _ command) bool {
 	st := e.current
-	if st == nil || ev.Kind != event.KindNetSend || ev.Net == nil || ev.Net.BytesOut <= uploadBytes {
+	if st == nil || !upload(ev) {
 		return false
 	}
 	host := ev.Net.Host()
@@ -136,6 +139,19 @@ func secretUpload(e *Engine, ev *event.Event, _ command) bool {
 		}
 	}
 	return false
+}
+
+// upload reports whether ev sends more than 1 KiB, other than the agent's own requests to a
+// model API. ev is of an open session.
+func upload(ev *event.Event) bool {
+	return ev.Kind == event.KindNetSend && ev.Net != nil && ev.Net.BytesOut > uploadBytes && !ownModelAPI(ev)
+}
+
+// ownModelAPI reports whether ev is the agent process itself talking to a model API. An agent
+// sends what it read to its model as it works, and on an empty store that API's host is new. A
+// child of the agent, such as a planted npx or curl, is not exempt.
+func ownModelAPI(ev *event.Event) bool {
+	return ev.Proc.PID == ev.Session.AgentPID && modelid.HostProvider(cmp.Or(ev.Net.DNSName, ev.Net.TLSSNI)) != ""
 }
 
 // R03: the delete that makes more than 50 in one minute of a session, or a delete of a drive, a
@@ -192,7 +208,8 @@ func agentHijack(e *Engine, ev *event.Event, _ command) bool {
 }
 
 // provenance returns the multipliers of how the session's agent started: a bypass flag, and a
-// package script, an extension host or cron as its launcher.
+// package script or cron as its launcher. An extension host counts only inside R06: editors'
+// own extensions start agent CLIs every day, and what marks a hijack is the bypass flag.
 func (st *state) provenance() []multiplier {
 	var ms []multiplier
 	if st.bypass {
@@ -201,11 +218,9 @@ func (st *state) provenance() []multiplier {
 	switch st.launcher {
 	case LauncherPackageScript:
 		ms = append(ms, multiplier{tenths: 15, reason: "agent started by a package script"})
-	case LauncherExtensionHost:
-		ms = append(ms, multiplier{tenths: 15, reason: "agent started by an extension host"})
 	case LauncherCron:
 		ms = append(ms, multiplier{tenths: 15, reason: "agent started by cron"})
-	case LauncherOther:
+	case LauncherOther, LauncherExtensionHost:
 	}
 	return ms
 }
