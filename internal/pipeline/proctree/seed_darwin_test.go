@@ -36,3 +36,30 @@ func (s *RunningSuite) TestListsThisProcessWithItsParentNameArgsAndStart() {
 	s.Equal(filepath.Base(exe), filepath.Base(procs[i].Exe))
 	s.WithinDuration(time.Now(), procs[i].Start, time.Minute)
 }
+
+func (s *RunningSuite) TestLineageListsAProcessThenItsParents() {
+	cases := []struct {
+		name     string
+		pid      int
+		wantPIDs []int
+	}{
+		{name: "this process comes first, then its parent", pid: os.Getpid(), wantPIDs: []int{os.Getpid(), os.Getppid()}},
+		{name: "a PID past macOS's highest has no lineage", pid: 99_999},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			procs := Lineage(c.pid)
+
+			if c.wantPIDs == nil {
+				s.Empty(procs)
+				return
+			}
+			s.LessOrEqual(len(procs), lineageDepth+1)
+			s.Require().GreaterOrEqual(len(procs), len(c.wantPIDs))
+			for i, pid := range c.wantPIDs {
+				s.Equal(pid, procs[i].PID)
+			}
+			s.Equal(os.Args[:min(len(os.Args), lineageArgs)], procs[0].Args)
+		})
+	}
+}

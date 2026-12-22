@@ -181,6 +181,7 @@ func (r *recorder) netEvents(res flows.Result, attrs map[int]proctree.Attributio
 			if ev.Kind == event.KindNetConnect {
 				ns.connects++
 			}
+			r.scorer.Score(ev)
 			r.sessions.Observe(ev.Session.ID, ev)
 			out = append(out, ev)
 		}
