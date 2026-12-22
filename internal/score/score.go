@@ -40,6 +40,8 @@ type Engine struct {
 	// packages are the packages each workspace ran, for R12; remembered counts them all.
 	packages   map[string]map[string]struct{}
 	remembered int
+	// lookups are the processes of security that look up one named keychain item, oldest first.
+	lookups []int
 	// current is the state of the session of the event being scored, nil when it is not open.
 	current *state
 	found   found
@@ -144,6 +146,7 @@ func (e *Engine) newID(t time.Time) string {
 // match returns the rules ev matches, and keeps an R01 event for R02.
 func (e *Engine) match(ev *event.Event) []*rule {
 	c := commandOf(ev)
+	e.noteLookup(ev, c)
 	var matched []*rule
 	for i := range rules {
 		if rules[i].match(e, ev, c) {
