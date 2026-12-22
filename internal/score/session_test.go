@@ -1,6 +1,7 @@
 package score
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 
@@ -8,14 +9,16 @@ import (
 )
 
 const (
-	r02    = "R02-secret-then-upload"
-	r03    = "R03-mass-delete"
-	r06    = "R06-agent-cli-hijack"
-	r12    = "R12-new-package-run"
-	host   = "paste.example.net"
-	agent  = 401
-	claude = "claude"
-	yolo   = "--yolo"
+	r02  = "R02-secret-then-upload"
+	r03  = "R03-mass-delete"
+	r06  = "R06-agent-cli-hijack"
+	r12  = "R12-new-package-run"
+	host = "paste.example.net"
+	// modelAPI is a model API's host, which the agent itself sends to as it works.
+	modelAPI = "api.anthropic.com"
+	agent    = 401
+	claude   = "claude"
+	yolo     = "--yolo"
 )
 
 var t0 = time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
@@ -26,6 +29,8 @@ func (s *ScoreSuite) TestASecretThenAnUploadToANewHostIsR02() {
 		firstSeen bool
 		sendAfter time.Duration
 		bytesOut  int64
+		pid       int
+		dnsName   string
 		wantRules []string
 	}{
 		{name: "2 KiB to a new host 4 minutes after the read is R02", firstSeen: true, sendAfter: 4 * time.Minute, bytesOut: 2048, wantRules: []string{r02}},
@@ -33,21 +38,26 @@ func (s *ScoreSuite) TestASecretThenAnUploadToANewHostIsR02() {
 		{name: "a send before the read is not", firstSeen: true, sendAfter: -time.Second, bytesOut: 2048},
 		{name: "a host known before the session is not", sendAfter: time.Minute, bytesOut: 2048},
 		{name: "1 KiB is not an upload", firstSeen: true, sendAfter: time.Minute, bytesOut: 1024},
+		{name: "the agent's own send to its model API is not", firstSeen: true, sendAfter: time.Minute, bytesOut: 2048, pid: agent, dnsName: modelAPI},
+		{name: "a child's send to a model API still is R02", firstSeen: true, sendAfter: time.Minute, bytesOut: 2048, dnsName: modelAPI, wantRules: []string{r02}},
+		{name: "the agent's own send to another new host still is R02", firstSeen: true, sendAfter: time.Minute, bytesOut: 2048, pid: agent, wantRules: []string{r02}},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			e := s.openEngine(Session{})
 			read := at(fileEvent(event.KindFileRead, "/Users/dev/.aws/credentials", event.PathSecret), 0)
 			e.Score(read)
-			e.Score(netEvent(event.KindNetConnect, c.firstSeen, 0, 0))
-			send := netEvent(event.KindNetSend, false, c.bytesOut, c.sendAfter)
-			e.Score(send)
+			connect, send := netEvent(event.KindNetConnect, c.firstSeen, 0, 0), netEvent(event.KindNetSend, false, c.bytesOut, c.sendAfter)
+			for _, ev := range []*event.Event{connect, send} {
+				ev.Proc.PID, ev.Net.DNSName = cmp.Or(c.pid, ev.Proc.PID), cmp.Or(c.dnsName, ev.Net.DNSName)
+				e.Score(ev)
+			}
 
 			s.Equal(c.wantRules, send.Rules)
 			if c.wantRules != nil {
 				s.Equal([]string{read.ID}, send.Related)
 				s.Equal(100, send.Score)
-				s.Equal([]string{r02 + ": sent 2048 bytes to " + host + " (base 85)", "new host ×1.2", "score 100 = 85 × 1.2, capped at 100"}, send.Reasons)
+				s.Equal([]string{r02 + ": sent 2048 bytes to " + send.Net.DNSName + " (base 85)", "new host ×1.2", "score 100 = 85 × 1.2, capped at 100"}, send.Reasons)
 			}
 		})
 	}
@@ -213,10 +223,7 @@ func (s *ScoreSuite) TestProvenanceMultipliersReachEveryEventOfTheSession() {
 		},
 		{name: "a package script is ×1.5", session: &Session{Launcher: LauncherPackageScript}, wantScore: 39, wantReasons: []string{"agent started by a package script ×1.5"}},
 		{name: "cron is ×1.5", session: &Session{Launcher: LauncherCron}, wantScore: 39, wantReasons: []string{"agent started by cron ×1.5"}},
-		{
-			name: "an extension host is ×1.5", session: &Session{Launcher: LauncherExtensionHost}, wantScore: 39,
-			wantReasons: []string{"agent started by an extension host ×1.5"},
-		},
+		{name: "an extension host counts only inside R06", session: &Session{Launcher: LauncherExtensionHost}, wantScore: 26},
 		{
 			name: "both multiply", session: &Session{Args: []string{claude, "--trust-all-tools"}, Launcher: LauncherPackageScript}, wantScore: 50,
 			wantReasons: []string{"agent runs with a permission bypass flag ×1.3", "agent started by a package script ×1.5"},
