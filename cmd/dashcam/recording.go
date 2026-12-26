@@ -13,6 +13,7 @@ import (
 // stateColor is the colour of each recording state in a terminal.
 var stateColor = map[health.State]string{
 	health.StateRecording: termcolor.Green,
+	health.StatePaused:    termcolor.Orange,
 	health.StateDegraded:  termcolor.Orange,
 	health.StateStopped:   termcolor.Red,
 }

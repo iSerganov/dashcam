@@ -144,6 +144,24 @@ func (t *Tracker) Observe(sessionID string, ev *event.Event) {
 	}
 }
 
+// Follow keeps the session sessionID in step with ev without counting it, for an event that is not
+// stored because recording is paused: it learns the workspace and which processes run.
+func (t *Tracker) Follow(sessionID string, ev *event.Event) {
+	st := t.sessions[sessionID]
+	if st == nil || !st.ended.IsZero() {
+		return
+	}
+	if ev.Kind == event.KindProcExit {
+		delete(st.live, ev.Proc.PID)
+	}
+	if ev.Kind == event.KindProcExec || ev.Kind == event.KindProcFork {
+		st.live[ev.Proc.PID] = struct{}{}
+	}
+	if ev.Kind == event.KindProcExec && st.workspace == "" {
+		st.workspace, st.changed = ev.Proc.Cwd, true
+	}
+}
+
 // WrittenIn reports whether the session id wrote, created, renamed to, or changed the mode or
 // owner of path. It forgets nothing, but stops learning paths once the session has
 // written as many as the tracker counts.

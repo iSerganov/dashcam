@@ -127,6 +127,18 @@ func (s *WritesSuite) TestAWriteWithNoCloseIsReleasedEachWindowAndAtExit() {
 	s.Empty(w.Flush())
 }
 
+func (s *WritesSuite) TestAWriteAfterAFlushStartsWhereTheFlushedOneEnded() {
+	w := NewWrites(WriteWindow, 100)
+	s.Empty(run(w, []step{open(5), write(1, 20)}))
+	s.Len(w.Flush(), 1)
+
+	s.Empty(run(w, []step{write(2, 30)}))
+	last := w.Flush()
+
+	s.Require().Len(last, 1)
+	s.Equal(size(20), last[0].File.SizeBefore)
+}
+
 func (s *WritesSuite) TestAReusedPIDDoesNotJoinTheOldProcessWrite() {
 	w := NewWrites(WriteWindow, 100)
 	later := t0.Add(time.Hour)

@@ -1,6 +1,7 @@
 package health
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ type State string
 // The recording states.
 const (
 	StateRecording State = "recording"
+	StatePaused    State = "paused"
 	StateDegraded  State = "degraded"
 	StateStopped   State = "stopped"
 )
@@ -32,6 +34,8 @@ func Recording(f *File, now time.Time, loc *time.Location) (State, string) {
 		return StateStopped, "dashcamd stopped at " + f.Stopped.In(loc).Format(TimeLayout)
 	case now.Sub(f.Written) > StaleAfter:
 		return StateStopped, "dashcamd last reported at " + f.Written.In(loc).Format(TimeLayout)
+	case f.Paused != nil:
+		return StatePaused, f.Paused.reason(loc)
 	case f.Collector.State == string(eslogger.StateNoFullDiskAccess):
 		return StateDegraded, "eslogger has no Full Disk Access"
 	case f.Collector.State != string(eslogger.StateRunning):
@@ -40,4 +44,13 @@ func Recording(f *File, now time.Time, loc *time.Location) (State, string) {
 		return StateDegraded, "network: " + strings.Join(f.Network.Problems, "; ")
 	}
 	return StateRecording, ""
+}
+
+// reason says who paused recording, since when and until when.
+func (p *Paused) reason(loc *time.Location) string {
+	until := "until resumed"
+	if !p.Until.IsZero() {
+		until = "until " + p.Until.In(loc).Format(TimeLayout)
+	}
+	return fmt.Sprintf("by the %s (uid %d) since %s, %s", p.By, p.UID, p.Since.In(loc).Format(TimeLayout), until)
 }

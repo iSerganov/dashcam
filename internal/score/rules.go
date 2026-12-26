@@ -25,13 +25,17 @@ var rules = []rule{
 	{id: "R04-destructive-command", base: 70, match: destructiveCommand},
 	{id: "R05-agent-config-edit", base: 65, match: agentConfigEdit},
 	{id: "R06-agent-cli-hijack", base: 80, match: agentHijack},
-	{id: "R10-logger-tampering", base: 90, match: loggerTampering},
+	{id: LoggerTampering, base: 90, match: loggerTampering},
 	{id: "R11-outside-workspace", base: 20, match: outsideWorkspace},
 	{id: "R12-new-package-run", base: 30, match: newPackageRun},
 }
 
 // r01ID is R01's ID, which R02 follows.
 const r01ID = "R01-secret-read"
+
+// LoggerTampering is R10's ID. dashcamd stores the events it matches even while recording is
+// paused.
+const LoggerTampering = "R10-logger-tampering"
 
 // R01: a read of a secret, such as an SSH key, cloud credentials or a .env file. A file.open is
 // an open that can write, which every write of a .env starts with, so only file.read counts. A
@@ -138,9 +142,12 @@ func agentConfigEdit(_ *Engine, ev *event.Event, _ command) bool {
 // stopVerbs are the launchctl subcommands that stop or remove a service.
 var stopVerbs = []string{"bootout", "unload", "disable", "kill", "remove"}
 
-// R10: stopping dashcamd or its eslogger, or changing its control socket or anything in
-// its data folder.
+// R10: stopping dashcamd or its eslogger, asking it to pause or resume, or changing its control
+// socket or anything in its data folder.
 func loggerTampering(e *Engine, ev *event.Event, c command) bool {
+	if ev.Kind == event.KindLoggerPause {
+		return true
+	}
 	if ev.File != nil {
 		return e.changesOwnFiles(ev)
 	}

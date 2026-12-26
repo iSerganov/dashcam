@@ -29,6 +29,8 @@ type Event struct {
 	Priv    *Priv    `json:"priv,omitempty"`
 	// Target is the process whose task port or memory the actor reached into.
 	Target *Proc `json:"target,omitempty"`
+	// Requested is what a refused logger.pause request asked for: a pause or a resume.
+	Requested PauseAction `json:"requested,omitempty"`
 	// Intent is nil when no tool call explains the event.
 	Intent  *Intent  `json:"intent"`
 	Score   int      `json:"score"`

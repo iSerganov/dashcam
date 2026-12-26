@@ -22,7 +22,7 @@ type Peer struct {
 	// UID is the effective user ID the kernel recorded when the process connected. A program the
 	// process runs afterwards, even a setuid one, does not change it.
 	UID uint32
-	// Lineage is the process, then its parents, nearest first, as proctree.Lineage gives them.
+	// Lineage is the process, then its parents, nearest first, as proctree.Ancestry gives them.
 	Lineage []proctree.Proc
 }
 
@@ -37,19 +37,29 @@ const (
 	AcceptedCLI Verdict = "cli"
 	// RefusedAgentTree is a process inside an agent's tree, or below one.
 	RefusedAgentTree Verdict = "agent_tree"
-	// RefusedUntrusted is any other process.
+	// RefusedUntrusted is any other process, or one that could not be read.
 	RefusedUntrusted Verdict = "untrusted"
+	// RefusedNotAuthorized is RefusedUntrusted for a request that brought an authorization which
+	// does not hold Right. Decide does not give it, since it only learns that there is no approval.
+	RefusedNotAuthorized Verdict = "not_authorized"
 )
 
 // Decide says whether peer may pause or resume recording. approved says whether its request
 // brought an authorization that holds Right, daemonUID is the user dashcamd runs as, and inTree
 // reports whether the process pid, started at start, is in an agent's tree. A peer in or below an
-// agent's tree is refused, even with the user's approval or as root.
+// agent's tree is refused, even with the user's approval or as root. So is a peer with no lineage, or
+// with one that ends before launchd, since nothing says it is outside every tree.
 func Decide(peer Peer, approved bool, daemonUID uint32, inTree func(pid int, start time.Time) bool) Verdict {
+	if len(peer.Lineage) == 0 {
+		return RefusedUntrusted
+	}
 	for _, proc := range peer.Lineage {
 		if inTree(proc.PID, proc.Start) {
 			return RefusedAgentTree
 		}
+	}
+	if top := peer.Lineage[len(peer.Lineage)-1]; top.PPID > 1 {
+		return RefusedUntrusted
 	}
 	switch {
 	case approved:

@@ -166,6 +166,11 @@ func (t *Tracker) Flows() int {
 	return len(t.flows)
 }
 
+// Forget makes host count as never contacted, for a connect to it that is not stored.
+func (t *Tracker) Forget(host string) {
+	delete(t.hosts, host)
+}
+
 // Poll takes the sockets of the processes at now and returns the events they cause. A process
 // absent from procs is taken to have exited, so every flow it held closes. Within a poll, events
 // of flows that close come first, then those of new flows, then the summaries, each group ordered

@@ -21,18 +21,24 @@ import (
 // make a socket there first.
 const Path = "/var/run/dashcamd.sock"
 
-// The bounds of one connection: the largest request, how long the whole exchange may take, and
-// how many connections are served at once. acceptRetry is the wait after an accept that failed for
+// The bounds of one connection: the largest request, how long the whole exchange may take, how much
+// of that is kept for sending the reply of a handler that ran out of time, and how many
+// connections are served at once. acceptRetry is the wait after an accept that failed for
 // lack of file descriptors or memory.
 const (
 	maxRequest  = 4 << 10
 	deadline    = 2 * time.Second
+	replyTime   = 200 * time.Millisecond
 	maxConns    = 8
 	acceptRetry = 100 * time.Millisecond
 )
 
-// OpStatus asks for the Status reply.
-const OpStatus = "status"
+// What a Request's Op asks for: the Status reply, or that recording pauses or starts again.
+const (
+	OpStatus = "status"
+	OpPause  = "pause"
+	OpResume = "resume"
+)
 
 // What a Reply's Error says when dashcamd does not answer the request.
 const (
@@ -48,6 +54,11 @@ type Request struct {
 	// After is the Cursor of the reply shown when the menu was last opened: Status counts the HIGH
 	// and CRITICAL events stored after it, or all of them when it is zero.
 	After Cursor `json:"after,omitzero"`
+	// ForSeconds is how long to pause, 0 until resumed.
+	ForSeconds int64 `json:"for_seconds,omitempty"`
+	// Authorization is the Form that shows the user approved a pause or a resume. dashcam run with
+	// sudo sends none.
+	Authorization []byte `json:"authorization,omitempty"`
 }
 
 // Cursor marks how far the store was written when a reply was made. Row is the last event's row in
@@ -59,16 +70,20 @@ type Cursor struct {
 }
 
 // Reply is dashcamd's answer to one request. Error says why it gave no answer or, next to a
-// Status, why only part of it is filled in.
+// Status, why only part of it is filled in. A resume that was done has an empty Reply.
 type Reply struct {
 	Error  string  `json:"error,omitempty"`
 	Status *Status `json:"status,omitempty"`
+	// Paused is the pause a pause request started.
+	Paused *health.Paused `json:"paused,omitempty"`
 }
 
 // Status is everything the menu bar shows.
 type Status struct {
 	State  health.State `json:"state"`
 	Reason string       `json:"reason,omitempty"`
+	// Paused is nil unless recording is paused.
+	Paused *health.Paused `json:"paused,omitempty"`
 	// SessionsToday counts the sessions started since local midnight, and LastEvent is the time
 	// of the latest event stored, zero when there is none.
 	SessionsToday int       `json:"sessions_today"`
@@ -92,7 +107,8 @@ type Session struct {
 	Worst     event.Level `json:"worst"`
 }
 
-// Handler answers one request. conn is the client's connection, for reading who it is.
+// Handler answers one request. conn is the client's connection, for reading who it is. ctx ends
+// shortly before the client can no longer be answered.
 type Handler func(ctx context.Context, req Request, conn *net.UnixConn) Reply
 
 // Listen makes the socket at path with mode 0660, in the group gid unless gid is negative. It
@@ -174,6 +190,8 @@ func Serve(ctx context.Context, l listener, handle Handler) error {
 		case slots <- struct{}{}:
 			wg.Go(func() {
 				defer func() { <-slots }()
+				ctx, cancel := context.WithTimeout(ctx, deadline-replyTime)
+				defer cancel()
 				answer(conn, func() Reply {
 					req, problem := readRequest(conn)
 					if problem != "" {

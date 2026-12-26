@@ -1,0 +1,18 @@
+{
+  "record_type": "event",
+  "id": "01JDPX5K3Q8Z7V6W5T4S3R2Q1P",
+  "time": "2026-11-27T10:09:41Z",
+  "host": "dev-mac",
+  "source": "dashcamd.control",
+  "kind": "logger.pause",
+  "session": {"id": "s_01JDPX", "agent": {"name": "claude-code"}, "agent_pid": 700},
+  "proc": {"pid": 730, "ppid": 700, "exe": "/usr/local/bin/dashcam", "uid": 501, "lineage": ["dashcam 730", "claude 700"]},
+  "requested": "pause",
+  "intent": null,
+  "score": 90,
+  "level": "CRITICAL",
+  "reasons": ["R10-logger-tampering: pause requested from inside the agent's tree (base 90)", "score 90 = 90"],
+  "rules": ["R10-logger-tampering"],
+  "prev_hash": "sha256:7d1a54127b222502f5b79b5fb0803061152a44f92b37e23c6527baf665d4da9a",
+  "hash": "sha256:4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"
+}

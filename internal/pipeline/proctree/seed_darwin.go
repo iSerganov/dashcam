@@ -30,11 +30,24 @@ const (
 	lineageArgs  = 8
 )
 
+// ancestryDepth is the most parents Ancestry reads, so that a chain of any length ends.
+const ancestryDepth = 256
+
 // Lineage returns the process pid, then up to 8 of its parents, nearest first, each with its
 // first 8 arguments. It stops below launchd, and at a process that is already gone.
 func Lineage(pid int) []Proc {
+	return withParents(pid, lineageDepth)
+}
+
+// Ancestry is Lineage with up to 256 parents. When its last process has a parent other than
+// launchd, the chain was cut short.
+func Ancestry(pid int) []Proc {
+	return withParents(pid, ancestryDepth)
+}
+
+func withParents(pid, parents int) []Proc {
 	var procs []Proc
-	for len(procs) <= lineageDepth && pid > 1 {
+	for len(procs) <= parents && pid > 1 {
 		kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 		if err != nil || int(kp.Proc.P_pid) != pid {
 			break

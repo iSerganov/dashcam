@@ -45,4 +45,5 @@ func (s *PeerSuite) TestReadPeerGivesThisProcessItsUserAndLineage() {
 	s.Equal(os.Getpid(), peer.Lineage[0].PID)
 	s.Equal(os.Getppid(), peer.Lineage[1].PID)
 	s.WithinDuration(time.Now(), peer.Lineage[0].Start, time.Minute)
+	s.LessOrEqual(peer.Lineage[len(peer.Lineage)-1].PPID, 1, "the lineage reaches launchd")
 }

@@ -274,6 +274,24 @@ func (s *SessionSuite) TestWorkspaceIsKnownFromTheFirstExecWithAFolder() {
 	s.Equal("/Users/dev/work", tr.Workspace(sid))
 }
 
+func (s *SessionSuite) TestFollowLearnsTheWorkspaceAndProcessesWithoutCounting() {
+	tr := New(10)
+	tr.Apply(opened("s_1", t0), t0)
+	for _, ev := range []*event.Event{exec(1, 200, "/Users/dev/work"), fork(2, 201), file(3, event.KindFileWrite, "/Users/dev/work/a")} {
+		tr.Follow("s_1", ev)
+	}
+	tr.Follow("s_unknown", fork(4, 300))
+	tr.Observe("s_1", exec(5, 201, ""))
+
+	recs := tr.Flush(at(6))
+
+	s.Require().Len(recs, 1)
+	s.Equal("/Users/dev/work", recs[0].Workspace)
+	s.Equal(1, recs[0].Events.Total)
+	s.Equal(1, recs[0].Processes, "a process first seen while paused is not counted later")
+	s.Zero(recs[0].Files.Written)
+}
+
 func (s *SessionSuite) TestDueOrdersRecordsByStartThenID() {
 	tr := New(100)
 	tr.Apply(opened("b", at(10)), at(10))

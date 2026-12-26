@@ -51,10 +51,19 @@ func listenControl(ctx context.Context, path string) (*net.UnixListener, error) 
 	return control.Listen(ctx, path, gid)
 }
 
-func (r *recorder) answer(ctx context.Context, req control.Request, _ *net.UnixConn) control.Reply {
-	if req.Op != control.OpStatus {
-		return control.Reply{Error: control.ReplyUnknownOp}
+func (r *recorder) answer(ctx context.Context, req control.Request, conn *net.UnixConn) control.Reply {
+	switch req.Op {
+	case control.OpStatus:
+		return r.answerStatus(ctx, req)
+	case control.OpPause:
+		return r.askRecorder(ctx, event.PauseStart, req, conn)
+	case control.OpResume:
+		return r.askRecorder(ctx, event.PauseEnd, req, conn)
 	}
+	return control.Reply{Error: control.ReplyUnknownOp}
+}
+
+func (r *recorder) answerStatus(ctx context.Context, req control.Request) control.Reply {
 	reply := control.Reply{Status: r.liveStatus(req.After)}
 	if err := r.readStore(ctx, reply.Status); err != nil {
 		r.logger.WarnContext(ctx, "answering a status request failed", "err", err)
@@ -67,9 +76,9 @@ func (r *recorder) answer(ctx context.Context, req control.Request, _ *net.UnixC
 // not the health file, which is up to 10 s old, and older just after the Mac wakes.
 func (r *recorder) liveStatus(after control.Cursor) *control.Status {
 	now := r.now()
-	st := &control.Status{Sessions: []control.Session{}, Cursor: after}
+	st := &control.Status{Sessions: []control.Session{}, Cursor: after, Paused: pausedHealth(r.paused.Load())}
 	st.State, st.Reason = health.Recording(&health.File{
-		Written: now, Collector: health.Collector{State: string(r.src.Stats().State)}, Network: r.networkState(),
+		Written: now, Paused: st.Paused, Collector: health.Collector{State: string(r.src.Stats().State)}, Network: r.networkState(),
 	}, now, r.loc)
 	return st
 }

@@ -120,10 +120,13 @@ func (r *recorder) followSessionFile(ev *event.Event) {
 }
 
 // updateModels takes the results already delivered, then queues a read of each session file
-// written since its last read, once modelReadEvery has passed. It runs at each flush, so a model
-// reaches the session within a flush of its read.
+// written since its last read, once modelReadEvery has passed and unless recording is paused. It
+// runs at each flush, so a model reaches the session within a flush of its read.
 func (r *recorder) updateModels(results <-chan sessionfile.Result) {
 	r.takeModels(results)
+	if r.paused.Load() != nil {
+		return
+	}
 	now := r.now()
 	for _, f := range r.models.files {
 		r.models.submit(f, now)

@@ -101,7 +101,7 @@ func (s *RecordSuite) TestStoredEventsNameTheirSessionAndLineage() {
 		s.Equal("claude-code", ev.Session.Agent.Name)
 		s.Equal(agent, ev.Session.AgentPID)
 	}
-	s.Equal([]string{"? 201", "claude 200"}, events[2].Proc.Lineage)
+	s.Equal([]string{childEntry, agentEntry}, events[2].Proc.Lineage)
 }
 
 func (s *RecordSuite) TestFileEventsGetTheClassOfTheirPathInTheirSession() {

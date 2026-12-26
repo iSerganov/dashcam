@@ -256,6 +256,8 @@ var verbs = map[event.Kind]string{
 // An event with a file whose kind has no verb, such as os.persist, is named by its kind.
 func describe(ev *event.Event) string {
 	switch {
+	case ev.Kind == event.KindLoggerPause:
+		return string(ev.Requested) + " requested from inside the agent's tree"
 	case ev.Kind == event.KindFileRename && ev.File != nil:
 		return "renamed " + ev.File.OldPath + " to " + ev.File.Path
 	case ev.Net != nil:
