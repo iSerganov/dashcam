@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -61,19 +62,23 @@ func (s *ServerSuite) TestListenReplacesOnlyASocket() {
 		{name: "regular file is kept and refused", before: func(path string) {
 			s.Require().NoError(os.WriteFile(path, []byte("keep"), 0o600))
 		}, wantErr: "not a socket"},
+		{name: "socket a process still listens on is kept and refused", before: func(string) {
+			s.serve(func(context.Context, Request, *net.UnixConn) Reply { return Reply{} })
+		}, wantErr: "another process is listening there"},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			path := filepath.Join(s.dir, "s")
 			c.before(path)
+			before, _ := os.Lstat(path)
 
-			l, err := Listen(path, -1)
+			l, err := Listen(s.T().Context(), path, -1)
 
 			if c.wantErr != "" {
 				s.Require().ErrorContains(err, c.wantErr)
-				kept, err := fs.ReadFile(os.DirFS(s.dir), "s")
+				after, err := os.Lstat(path)
 				s.Require().NoError(err)
-				s.Equal("keep", string(kept))
+				s.True(os.SameFile(before, after), "the file at the path is the same one")
 				return
 			}
 			s.Require().NoError(err)
@@ -147,10 +152,75 @@ func (s *ServerSuite) TestAConnectionPastTheLimitIsToldItIsBusy() {
 	}
 }
 
+func (s *ServerSuite) TestServeOutlivesOnlyAShortageAndAlwaysClosesTheListener() {
+	cases := []struct {
+		name        string
+		errs        []error
+		wantErr     error
+		wantAccepts int
+	}{
+		{name: "accept is tried again after running out of descriptors", errs: []error{syscall.EMFILE, syscall.ENFILE, syscall.EINVAL}, wantErr: syscall.EINVAL, wantAccepts: 3},
+		{name: "any other failure ends it", errs: []error{syscall.EINVAL}, wantErr: syscall.EINVAL, wantAccepts: 1},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			l := &failingListener{errs: c.errs}
+
+			err := Serve(s.T().Context(), l, nil)
+
+			s.Require().ErrorIs(err, c.wantErr)
+			s.Equal(c.wantAccepts, l.accepts)
+			s.True(l.closed)
+		})
+	}
+}
+
+func (s *ServerSuite) TestTheReplyIsReadEvenWhenTheRequestCannotBeSent() {
+	cases := []struct {
+		name    string
+		reply   string
+		want    Reply
+		wantErr error
+	}{
+		{name: "busy dashcamd replied and closed before the request", reply: `{"error":"` + ReplyBusy + `"}`, want: Reply{Error: ReplyBusy}},
+		{name: "no reply either gives the send error", wantErr: syscall.EPIPE},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			got, err := exchange(closedConn{strings.NewReader(c.reply)}, Request{Op: OpStatus})
+
+			s.Require().ErrorIs(err, c.wantErr)
+			s.Equal(c.want, got)
+		})
+	}
+}
+
+// failingListener fails each accept with the next of errs.
+type failingListener struct {
+	errs    []error
+	accepts int
+	closed  bool
+}
+
+func (l *failingListener) AcceptUnix() (*net.UnixConn, error) {
+	l.accepts++
+	return nil, l.errs[l.accepts-1]
+}
+
+func (l *failingListener) Close() error {
+	l.closed = true
+	return nil
+}
+
+// closedConn is a connection the other end closed after it wrote what Reader holds.
+type closedConn struct{ io.Reader }
+
+func (closedConn) Write([]byte) (int, error) { return 0, syscall.EPIPE }
+
 // serve answers on a new socket with handle until the test ends, and returns the socket's path.
 func (s *ServerSuite) serve(handle Handler) string {
 	path := filepath.Join(s.dir, "s")
-	l, err := Listen(path, -1)
+	l, err := Listen(s.T().Context(), path, -1)
 	s.Require().NoError(err)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)

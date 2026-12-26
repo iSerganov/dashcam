@@ -23,6 +23,9 @@ type Config struct {
 	// DataDir is the folder that holds dashcamd's store, as an absolute path. Symlinks in it are
 	// resolved, since eslogger reports paths without them: /tmp is /private/tmp.
 	DataDir string
+	// Socket is the path of dashcamd's control socket, or "" for none. Symlinks in it are resolved
+	// as in DataDir.
+	Socket string
 	// PID is dashcamd's process ID, or 0 when it is not known.
 	PID int
 	// Workspace returns the workspace of a session, or "" when it is not known yet. It is asked
@@ -33,6 +36,7 @@ type Config struct {
 // Engine scores events. It is not safe for concurrent use.
 type Engine struct {
 	dataDir     string
+	socket      string
 	pid         string
 	workspaceOf func(sessionID string) string
 	entropy     *ulid.MonotonicEntropy
@@ -71,6 +75,13 @@ func New(cfg Config) (*Engine, error) {
 			return nil, fmt.Errorf("data folder %q is not an absolute path", cfg.DataDir)
 		}
 		e.dataDir = resolve(filepath.Clean(cfg.DataDir))
+	}
+	if cfg.Socket != "" {
+		socket, err := filepath.Abs(cfg.Socket)
+		if err != nil {
+			return nil, fmt.Errorf("find the control socket's folder: %w", err)
+		}
+		e.socket = resolve(socket)
 	}
 	if cfg.PID > 0 {
 		e.pid = strconv.Itoa(cfg.PID)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/user"
 	"strconv"
 	"time"
@@ -20,15 +21,16 @@ import (
 const recentSessions = 5
 
 // startControl listens on the control socket, unless the config names none, and answers
-// requests off the recorder's goroutine. stop closes the socket and waits for the answers being
-// written.
-func (r *recorder) startControl(ctx context.Context) (stop func(), err error) {
+// requests off the recorder's goroutine. When it cannot listen it logs why, and dashcamd records
+// without the socket. stop closes the socket and waits for the answers being written.
+func (r *recorder) startControl(ctx context.Context) (stop func()) {
 	if r.cfg.socket == "" {
-		return func() {}, nil
+		return func() {}
 	}
-	l, err := control.Listen(r.cfg.socket, r.cfg.socketGID)
+	l, err := listenControl(ctx, r.cfg.socket)
 	if err != nil {
-		return nil, err
+		r.logger.ErrorContext(ctx, "recording without the control socket", "err", err)
+		return func() {}
 	}
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
@@ -38,59 +40,61 @@ func (r *recorder) startControl(ctx context.Context) (stop func(), err error) {
 			r.logger.ErrorContext(ctx, "the control socket stopped answering", "err", err)
 		}
 	}()
-	return func() { cancel(); <-done }, nil
+	return func() { cancel(); <-done }
+}
+
+func listenControl(ctx context.Context, path string) (*net.UnixListener, error) {
+	gid, err := socketGroup(os.Geteuid())
+	if err != nil {
+		return nil, err
+	}
+	return control.Listen(ctx, path, gid)
 }
 
 func (r *recorder) answer(ctx context.Context, req control.Request, _ *net.UnixConn) control.Reply {
 	if req.Op != control.OpStatus {
 		return control.Reply{Error: control.ReplyUnknownOp}
 	}
-	st, err := r.status(ctx, req.Since)
-	if err != nil {
+	reply := control.Reply{Status: r.liveStatus(req.After)}
+	if err := r.readStore(ctx, reply.Status); err != nil {
 		r.logger.WarnContext(ctx, "answering a status request failed", "err", err)
-		return control.Reply{Error: err.Error()}
+		reply.Error = err.Error()
 	}
-	return control.Reply{Status: st}
+	return reply
 }
 
-// status reads the reply to a status request from the health file and the store, which the
-// recorder's goroutine writes and this one only reads.
-func (r *recorder) status(ctx context.Context, since time.Time) (_ *control.Status, err error) {
-	f, err := health.Read(r.cfg.dataDir)
-	if err != nil {
-		return nil, err
-	}
+// liveStatus returns a status that says whether dashcamd records now. It asks the collectors and
+// not the health file, which is up to 10 s old, and older just after the Mac wakes.
+func (r *recorder) liveStatus(after control.Cursor) *control.Status {
 	now := r.now()
-	st := &control.Status{Sessions: []control.Session{}}
-	st.State, st.Reason = health.Recording(&f, now, r.loc)
+	st := &control.Status{Sessions: []control.Session{}, Cursor: after}
+	st.State, st.Reason = health.Recording(&health.File{
+		Written: now, Collector: health.Collector{State: string(r.src.Stats().State)}, Network: r.networkState(),
+	}, now, r.loc)
+	return st
+}
+
+// readStore fills in what st takes from the store, up to the first part that cannot be read. It
+// counts the alerts after st.Cursor and moves the cursor on.
+func (r *recorder) readStore(ctx context.Context, st *control.Status) (err error) {
 	rd, err := store.OpenReader(ctx, r.cfg.dataDir)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { err = errors.Join(err, rd.Close()) }()
+	now := r.now()
 	y, m, d := now.In(r.loc).Date()
 	today, err := rd.Sessions(ctx, index.SessionFilter{Since: time.Date(y, m, d, 0, 0, 0, 0, r.loc)})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	st.SessionsToday = len(today)
-	latest, err := rd.Events(ctx, index.Query{Limit: 1})
-	if err != nil {
-		return nil, err
-	}
-	if len(latest.Events) > 0 {
-		st.LastEvent = latest.Events[0].Time
-	}
-	groups, err := rd.Count(ctx, index.Query{Since: since, MinLevel: event.LevelHigh}, index.GroupAgent)
-	if err != nil {
-		return nil, err
-	}
-	for _, g := range groups {
-		st.Alerts += g.Events.High + g.Events.Critical
+	if st.LastEvent, err = rd.Newest(ctx); err != nil {
+		return err
 	}
 	recent, err := rd.Sessions(ctx, index.SessionFilter{Limit: recentSessions})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, s := range recent {
 		st.Sessions = append(st.Sessions, control.Session{
@@ -100,10 +104,26 @@ func (r *recorder) status(ctx context.Context, since time.Time) (_ *control.Stat
 	}
 	_, cuts, err := rd.Retention(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	st.Notices = store.SizeCapNotices(cuts, r.cfg.retention, now, r.loc)
-	return st, nil
+	return r.countAlerts(ctx, rd, st)
+}
+
+// countAlerts reads the new cursor before it counts, so an event stored in between is counted
+// again by the next request rather than by none.
+func (r *recorder) countAlerts(ctx context.Context, rd *store.Reader, st *control.Status) error {
+	row, err := rd.Cursor(ctx)
+	if err != nil {
+		return err
+	}
+	next := control.Cursor{Row: row, Time: r.now()}
+	alerts, err := rd.CountStoredAfter(ctx, event.LevelHigh, st.Cursor.Row, st.Cursor.Time)
+	if err != nil {
+		return err
+	}
+	st.Alerts, st.Cursor = alerts, next
+	return nil
 }
 
 // socketGroup is the group that may open the control socket: admin when dashcamd runs as root,

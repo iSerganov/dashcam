@@ -481,6 +481,7 @@ type fakeSource struct {
 	runUntilStopped bool
 	sent            chan struct{}
 	restarts        atomic.Int64
+	state           eslogger.State
 }
 
 func (f *fakeSource) Run(ctx context.Context, out chan<- eslogger.Record) {
@@ -496,7 +497,7 @@ func (f *fakeSource) Run(ctx context.Context, out chan<- eslogger.Record) {
 }
 
 func (f *fakeSource) Stats() eslogger.Stats {
-	return eslogger.Stats{Restarts: f.restarts.Load()}
+	return eslogger.Stats{State: f.state, Restarts: f.restarts.Load()}
 }
 
 // closeOf is r marked as the file.write of a close.

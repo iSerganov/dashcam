@@ -224,7 +224,7 @@ func (s *EndToEndSuite) start(st *stream, agentNames []string, extra ...string) 
 	script := fmt.Sprintf("#!/bin/sh\nexport FAKE_LIST=%q FAKE_LINES=%q\nexec /bin/sh %q \"$@\"\n", list, lines, fake)
 	s.Require().NoError(os.WriteFile(wrapper, []byte(script), 0o700)) //nolint:gosec // the wrapper must be executable
 
-	args := append([]string{"--data-dir", r.data, "--eslogger", wrapper, "--agents", strings.Join(agentNames, ",")}, extra...)
+	args := append([]string{"--data-dir", r.data, "--socket=", "--eslogger", wrapper, "--agents", strings.Join(agentNames, ",")}, extra...)
 	r.cmd = exec.CommandContext(s.T().Context(), filepath.Join(s.bin, "dashcamd"), args...) //nolint:gosec // the test's own build
 	r.cmd.Env = append(os.Environ(), "HOME="+r.home)
 	log, err := os.Create(r.log)

@@ -94,7 +94,7 @@ type recorder struct {
 
 func (r *recorder) run(ctx context.Context) (err error) {
 	r.scorer, err = score.New(score.Config{
-		DataDir: r.cfg.dataDir, PID: os.Getpid(),
+		DataDir: r.cfg.dataDir, Socket: r.cfg.socket, PID: os.Getpid(),
 		Workspace: func(id string) string { return r.sessions.Workspace(id) },
 	})
 	if err != nil {
@@ -108,11 +108,7 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	r.startPipeline()
 	r.started = r.now()
 	r.health(ctx, false)
-	stopControl, err := r.startControl(ctx)
-	if err != nil {
-		return err
-	}
-	defer stopControl()
+	defer r.startControl(ctx)()
 	r.seed(ctx)
 	r.retain(ctx, w)
 	net, stopNet := r.startNetwork(ctx, w)

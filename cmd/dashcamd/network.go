@@ -198,14 +198,25 @@ func (r *recorder) netEvents(res flows.Result, attrs map[int]proctree.Attributio
 
 // networkHealth reports network recording for the health file.
 func (r *recorder) networkHealth() *health.Network {
+	h := r.networkState()
 	if !r.netOn() {
-		return &health.Network{State: health.NetworkOff}
+		return h
 	}
 	ns := &r.netState
-	h := &health.Network{State: health.NetworkRecording, Connects: ns.connects, Dropped: ns.dropped, Untracked: ns.untracked}
+	h.Connects, h.Dropped, h.Untracked = ns.connects, ns.dropped, ns.untracked
 	if ns.flows != nil {
 		h.Flows, h.Names = ns.flows.Flows(), ns.names.Len()
 	}
+	return h
+}
+
+// networkState reports what the network collectors say of themselves. It reads nothing the
+// recorder's goroutine owns, so the control socket's goroutines can call it.
+func (r *recorder) networkState() *health.Network {
+	if !r.netOn() {
+		return &health.Network{State: health.NetworkOff}
+	}
+	h := &health.Network{State: health.NetworkRecording}
 	if r.net.sockets == nil {
 		h.Problems = append(h.Problems, "this build cannot read sockets, so no flow is recorded")
 	}

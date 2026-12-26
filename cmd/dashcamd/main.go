@@ -35,10 +35,8 @@ type config struct {
 	agents    []string
 	retention store.Retention
 	timing    timing
-	// socket is the control socket's path, empty for none, and socketGID its group, -1 to leave
-	// it as made.
-	socket    string
-	socketGID int
+	// socket is the control socket's path, empty for none.
+	socket string
 }
 
 func main() {
@@ -55,10 +53,6 @@ func start(args []string) int {
 		return 2
 	}
 	logger := newLogger(os.Stderr, termcolor.IsTerminal(os.Stderr))
-	if cfg.socketGID, err = socketGroup(os.Geteuid()); err != nil {
-		logger.Error("dashcamd cannot open its control socket", "err", err)
-		return 1
-	}
 	src, running, err := collector(cfg, logger)
 	if err != nil {
 		logger.Error("dashcamd cannot record here", "err", err)
@@ -112,7 +106,7 @@ func parseFlags(args []string) (config, error) {
 	fs.StringVar(&cfg.eslogger, "eslogger", "", "eslogger binary to run on macOS (default /usr/bin/eslogger)")
 	fs.StringVar(&cfg.nettop, "nettop", "", "nettop binary to run on macOS (default /usr/bin/nettop)")
 	fs.BoolVar(&cfg.noNetwork, "no-network", false, "do not record network flows")
-	fs.StringVar(&cfg.socket, "socket", control.Path, "control socket the menu bar app and dashcam ask for status")
+	fs.StringVar(&cfg.socket, "socket", control.Path, "control socket the menu bar app and dashcam ask for status, empty for none")
 	agents := fs.String("agents", strings.Join(defaultAgents, ","), "comma-separated command names of the agents to record")
 	days := fs.Int("retention-days", 14, "days to keep CRITICAL events and the sessions; no level is kept longer")
 	fs.Func("retention-size", "most disk space the store may use, such as 500MiB or 2.5GiB (default 2.5GiB)", func(v string) error {

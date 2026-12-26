@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
@@ -21,11 +22,13 @@ import (
 const Path = "/var/run/dashcamd.sock"
 
 // The bounds of one connection: the largest request, how long the whole exchange may take, and
-// how many connections are served at once.
+// how many connections are served at once. acceptRetry is the wait after an accept that failed for
+// lack of file descriptors or memory.
 const (
-	maxRequest = 4 << 10
-	deadline   = 2 * time.Second
-	maxConns   = 8
+	maxRequest  = 4 << 10
+	deadline    = 2 * time.Second
+	maxConns    = 8
+	acceptRetry = 100 * time.Millisecond
 )
 
 // OpStatus asks for the Status reply.
@@ -42,11 +45,21 @@ const (
 // Request is what a client sends, as one JSON object per connection.
 type Request struct {
 	Op string `json:"op"`
-	// Since is when the menu was last opened: Status counts the HIGH and CRITICAL events after it.
-	Since time.Time `json:"since,omitzero"`
+	// After is the Cursor of the reply shown when the menu was last opened: Status counts the HIGH
+	// and CRITICAL events stored after it, or all of them when it is zero.
+	After Cursor `json:"after,omitzero"`
 }
 
-// Reply is dashcamd's answer to one request. Error says why it gave no answer.
+// Cursor marks how far the store was written when a reply was made. Row is the last event's row in
+// the index, so an event stored late still counts as new. SQLite uses the numbers of removed rows
+// again, so an event that happened after Time counts as new whatever its row.
+type Cursor struct {
+	Row  int64     `json:"row"`
+	Time time.Time `json:"time"`
+}
+
+// Reply is dashcamd's answer to one request. Error says why it gave no answer or, next to a
+// Status, why only part of it is filled in.
 type Reply struct {
 	Error  string  `json:"error,omitempty"`
 	Status *Status `json:"status,omitempty"`
@@ -60,8 +73,10 @@ type Status struct {
 	// of the latest event stored, zero when there is none.
 	SessionsToday int       `json:"sessions_today"`
 	LastEvent     time.Time `json:"last_event,omitzero"`
-	// Alerts counts the HIGH and CRITICAL events stored after the request's Since.
-	Alerts int `json:"alerts"`
+	// Alerts counts the HIGH and CRITICAL events stored after the request's After. Cursor is what
+	// the next request sends to count from here; it stays After when the store could not be read.
+	Alerts int    `json:"alerts"`
+	Cursor Cursor `json:"cursor,omitzero"`
 	// Sessions are the latest five sessions, the latest first.
 	Sessions []Session `json:"sessions"`
 	Notices  []string  `json:"notices,omitempty"`
@@ -81,14 +96,15 @@ type Session struct {
 type Handler func(ctx context.Context, req Request, conn *net.UnixConn) Reply
 
 // Listen makes the socket at path with mode 0660, in the group gid unless gid is negative. It
-// replaces a socket an earlier run left there, but no other kind of file.
-func Listen(path string, gid int) (*net.UnixListener, error) {
+// replaces a socket an earlier run left there, but neither one a process still listens on nor any
+// other kind of file.
+func Listen(ctx context.Context, path string, gid int) (*net.UnixListener, error) {
 	switch info, err := os.Lstat(path); {
 	case err == nil && info.Mode().Type() != fs.ModeSocket:
 		return nil, fmt.Errorf("listen on %s: the path exists and is not a socket", path)
 	case err == nil:
-		if err := os.Remove(path); err != nil {
-			return nil, fmt.Errorf("remove the old socket: %w", err)
+		if err := removeDead(ctx, path); err != nil {
+			return nil, fmt.Errorf("listen on %s: %w", path, err)
 		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, fmt.Errorf("listen on %s: %w", path, err)
@@ -109,18 +125,47 @@ func Listen(path string, gid int) (*net.UnixListener, error) {
 	return l, nil
 }
 
-// Serve answers the connections l accepts with handle until ctx ends, then closes l and waits
-// for the connections being answered. Past maxConns at once, a connection is told it is busy.
-func Serve(ctx context.Context, l *net.UnixListener, handle Handler) error {
+// removeDead removes the socket at path if connecting to it is refused, which means no process
+// listens on it.
+func removeDead(ctx context.Context, path string) error {
+	conn, err := (&net.Dialer{Timeout: deadline}).DialContext(ctx, "unix", path)
+	if err == nil {
+		_ = conn.Close()
+		return errors.New("another process is listening there")
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return err
+	}
+	return os.Remove(path)
+}
+
+// listener is the part of net.UnixListener that Serve uses.
+type listener interface {
+	AcceptUnix() (*net.UnixConn, error)
+	Close() error
+}
+
+// Serve answers the connections l accepts with handle until ctx ends or accepting fails for good,
+// then closes l and waits for the connections being answered. Past maxConns at once, a connection
+// is told it is busy.
+func Serve(ctx context.Context, l listener, handle Handler) error {
 	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
 	defer stop()
 	slots := make(chan struct{}, maxConns)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	defer func() { _ = l.Close() }()
 	for {
 		conn, err := l.AcceptUnix()
 		if err != nil && ctx.Err() != nil {
 			return nil
+		}
+		if outOfResources(err) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(acceptRetry):
+			}
+			continue
 		}
 		if err != nil {
 			return fmt.Errorf("accept: %w", err)
@@ -141,6 +186,13 @@ func Serve(ctx context.Context, l *net.UnixListener, handle Handler) error {
 			answer(conn, func() Reply { return Reply{Error: ReplyBusy} })
 		}
 	}
+}
+
+// outOfResources reports whether err is an accept that can succeed once descriptors or memory are
+// free again.
+func outOfResources(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) ||
+		errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.ENOMEM)
 }
 
 // answer writes reply's result to conn and closes it, all within the deadline.
@@ -175,12 +227,20 @@ func Ask(ctx context.Context, path string, req Request) (Reply, error) {
 	}
 	defer func() { _ = c.Close() }()
 	_ = c.SetDeadline(time.Now().Add(deadline))
-	if err := json.NewEncoder(c).Encode(req); err != nil {
-		return Reply{}, fmt.Errorf("send to dashcamd: %w", err)
-	}
+	return exchange(c, req)
+}
+
+// exchange writes req to c and reads the reply. A busy dashcamd replies and closes without reading
+// the request, so the reply is read even when the write fails.
+func exchange(c io.ReadWriter, req Request) (Reply, error) {
+	sendErr := json.NewEncoder(c).Encode(req)
 	var reply Reply
-	if err := json.NewDecoder(c).Decode(&reply); err != nil {
-		return Reply{}, fmt.Errorf("read dashcamd's reply: %w", err)
+	err := json.NewDecoder(c).Decode(&reply)
+	switch {
+	case err == nil:
+		return reply, nil
+	case sendErr != nil:
+		return Reply{}, fmt.Errorf("send to dashcamd: %w", sendErr)
 	}
-	return reply, nil
+	return Reply{}, fmt.Errorf("read dashcamd's reply: %w", err)
 }
