@@ -24,6 +24,7 @@ var (
 	sessionPrefix   = []byte(`{"record_type":"` + event.RecordTypeSession + `"`)
 	retentionPrefix = []byte(`{"record_type":"` + event.RecordTypeRetention + `"`)
 	summaryPrefix   = []byte(`{"record_type":"` + event.RecordTypeSummary + `"`)
+	pausePrefix     = []byte(`{"record_type":"` + event.RecordTypePause + `"`)
 )
 
 // errKeptWAL is returned when closing the new index left its WAL, which holds pages the index
@@ -31,8 +32,8 @@ var (
 var errKeptWAL = errors.New("closing the new index left its WAL")
 
 // Rebuild builds the index of the store in dataDir again from the segments of its chains, which
-// hold every record: each event, the last summary of each session, the retention records, and
-// each chain's head.
+// hold every record: each event, the last summary of each session, the retention records, the
+// pauses, and each chain's head.
 // It skips a line that does not hold a record it can decode, so one damaged line does not leave the store
 // without an index, and returns how many lines it skipped. The head is the hash of the last line
 // that has one, skipped or not.
@@ -90,9 +91,9 @@ func fill(ctx context.Context, ix *index.Index, dataDir string) (int, error) {
 }
 
 // An indexer adds the records of one chain to an index the way the writer did: the events, each
-// session's latest summary and the retention records, with the chain's head, in batches of
-// rebuildBatch records, each in one transaction. It skips a line that holds no record it can
-// decode, and counts it. The head is the last line that has a hash, skipped or not.
+// session's latest summary, the retention records and the pause records, with the chain's head,
+// in batches of rebuildBatch records, each in one transaction. It skips a line that holds no
+// record it can decode, and counts it. The head is the last line that has a hash, skipped or not.
 type indexer struct {
 	ix    *index.Index
 	chain string
@@ -116,7 +117,7 @@ func (x *indexer) add(ctx context.Context, loc segment.Location, line []byte) er
 }
 
 func (x *indexer) records() int {
-	return len(x.batch.Events) + len(x.batch.Sessions) + len(x.batch.Retentions)
+	return len(x.batch.Events) + len(x.batch.Sessions) + len(x.batch.Retentions) + len(x.batch.Pauses)
 }
 
 func (x *indexer) flush(ctx context.Context) error {
@@ -141,6 +142,8 @@ func addRecord(b *index.Batch, rec chain.Record, loc segment.Location) bool {
 		b.Sessions = append(b.Sessions, index.SessionLine{Record: r, Segment: loc.Segment})
 	case *event.RetentionRecord:
 		b.Retentions = append(b.Retentions, index.RetentionLine{Record: r, Segment: loc.Segment})
+	case *event.PauseRecord:
+		b.Pauses = append(b.Pauses, index.PauseLine{Record: r, Segment: loc.Segment})
 	case *event.SummaryRecord:
 	default:
 		return false
@@ -159,6 +162,8 @@ func decode(line []byte) chain.Record {
 		rec = &event.RetentionRecord{}
 	case bytes.HasPrefix(line, summaryPrefix):
 		rec = &event.SummaryRecord{}
+	case bytes.HasPrefix(line, pausePrefix):
+		rec = &event.PauseRecord{}
 	default:
 		return nil
 	}

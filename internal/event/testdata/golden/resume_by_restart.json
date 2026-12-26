@@ -1,0 +1,10 @@
+{
+  "record_type": "pause",
+  "time": "2026-11-27T12:00:03Z",
+  "action": "resume",
+  "by": "restart",
+  "paused": "sha256:9c41d2f07a6e5b38e1d04c2fa7b95e6d3c8a1f0e2b4d6a8c0e2f4a6b8c0d2e4f",
+  "since": "2026-11-27T11:42:10Z",
+  "prev_hash": "sha256:4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+  "hash": "sha256:ef2d127de37b942baad06145e54b0c619a1f22327b2ebbfac63d9e5e2b6b6b5d"
+}

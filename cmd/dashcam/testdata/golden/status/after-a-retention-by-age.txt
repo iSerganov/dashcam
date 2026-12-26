@@ -1,7 +1,7 @@
 Data folder     DATA
 Events          20, from 2026-11-25 08:31:10 UTC-8 to 2026-11-27 02:12:00 UTC-8
 Sessions        7
-Disk use        111.5 KiB
+Disk use        119.5 KiB
 Chain head      sha256:b1f93201ee0ff9dc30e301d7ebb851ad4b31a4cad5d8de933537740cadcdd8ff
 Retention       INFO 24 hours, LOW 24 hours, MEDIUM 7 days, HIGH 14 days, CRITICAL and sessions 14 days, within 2.5 GiB
 Last retention  2026-11-27 04:00:00 UTC-8: removed 1 segment of LOW events (264 B) past the retention period, history from 2026-11-07 05:00:00 UTC-8

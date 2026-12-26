@@ -86,7 +86,7 @@ func (s *RebuildSuite) TestAppendRefusesARecordThatIsNotAnEventOrASessionBeforeW
 			s.Require().NoError(err)
 
 			err = w.Append(s.T().Context(), &event.Event{ID: "e1"}, c.rec)
-			s.Require().ErrorContains(err, "Append takes events, session records and summary records")
+			s.Require().ErrorContains(err, "Append takes events, session, summary and pause records")
 			s.Require().NoError(w.Close())
 			s.Equal(before, s.snapshot())
 		})

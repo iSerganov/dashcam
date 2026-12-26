@@ -31,6 +31,10 @@ const (
 	KindOSKext       Kind = "os.kext"
 	KindOSTaskAccess Kind = "os.task_access"
 	KindOSScreen     Kind = "os.screen"
+
+	// KindLoggerPause is a pause or resume that dashcamd refused because it came from inside an
+	// agent's process tree.
+	KindLoggerPause Kind = "logger.pause"
 )
 
 // Path classes in schema v1, from doc/phase-0.md, decision D8.

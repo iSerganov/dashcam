@@ -34,6 +34,7 @@ func (s *RebuildSuite) TestEachLevelIsWrittenToItsOwnChain() {
 	}
 	types, _ := s.chainContent("")
 	s.Contains(types, event.RecordTypeSession, "the session records are in the main chain")
+	s.Contains(types, event.RecordTypePause, "the pause records are in the main chain")
 
 	found, err := Verify(s.T().Context(), s.dir)
 	s.Require().NoError(err)

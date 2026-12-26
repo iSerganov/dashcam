@@ -149,11 +149,14 @@ func (s *IndexSuite) forgetFixture() {
 // writeRetentionThrough writes the retention record sha256:forget, which removed the segments of
 // its chain through through, named as SegmentName names it, into that chain's third segment.
 func (s *IndexSuite) writeRetentionThrough(through string) {
+	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Retentions: []RetentionLine{retentionThrough(through)}}))
+}
+
+func retentionThrough(through string) RetentionLine {
 	chain := ChainOf(through)
 	rec := retention("sha256:forget", ts.Add(2*time.Hour), false)
 	rec.Through = strings.TrimPrefix(through, SegmentName(chain, ""))
-	line := RetentionLine{Record: rec, Segment: SegmentName(chain, thirdSegment)}
-	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Retentions: []RetentionLine{line}}))
+	return RetentionLine{Record: rec, Segment: SegmentName(chain, thirdSegment)}
 }
 
 func retention(hash string, at time.Time, bySize bool) *event.RetentionRecord {

@@ -49,6 +49,7 @@ type indexSnapshot struct {
 	heads    map[string]index.Head
 	latest   *event.RetentionRecord
 	cuts     []event.RetentionRecord
+	pauses   []index.Pause
 }
 
 func (s *storeSuite) snapshot() indexSnapshot {
@@ -82,6 +83,8 @@ func (s *storeSuite) snapshot() indexSnapshot {
 		s.Require().NoError(err)
 	}
 	snap.latest, snap.cuts, err = ix.Retention(ctx)
+	s.Require().NoError(err)
+	snap.pauses, err = ix.Pauses(ctx, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
 	s.Require().NoError(err)
 	return snap
 }
