@@ -412,6 +412,7 @@ func (s *RecordSuite) recorder(src source) *recorder {
 		running: func() ([]proctree.Proc, error) { return []proctree.Proc{{PID: seeded, PPID: 1, Name: claude}}, nil },
 		logger:  slog.New(slog.DiscardHandler),
 		now:     func() time.Time { return t0 },
+		loc:     time.UTC,
 		host:    "dev-mac",
 	}
 }

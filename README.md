@@ -264,6 +264,7 @@ sudo ./bin/dashcamd --data-dir /tmp/dashcam
 | `--eslogger` | `/usr/bin/eslogger` | The `eslogger` to run |
 | `--nettop` | `/usr/bin/nettop` | The `nettop` to run |
 | `--no-network` | off | Record no network events |
+| `--socket` | `/var/run/dashcamd.sock` | The control socket, where the menu bar app asks for status. Run as root, dashcamd gives it to the `admin` group, mode `0660` |
 
 ### List sessions
 

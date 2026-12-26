@@ -1,6 +1,7 @@
-// Package control decides who may pause and resume recording: a process outside every agent's
-// tree, that either brings the user's approval through macOS Authorization Services or runs as
-// the user dashcamd runs as.
+// Package control is how the menu bar app and the CLI talk to dashcamd: a Unix socket that
+// answers one JSON request per connection. It also decides who may pause and resume recording: a
+// process outside every agent's tree, that either brings the user's approval through macOS
+// Authorization Services or runs as the user dashcamd runs as.
 package control
 
 import (

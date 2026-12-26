@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store"
 )
@@ -33,13 +34,13 @@ func (s *FlagsSuite) TestFlagsSetTheConfig() {
 	}{
 		{"no flags give the defaults", nil, config{
 			dataDir: store.DefaultDataDir, agents: defaultAgents,
-			retention: store.DefaultRetention, timing: defaultTiming,
+			retention: store.DefaultRetention, timing: defaultTiming, socket: control.Path,
 		}},
 		{"every flag is read, and agent names are trimmed", []string{
 			"--data-dir", "/tmp/dc", "--eslogger", "/tmp/fake", "--agents", "claude, codex,,",
-			daysFlag, "3", sizeFlag, "500MiB",
+			daysFlag, "3", sizeFlag, "500MiB", "--socket", "/tmp/dc.sock",
 		}, config{
-			dataDir: "/tmp/dc", eslogger: "/tmp/fake", agents: []string{claude, "codex"},
+			dataDir: "/tmp/dc", eslogger: "/tmp/fake", agents: []string{claude, "codex"}, socket: "/tmp/dc.sock",
 			retention: store.Retention{MaxAge: 3 * 24 * time.Hour, LevelAge: store.DefaultRetention.LevelAge, MaxBytes: 500 << 20},
 			timing:    defaultTiming,
 		}},
@@ -47,7 +48,7 @@ func (s *FlagsSuite) TestFlagsSetTheConfig() {
 			infoFlag, "36h", "--retention-low", "2d", "--retention-medium", "10d", "--retention-high", "14d",
 			sizeFlag, "2.5GiB",
 		}, config{
-			dataDir: store.DefaultDataDir, agents: defaultAgents, timing: defaultTiming,
+			dataDir: store.DefaultDataDir, agents: defaultAgents, timing: defaultTiming, socket: control.Path,
 			retention: store.Retention{
 				MaxAge:   14 * 24 * time.Hour,
 				LevelAge: [event.LevelCritical]time.Duration{36 * time.Hour, 48 * time.Hour, 10 * 24 * time.Hour, 14 * 24 * time.Hour},

@@ -4,36 +4,23 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/termcolor"
 )
 
-// staleAfter is how old the health file may be before dashcamd counts as stopped: dashcamd
-// rewrites it every 10 s.
-const staleAfter = 30 * time.Second
-
-// The recording states status reports.
-const (
-	stateRecording = "recording"
-	stateDegraded  = "degraded"
-	stateStopped   = "stopped"
-)
-
 // stateColor is the colour of each recording state in a terminal.
-var stateColor = map[string]string{
-	stateRecording: termcolor.Green,
-	stateDegraded:  termcolor.Orange,
-	stateStopped:   termcolor.Red,
+var stateColor = map[health.State]string{
+	health.StateRecording: termcolor.Green,
+	health.StateDegraded:  termcolor.Orange,
+	health.StateStopped:   termcolor.Red,
 }
 
 // recordingView is whether dashcamd records into the store, as status prints it in JSON.
 type recordingView struct {
-	State  string `json:"state"`
-	Reason string `json:"reason,omitempty"`
+	State  health.State `json:"state"`
+	Reason string       `json:"reason,omitempty"`
 	// Dashcamd is the health file dashcamd last wrote, nil when there is none.
 	Dashcamd *health.File `json:"dashcamd"`
 }
@@ -41,29 +28,18 @@ type recordingView struct {
 func (a *app) recording() recordingView {
 	f, err := health.Read(a.dataDir)
 	if errors.Is(err, health.ErrNoFile) {
-		return recordingView{State: stateStopped, Reason: "dashcamd has not run on this store"}
+		return recordingView{State: health.StateStopped, Reason: "dashcamd has not run on this store"}
 	}
 	if err != nil {
-		return recordingView{State: stateStopped, Reason: "dashcamd's health file is unreadable: " + err.Error()}
+		return recordingView{State: health.StateStopped, Reason: "dashcamd's health file is unreadable: " + err.Error()}
 	}
-	v := recordingView{State: stateRecording, Dashcamd: &f}
-	switch {
-	case !f.Stopped.IsZero():
-		v.State, v.Reason = stateStopped, "dashcamd stopped at "+f.Stopped.In(a.loc).Format(fullTime)
-	case a.now().Sub(f.Written) > staleAfter:
-		v.State, v.Reason = stateStopped, "dashcamd last reported at "+f.Written.In(a.loc).Format(fullTime)
-	case f.Collector.State == string(eslogger.StateNoFullDiskAccess):
-		v.State, v.Reason = stateDegraded, "eslogger has no Full Disk Access"
-	case f.Collector.State != string(eslogger.StateRunning):
-		v.State, v.Reason = stateDegraded, "eslogger is "+f.Collector.State
-	case f.Network != nil && f.Network.State == health.NetworkDegraded:
-		v.State, v.Reason = stateDegraded, "network: "+strings.Join(f.Network.Problems, "; ")
-	}
+	v := recordingView{Dashcamd: &f}
+	v.State, v.Reason = health.Recording(&f, a.now(), a.loc)
 	return v
 }
 
 func (a *app) recordingFields(v recordingView) []field {
-	state := termcolor.Paint(v.State, stateColor[v.State], a.color)
+	state := termcolor.Paint(string(v.State), stateColor[v.State], a.color)
 	if v.Reason != "" {
 		state += ": " + v.Reason
 	}
