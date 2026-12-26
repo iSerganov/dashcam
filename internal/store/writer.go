@@ -72,6 +72,11 @@ func (w *Writer) Hosts(ctx context.Context, limit int) ([]string, error) {
 	return w.ix.Hosts(ctx, limit)
 }
 
+// OpenPause returns the pause that no record has ended, and false when there is none.
+func (w *Writer) OpenPause(ctx context.Context) (index.Pause, bool, error) {
+	return w.ix.OpenPause(ctx)
+}
+
 // Close closes the index and the segments, and releases the store.
 func (w *Writer) Close() error {
 	return errors.Join(w.ix.Close(), w.closeChains())

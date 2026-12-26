@@ -138,13 +138,7 @@ func (w *Writes) Close(ev *event.Event, start time.Time) *event.Event {
 // Due releases the writes held for the window or longer by now, oldest first. A later write of
 // the same open file starts a new event, whose size before is this one's size after.
 func (w *Writes) Due(now time.Time) []*event.Event {
-	ends := func(ev *event.Event) bool { return !ev.Time.Add(w.window).After(now) }
-	for k, ev := range w.held {
-		if ends(ev) && ev.File.Stat != nil {
-			w.before.set(k, ev.File.Stat.Size)
-		}
-	}
-	return release(w.held, ends)
+	return w.releaseEnded(func(ev *event.Event) bool { return !ev.Time.Add(w.window).After(now) })
 }
 
 // ReleaseProcess releases the writes of the process pid, which exited, oldest first.
@@ -159,9 +153,21 @@ func (w *Writes) ReleaseSession(id string) []*event.Event {
 	return release(w.held, func(ev *event.Event) bool { return ev.Session != nil && ev.Session.ID == id })
 }
 
-// Flush releases every held write, oldest first.
+// Flush releases every held write, oldest first. As after Due, a later write of the same open file
+// starts a new event.
 func (w *Writes) Flush() []*event.Event {
-	return release(w.held, func(*event.Event) bool { return true })
+	return w.releaseEnded(func(*event.Event) bool { return true })
+}
+
+// releaseEnded releases the held writes that end, and keeps each one's size after as the size before the
+// next write of the same open file.
+func (w *Writes) releaseEnded(ends func(*event.Event) bool) []*event.Event {
+	for k, ev := range w.held {
+		if ends(ev) && ev.File.Stat != nil {
+			w.before.set(k, ev.File.Stat.Size)
+		}
+	}
+	return release(w.held, ends)
 }
 
 func (w *Writes) withSizeBefore(k writeKey, ev *event.Event) *event.Event {

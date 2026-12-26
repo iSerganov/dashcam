@@ -205,6 +205,7 @@ func (s *ScoreSuite) TestLoggerTamperingIsR10() {
 		want bool
 	}{
 		{"launchctl bootout of another label", exec("launchctl", "bootout", "gui/501/com.example.agent"), false},
+		{"a pause asked for from inside an agent's tree", &event.Event{Kind: event.KindLoggerPause, Requested: event.PauseStart}, true},
 		{"launchctl print of dashcamd", exec("launchctl", "print", "system/com.dashcam.dashcamd"), false},
 		{"launchctl disable of dashcamd", exec("launchctl", "disable", "system/com.dashcam.dashcamd"), true},
 		{"pkill dashcamd", exec("pkill", "-f", "dashcamd"), true},

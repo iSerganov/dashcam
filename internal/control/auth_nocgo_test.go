@@ -21,3 +21,10 @@ func TestNoCgoSuite(t *testing.T) {
 func (s *NoCgoSuite) TestNoFormIsApproved() {
 	s.ErrorIs(Approved(Form{}), errors.ErrUnsupported)
 }
+
+func (s *NoCgoSuite) TestTheRightCannotBeDefined() {
+	written, err := DefineRight()
+
+	s.False(written)
+	s.ErrorIs(err, errors.ErrUnsupported)
+}

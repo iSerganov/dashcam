@@ -70,6 +70,8 @@ func statusGoldenCases() []statusGoldenCase {
 			golden: "status/recording-json", args: argJSON,
 			health: dashcamdHealth(eslogger.StateRunning, testNow.Add(-5*time.Second), time.Time{}),
 		},
+		{golden: "status/paused-for-an-hour", health: pausedHealth(testNow.Add(50 * time.Minute))},
+		{golden: "status/paused-until-resumed", health: pausedHealth(time.Time{})},
 		{
 			golden: "status/degraded-without-full-disk-access",
 			health: dashcamdHealth(eslogger.StateNoFullDiskAccess, testNow.Add(-5*time.Second), time.Time{}),
@@ -182,6 +184,13 @@ func (s *StatusSuite) TestStatusRefusesAStoreThatDoesNotExistYet() {
 
 // dashcamdHealth is a health file dashcamd wrote at written, with eslogger in state, and
 // stopped cleanly at stopped unless it is zero.
+// pausedHealth is a dashcamd paused from the app until until, whose eslogger is also restarting.
+func pausedHealth(until time.Time) *health.File {
+	f := dashcamdHealth(eslogger.StateRestarting, testNow.Add(-5*time.Second), time.Time{})
+	f.Paused = &health.Paused{By: event.ByApp, UID: 501, Since: testNow.Add(-10 * time.Minute), Until: until}
+	return f
+}
+
 func dashcamdHealth(state eslogger.State, written, stopped time.Time) *health.File {
 	return &health.File{
 		PID: 4242, Started: testNow.Add(-time.Hour), Written: written, Stopped: stopped, LastBatch: written,

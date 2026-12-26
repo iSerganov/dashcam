@@ -178,16 +178,19 @@ func (r *recorder) netEvents(res flows.Result, attrs map[int]proctree.Attributio
 	var out []*event.Event
 	for _, ev := range res.Events {
 		if stamp(ev) {
+			r.scorer.Score(ev)
+			if r.leftOut(ev) {
+				continue
+			}
 			if ev.Kind == event.KindNetConnect {
 				ns.connects++
 			}
-			r.scorer.Score(ev)
 			r.sessions.Observe(ev.Session.ID, ev)
 			out = append(out, ev)
 		}
 	}
 	for _, ev := range res.Dropped {
-		if stamp(ev) {
+		if stamp(ev) && !r.leftOut(ev) {
 			ns.dropped++
 			r.summaries.NetDropped(ev)
 		}

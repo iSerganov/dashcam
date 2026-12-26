@@ -67,6 +67,8 @@ const (
 	// HashSecret is a file in the secret path class: a digest of a short secret would let
 	// anyone who reads the store test guesses at it.
 	HashSecret HashSkip = "secret"
+	// HashPaused is a file written while recording was paused, when dashcamd reads no file.
+	HashPaused HashSkip = "paused"
 )
 
 // DiffBase is what a Diff counts lines against.

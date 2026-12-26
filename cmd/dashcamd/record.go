@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -14,6 +16,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/sessionfile"
+	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/merge"
@@ -83,6 +86,20 @@ type recorder struct {
 	restarts  int64
 	netState  netState
 
+	// readPeer reads who sent a request to pause or resume, and approved checks the user's
+	// approval it brought. The control socket's goroutines call both.
+	readPeer func(conn *net.UnixConn) (control.Peer, error)
+	approved func(form control.Form) error
+	// requests carries the requests to pause or resume to the recorder's goroutine.
+	requests chan *pauseRequest
+	// paused is the record that paused recording, nil while recording. Only the recorder's
+	// goroutine sets it, and nothing changes a record once it is here.
+	paused atomic.Pointer[event.PauseRecord]
+	// resumed is when the last pause ended.
+	resumed time.Time
+	// refused counts the refused requests by their verdict.
+	refused map[string]int64
+
 	started, lastBatch, lastHealth time.Time
 	lastEvents                     int64
 
@@ -106,6 +123,9 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	}
 	defer func() { err = errors.Join(err, w.Close()) }()
 	r.startPipeline()
+	if err := r.endOpenPause(ctx, w); err != nil {
+		return err
+	}
 	r.started = r.now()
 	r.health(ctx, false)
 	defer r.startControl(ctx)()
@@ -151,6 +171,8 @@ func (r *recorder) startPipeline() {
 	r.summaries = summary.New()
 	r.classes = pathclass.New()
 	r.entropy = ulid.Monotonic(rand.Reader, 0)
+	r.requests = make(chan *pauseRequest)
+	r.refused = map[string]int64{}
 }
 
 // results are where the recorder's workers deliver, nil for a worker that does not run. The loop
@@ -172,14 +194,16 @@ func (r *recorder) loop(
 	healthTick := time.NewTicker(r.cfg.timing.healthEvery)
 	defer healthTick.Stop()
 	var batch []chain.Record
-	for {
-		var err error
+	var err error
+	for err == nil {
 		select {
 		case rec, open := <-recs:
 			if !open {
 				return r.finish(ctx, w, batch, workers)
 			}
 			batch, err = r.add(ctx, w, batch, r.attribute(&rec))
+		case req := <-r.requests:
+			batch, err = r.onRequest(ctx, w, batch, req)
 		case res := <-workers.hashes:
 			batch = appendEvents(batch, r.pending.done(res))
 		case sample := <-net.bytes:
@@ -189,19 +213,23 @@ func (r *recorder) loop(
 		case <-net.poll:
 			batch = appendEvents(batch, r.pollNet())
 		case <-flush.C:
-			err, batch = r.write(ctx, w, r.withDue(batch, false)), nil
-			r.seedAfterRestart(ctx)
-			r.sampleUsage()
-			r.updateModels(workers.models)
+			err, batch = r.flush(ctx, w, batch, workers), nil
 		case <-retain.C:
 			r.retain(ctx, w)
 		case <-healthTick.C:
 			r.health(ctx, false)
 		}
-		if err != nil {
-			return err
-		}
 	}
+	return err
+}
+
+// flush writes batch with what is due, and does what else is due at each flush.
+func (r *recorder) flush(ctx context.Context, w *store.Writer, batch []chain.Record, workers results) error {
+	err := r.write(ctx, w, r.withDue(r.endDuePause(batch), false))
+	r.seedAfterRestart(ctx)
+	r.sampleUsage()
+	r.updateModels(workers.models)
+	return err
 }
 
 // add appends events to batch, and writes the batch once it is full.
@@ -277,15 +305,19 @@ func appendEvents(batch []chain.Record, events []*event.Event) []chain.Record {
 
 // store scores ev, counts it and passes it to the merger, and returns the events ready to write.
 // An open of a folder is only counted in the summary: it is not an event of the session. A
-// scored event is above INFO, so the noise list, the cap and the merger all leave it be.
+// scored event is above INFO, so the noise list, the cap and the merger all leave it be. An event
+// a pause leaves out is still scored, since the rules follow what a session did.
 func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
 	isRead := ev.Kind == event.KindFileRead
 	if isRead && rec.Directory {
-		r.summaries.Directory(ev)
+		r.countFolder(ev)
 		return nil
 	}
 	r.addDetail(rec, ev)
 	r.scorer.Score(ev)
+	if r.leftOut(ev) {
+		return r.follow(rec, ev)
+	}
 	r.sessions.Observe(ev.Session.ID, ev)
 	r.followSessionFile(ev)
 	if isRead {
@@ -295,12 +327,8 @@ func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
 	if !noise {
 		r.writes.Observe(ev, rec.Start, rec.Truncates)
 	}
-	switch {
-	case ev.Kind == event.KindFileWrite && rec.FromClose:
-		return r.pending.start(r.writes.Close(ev, rec.Start), rec.Version, r.now())
-	case ev.Kind == event.KindFileWrite:
-		r.writes.Add(ev, rec.Start)
-		return nil
+	if ev.Kind == event.KindFileWrite {
+		return r.joinWrite(rec, ev)
 	}
 	var ready []*event.Event
 	if ev.Kind == event.KindProcExit {
@@ -318,6 +346,38 @@ func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
 		r.summaries.Merged(ev)
 	}
 	return append(ready, held...)
+}
+
+// countFolder counts the open of a folder in the summary, unless a pause leaves it out.
+func (r *recorder) countFolder(ev *event.Event) {
+	if !r.leftOut(ev) {
+		r.summaries.Directory(ev)
+	}
+}
+
+// joinWrite holds ev for the other writes of its open file, or, when ev is the close, returns the
+// events ready to store. No file is read while recording is paused, so none is hashed.
+func (r *recorder) joinWrite(rec *eslogger.Record, ev *event.Event) []*event.Event {
+	if !rec.FromClose {
+		r.writes.Add(ev, rec.Start)
+		return nil
+	}
+	closed := r.writes.Close(ev, rec.Start)
+	if r.paused.Load() != nil {
+		return r.pending.skip(closed, event.HashPaused)
+	}
+	return r.pending.start(closed, rec.Version, r.now())
+}
+
+// follow keeps the pipeline in step with ev, which a pause leaves out of the store: the session's
+// processes and the sizes of files. The exit of a process releases the R10 writes held for it.
+func (r *recorder) follow(rec *eslogger.Record, ev *event.Event) []*event.Event {
+	r.sessions.Follow(ev.Session.ID, ev)
+	r.writes.Observe(ev, rec.Start, rec.Truncates)
+	if ev.Kind == event.KindProcExit {
+		return r.writes.ReleaseProcess(ev.Proc.PID)
+	}
+	return nil
 }
 
 // maxInfoPerMinute is the most INFO events a process stores in a minute; the rest are counted in
@@ -485,6 +545,7 @@ func (r *recorder) health(ctx context.Context, stopped bool) {
 	now, st := r.now(), r.src.Stats()
 	f := health.File{
 		PID: os.Getpid(), Started: r.started, Written: now, LastBatch: r.lastBatch,
+		Paused: pausedHealth(r.paused.Load()), Refused: r.refused,
 		Collector: health.Collector{
 			State: string(st.State), Lines: st.Lines, Events: st.Events, Skipped: st.Skipped,
 			DecodeErrors: st.DecodeErrors, Dropped: st.Dropped, Restarts: st.Restarts, LastLine: st.LastLine,

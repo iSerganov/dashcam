@@ -25,8 +25,13 @@ type File struct {
 	Started time.Time `json:"started"`
 	Written time.Time `json:"written"`
 	// Stopped is when dashcamd stopped cleanly; zero while it runs, or after it was killed.
-	Stopped   time.Time `json:"stopped,omitzero"`
-	Collector Collector `json:"collector"`
+	Stopped time.Time `json:"stopped,omitzero"`
+	// Paused is nil unless recording is paused.
+	Paused *Paused `json:"paused,omitempty"`
+	// Refused counts the requests to pause or resume that were refused, by reason, such as
+	// "agent_tree".
+	Refused   map[string]int64 `json:"refused_requests,omitempty"`
+	Collector Collector        `json:"collector"`
 	// Network is nil when dashcamd ran before network recording existed.
 	Network *Network `json:"network,omitempty"`
 	// Hashes is nil when dashcamd does not hash written files.
@@ -37,6 +42,14 @@ type File struct {
 	Retention Retention `json:"retention"`
 	// LastBatch is when events were last written to the store.
 	LastBatch time.Time `json:"last_batch,omitzero"`
+}
+
+// Paused says who paused recording, when, and until when, zero for until resumed.
+type Paused struct {
+	By    event.PausedBy `json:"by"`
+	UID   uint32         `json:"uid"`
+	Since time.Time      `json:"since"`
+	Until time.Time      `json:"until,omitzero"`
 }
 
 // Collector is the state and the counts of the process that reads the OS events, eslogger on

@@ -61,6 +61,7 @@ func (s *DecideSuite) TestDecide() {
 			peer: Peer{UID: devUID, Lineage: lineage(cli, shell)}, tree: []proctree.Proc{{PID: shell, Start: start.Add(-time.Hour)}}, daemonUID: devUID, want: AcceptedCLI},
 		{name: "another user's process without approval is refused",
 			peer: Peer{UID: devUID, Lineage: lineage(cli, shell, launchd)}, want: RefusedUntrusted},
+		{name: "a peer that could not be read, whose UID is then root's, is refused", peer: Peer{}, want: RefusedUntrusted},
 		{name: "a process of dashcamd's own user is the command line when dashcamd does not run as root",
 			peer: Peer{UID: devUID, Lineage: lineage(cli, shell)}, daemonUID: devUID, want: AcceptedCLI},
 	}

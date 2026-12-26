@@ -35,3 +35,18 @@ func (s *ApprovedSuite) TestAFormNoUserApprovedIsRefused() {
 		})
 	}
 }
+
+func (s *ApprovedSuite) TestARightWithAnotherRuleIsNotOurs() {
+	cases := []struct {
+		name  string
+		right string
+	}{
+		{name: "right the database does not hold", right: Right + ".missing"},
+		{name: "right of macOS that lets root in without asking", right: "system.preferences"},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.False(rightDefined(c.right))
+		})
+	}
+}
