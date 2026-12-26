@@ -286,6 +286,13 @@ func (s *FlowsSuite) TestFirstSeen() {
 		s.Require().Len(res.Events, 1)
 		s.False(res.Events[0].Net.FirstSeen)
 	})
+	s.Run("a forgotten host is first seen again", func() {
+		tr := flows.New(flows.WithKnownHosts([]string{addr.String()}))
+		tr.Forget(addr.String())
+		res := tr.Poll(t0, []flows.Process{proc(7, conn)})
+		s.Require().Len(res.Events, 1)
+		s.True(res.Events[0].Net.FirstSeen)
+	})
 }
 
 func (s *FlowsSuite) TestNamesLearnedAfterConnectAppearAtClose() {

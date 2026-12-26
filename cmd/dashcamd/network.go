@@ -178,10 +178,11 @@ func (r *recorder) netEvents(res flows.Result, attrs map[int]proctree.Attributio
 	var out []*event.Event
 	for _, ev := range res.Events {
 		if stamp(ev) {
-			r.scorer.Score(ev)
 			if r.leftOut(ev) {
+				r.followNet(ev)
 				continue
 			}
+			r.scorer.Score(ev)
 			if ev.Kind == event.KindNetConnect {
 				ns.connects++
 			}
@@ -197,6 +198,19 @@ func (r *recorder) netEvents(res flows.Result, attrs map[int]proctree.Attributio
 	}
 	ns.untracked += int64(res.Untracked)
 	return out
+}
+
+// followNet notes the host of a connect that a pause leaves out, so R02 can fire for its flow after
+// the resume. The host stays first seen, and a send is not scored: it would use up R02, which fires
+// once per session and host.
+func (r *recorder) followNet(ev *event.Event) {
+	if ev.Kind != event.KindNetConnect {
+		return
+	}
+	r.scorer.Score(ev)
+	if ev.Net.FirstSeen {
+		r.netState.flows.Forget(ev.Net.Host())
+	}
 }
 
 // networkHealth reports network recording for the health file.

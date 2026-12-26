@@ -29,6 +29,7 @@ const maxPause = int64(math.MaxInt64 / time.Second)
 const (
 	replyBadLength     = "for_seconds is out of range"
 	replyNoAnswer      = "dashcamd did not take the request in time"
+	replyUnknown       = "dashcamd took the request but did not finish in time: check the status for whether recording is paused"
 	replyAlreadyPaused = "recording is already paused"
 	replyNotPaused     = "recording is not paused"
 	replyNotWritten    = "the pause record could not be written"
@@ -83,7 +84,7 @@ func (r *recorder) askRecorder(ctx context.Context, action event.PauseAction, re
 	case answer := <-reply:
 		return answer
 	case <-ctx.Done():
-		return control.Reply{Error: replyNoAnswer}
+		return control.Reply{Error: replyUnknown}
 	}
 }
 
@@ -202,7 +203,7 @@ func (r *recorder) pauseOrResume(
 	if pausing {
 		r.paused.Store(rec)
 	} else {
-		r.endPause()
+		r.endPause(rec)
 	}
 	r.logger.InfoContext(ctx, "recording paused or resumed", "action", req.action, "by", by)
 	r.health(ctx, false)
@@ -216,9 +217,15 @@ func (r *recorder) pauseRecord(action event.PauseAction, by event.PausedBy) *eve
 	return &event.PauseRecord{RecordType: event.RecordTypePause, Time: r.now().Round(0).UTC(), Action: action, By: by}
 }
 
-func (r *recorder) endPause() {
+// pauseSpan is the time from a pause's start up to its end.
+type pauseSpan struct {
+	start, end time.Time
+}
+
+// endPause turns recording on again as of the time of rec, the record that ends the pause.
+func (r *recorder) endPause(rec *event.PauseRecord) {
 	r.paused.Store(nil)
-	r.resumed = r.now()
+	r.lastPause = pauseSpan{start: rec.Since, end: rec.Time}
 }
 
 // endDuePause ends a pause whose time is over, and returns batch with the record that says so.
@@ -229,7 +236,7 @@ func (r *recorder) endDuePause(batch []chain.Record) []chain.Record {
 	}
 	rec := r.pauseRecord(event.PauseEnd, event.ByTimer)
 	rec.Paused, rec.Since = paused.Hash, paused.Time
-	r.endPause()
+	r.endPause(rec)
 	return append(batch, rec)
 }
 
@@ -246,12 +253,23 @@ func (r *recorder) endOpenPause(ctx context.Context, w *store.Writer) error {
 	return r.write(ctx, w, []chain.Record{rec})
 }
 
-// leftOut reports whether a pause keeps ev, already scored, out of the store: any event but R10's.
-// The source delivers an event some time after it happened, so one from the pause can still come
-// just after it.
+// leftOut reports whether a pause keeps ev out of the store: any event but one already scored as
+// R10.
 func (r *recorder) leftOut(ev *event.Event) bool {
-	during := r.paused.Load() != nil || ev.Time.Before(r.resumed) && r.now().Sub(r.resumed) < lateGrace
-	return during && !slices.Contains(ev.Rules, score.LoggerTampering)
+	return r.whilePaused(ev.Time) && !slices.Contains(ev.Rules, score.LoggerTampering)
+}
+
+// whilePaused reports whether an event of time at happened during the pause now on or the last one.
+// It goes by at, since the source delivers an event some time after it happened. A clock that reads
+// earlier than the pause's start, or than the last one's end, was set back, and at then says
+// nothing: the event counts as happening now.
+func (r *recorder) whilePaused(at time.Time) bool {
+	now := r.now()
+	if paused := r.paused.Load(); paused != nil && (!at.Before(paused.Time) || now.Before(paused.Time)) {
+		return true
+	}
+	last := r.lastPause
+	return !at.Before(last.start) && at.Before(last.end) && !now.Before(last.end)
 }
 
 // pausedHealth returns the pause rec started, as the health file and the status reply show it,

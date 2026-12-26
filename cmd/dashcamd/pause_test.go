@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
 	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
@@ -211,17 +213,88 @@ func (s *RecordSuite) TestWhatHappenedBeforeAPauseIsStoredAndWhatComesLateFromIt
 	s.Equal(workDir+"/held.go", events[0].File.Path, "a write still held when the pause started")
 }
 
-func (s *RecordSuite) TestAClockSetBackAfterAPauseDoesNotStopRecording() {
-	p := s.steps()
-	s.Empty(p.ask(event.PauseStart, 0, owner()).Error)
-	s.Empty(p.ask(event.PauseEnd, 0, owner()).Error)
-	p.r.resumed = t0.Add(time.Hour)
-	p.r.now = func() time.Time { return t0.Add(time.Hour + lateGrace) }
+func (s *RecordSuite) TestAnEventIsLeftOutByWhenItHappened() {
+	const pausedAt, resumedAt = time.Hour, 2 * time.Hour
+	cases := []struct {
+		name     string
+		resumed  bool
+		happened time.Duration
+		arrived  time.Duration
+		want     int
+	}{
+		{name: "before the pause, delivered during it", happened: pausedAt - time.Second, arrived: pausedAt + time.Second, want: 1},
+		{name: "as the pause starts", happened: pausedAt, arrived: pausedAt},
+		{name: "during the pause, with the clock set back before it", happened: time.Minute, arrived: time.Minute},
+		{name: "before the pause, delivered after the resume", resumed: true, happened: pausedAt - time.Second, arrived: resumedAt, want: 1},
+		{name: "during the pause, delivered a minute after the resume", resumed: true, happened: resumedAt - time.Second, arrived: resumedAt + time.Minute},
+		{name: "as the pause ends", resumed: true, happened: resumedAt, arrived: resumedAt, want: 1},
+		{name: "after the resume, with the clock set back into the pause", resumed: true, happened: pausedAt + time.Minute, arrived: pausedAt + time.Minute, want: 1},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			p := s.steps()
+			p.clock = t0.Add(pausedAt)
+			s.Require().Empty(p.ask(event.PauseStart, 0, owner()).Error)
+			if c.resumed {
+				p.clock = t0.Add(resumedAt)
+				s.Require().Empty(p.ask(event.PauseEnd, 0, owner()).Error)
+			}
 
-	p.feed(fileRec(event.KindFileDelete, workDir+"/after.go"))
-	events, _ := p.stop()
+			p.clock = t0.Add(c.arrived)
+			r := fileRec(event.KindFileDelete, workDir+"/a.go")
+			r.Event.Time = t0.Add(c.happened)
+			p.batch = appendEvents(p.batch, p.r.attribute(&r))
+			events, _ := p.stop()
+
+			s.Len(events, c.want)
+		})
+	}
+}
+
+func (s *RecordSuite) TestAnEventWhileTheResumeIsWrittenIsStored() {
+	p := s.steps()
+	s.Require().Empty(p.ask(event.PauseStart, 0, owner()).Error)
+	p.r.now = func() time.Time {
+		p.clock = p.clock.Add(time.Second)
+		return p.clock
+	}
+	s.Require().Empty(p.ask(event.PauseEnd, 0, owner()).Error)
+
+	r := fileRec(event.KindFileDelete, workDir+"/a.go")
+	r.Event.Time = p.r.lastPause.end.Add(time.Millisecond)
+	p.batch = appendEvents(p.batch, p.r.attribute(&r))
+	events, pauses := p.stop()
 
 	s.Len(events, 1)
+	s.Require().Len(pauses, 1)
+	s.True(pauses[0].End.Equal(p.r.lastPause.end), "recording is on from the time the record says")
+}
+
+func (s *RecordSuite) TestAClientThatGaveUpIsToldWhetherItsRequestWasTaken() {
+	cases := []struct {
+		name  string
+		taken bool
+		want  string
+	}{
+		{name: "request still waiting for the recorder", want: replyNoAnswer},
+		{name: "request the recorder took", taken: true, want: replyUnknown},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			p := s.steps()
+			p.r.readPeer = func(*net.UnixConn) (control.Peer, error) { return owner(), nil }
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			got := make(chan control.Reply, 1)
+			go func() { got <- p.r.askRecorder(ctx, event.PauseStart, control.Request{}, nil) }()
+			if c.taken {
+				<-p.r.requests
+			}
+			cancel()
+
+			s.Equal(control.Reply{Error: c.want}, <-got)
+		})
+	}
 }
 
 func (s *RecordSuite) TestATimedPauseEndsByItself() {
@@ -347,6 +420,37 @@ func (s *RecordSuite) TestNoFlowIsStoredWhilePaused() {
 	s.Zero(p.r.networkHealth().Connects)
 	events, _ := p.stop()
 	s.Empty(events)
+}
+
+func (s *RecordSuite) TestAnUploadDuringAPauseDoesNotSilenceTheNextOne() {
+	const r02 = "R02-secret-then-upload"
+	p := s.steps()
+	var open []flows.Socket
+	p.r.net.sockets = func([]int) []flows.Process { return []flows.Process{{PID: child, Sockets: open}} }
+	_, stop := p.r.startNetwork(context.Background(), p.w)
+	defer stop()
+	upload := func(port uint16) {
+		sock := conn
+		sock.Local = netip.AddrPortFrom(local.Addr(), port)
+		open = []flows.Socket{sock}
+		p.batch = appendEvents(p.batch, p.r.pollNet())
+		p.r.onBytes([]nettop.Flow{{Proto: sock.Proto, Local: sock.Local, Remote: sock.Remote, Out: 1 << 20}})
+		open = nil
+		p.batch = appendEvents(p.batch, p.r.pollNet())
+		p.flush()
+	}
+	p.feed(fileRec(event.KindFileRead, "/Users/dev/.ssh/id_ed25519"))
+	p.clock = p.clock.Add(time.Second)
+	s.Require().Empty(p.ask(event.PauseStart, 0, owner()).Error)
+	upload(50001)
+	p.clock = p.clock.Add(time.Second)
+	s.Require().Empty(p.ask(event.PauseEnd, 0, owner()).Error)
+	upload(50002)
+	events, _ := p.stop()
+
+	s.Require().Len(events, 3, "the secret read, then the connect and the send after the resume")
+	s.True(events[1].Net.FirstSeen, "nothing stored names the host yet")
+	s.Contains(events[2].Rules, r02)
 }
 
 // serveControl runs a recorder whose requests come from another user's process, and whose user

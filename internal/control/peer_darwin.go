@@ -33,7 +33,7 @@ func ReadPeer(conn *net.UnixConn) (Peer, error) {
 	if errCtl != nil {
 		return Peer{}, errCtl
 	}
-	lineage := proctree.Lineage(pid)
+	lineage := proctree.Ancestry(pid)
 	if len(lineage) == 0 {
 		return Peer{}, errPeerGone
 	}

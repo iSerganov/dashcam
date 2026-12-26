@@ -21,12 +21,14 @@ import (
 // make a socket there first.
 const Path = "/var/run/dashcamd.sock"
 
-// The bounds of one connection: the largest request, how long the whole exchange may take, and
-// how many connections are served at once. acceptRetry is the wait after an accept that failed for
+// The bounds of one connection: the largest request, how long the whole exchange may take, how much
+// of that is kept for sending the reply of a handler that ran out of time, and how many
+// connections are served at once. acceptRetry is the wait after an accept that failed for
 // lack of file descriptors or memory.
 const (
 	maxRequest  = 4 << 10
 	deadline    = 2 * time.Second
+	replyTime   = 200 * time.Millisecond
 	maxConns    = 8
 	acceptRetry = 100 * time.Millisecond
 )
@@ -106,7 +108,7 @@ type Session struct {
 }
 
 // Handler answers one request. conn is the client's connection, for reading who it is. ctx ends
-// when the client can no longer be answered.
+// shortly before the client can no longer be answered.
 type Handler func(ctx context.Context, req Request, conn *net.UnixConn) Reply
 
 // Listen makes the socket at path with mode 0660, in the group gid unless gid is negative. It
@@ -188,7 +190,7 @@ func Serve(ctx context.Context, l listener, handle Handler) error {
 		case slots <- struct{}{}:
 			wg.Go(func() {
 				defer func() { <-slots }()
-				ctx, cancel := context.WithTimeout(ctx, deadline)
+				ctx, cancel := context.WithTimeout(ctx, deadline-replyTime)
 				defer cancel()
 				answer(conn, func() Reply {
 					req, problem := readRequest(conn)

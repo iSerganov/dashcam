@@ -95,8 +95,8 @@ type recorder struct {
 	// paused is the record that paused recording, nil while recording. Only the recorder's
 	// goroutine sets it, and nothing changes a record once it is here.
 	paused atomic.Pointer[event.PauseRecord]
-	// resumed is when the last pause ended.
-	resumed time.Time
+	// lastPause is the last pause that ended.
+	lastPause pauseSpan
 	// refused counts the refused requests by their verdict.
 	refused map[string]int64
 

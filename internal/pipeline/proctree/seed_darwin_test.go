@@ -3,7 +3,9 @@
 package proctree
 
 import (
+	"fmt"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -62,4 +64,28 @@ func (s *RunningSuite) TestLineageListsAProcessThenItsParents() {
 			s.Equal(os.Args[:min(len(os.Args), lineageArgs)], procs[0].Args)
 		})
 	}
+}
+
+func (s *RunningSuite) TestAncestryReachesLaunchdPastTheDepthOfALineage() {
+	// Each shell starts the next and waits for it. The innermost prints its PID and waits on stdin.
+	const script = `if [ "$1" -gt 0 ]; then /bin/sh -c "$0" "$0" $(($1 - 1)); exit; fi; echo $$; read -r _`
+	cmd := osexec.CommandContext(s.T().Context(), "/bin/sh", "-c", script, script, "10") //nolint:gosec // a fixed command; gosec misreads the aliased call
+	stdin, err := cmd.StdinPipe()
+	s.Require().NoError(err)
+	stdout, err := cmd.StdoutPipe()
+	s.Require().NoError(err)
+	s.Require().NoError(cmd.Start())
+	defer func() {
+		_ = stdin.Close()
+		_ = cmd.Wait()
+	}()
+	var pid int
+	_, err = fmt.Fscan(stdout, &pid)
+	s.Require().NoError(err)
+
+	procs := Ancestry(pid)
+
+	s.Len(Lineage(pid), lineageDepth+1)
+	s.True(slices.ContainsFunc(procs, func(p Proc) bool { return p.PID == os.Getpid() }), "it goes past the shells to this process")
+	s.LessOrEqual(procs[len(procs)-1].PPID, 1)
 }
