@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/termcolor"
@@ -34,6 +35,8 @@ type config struct {
 	agents    []string
 	retention store.Retention
 	timing    timing
+	// socket is the control socket's path, empty for none.
+	socket string
 }
 
 func main() {
@@ -73,6 +76,7 @@ func start(args []string) int {
 		lineage:   lineageReader(),
 		logger:    logger,
 		now:       time.Now,
+		loc:       time.Local, //nolint:gosmopolitan // the menu's "today" and times are the user's own zone on purpose
 		host:      host,
 	}
 	logger.InfoContext(ctx, "dashcamd started", "pid", os.Getpid(), "retention", cfg.retention.String())
@@ -102,6 +106,7 @@ func parseFlags(args []string) (config, error) {
 	fs.StringVar(&cfg.eslogger, "eslogger", "", "eslogger binary to run on macOS (default /usr/bin/eslogger)")
 	fs.StringVar(&cfg.nettop, "nettop", "", "nettop binary to run on macOS (default /usr/bin/nettop)")
 	fs.BoolVar(&cfg.noNetwork, "no-network", false, "do not record network flows")
+	fs.StringVar(&cfg.socket, "socket", control.Path, "control socket the menu bar app and dashcam ask for status, empty for none")
 	agents := fs.String("agents", strings.Join(defaultAgents, ","), "comma-separated command names of the agents to record")
 	days := fs.Int("retention-days", 14, "days to keep CRITICAL events and the sessions; no level is kept longer")
 	fs.Func("retention-size", "most disk space the store may use, such as 500MiB or 2.5GiB (default 2.5GiB)", func(v string) error {

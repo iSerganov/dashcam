@@ -138,21 +138,22 @@ func agentConfigEdit(_ *Engine, ev *event.Event, _ command) bool {
 // stopVerbs are the launchctl subcommands that stop or remove a service.
 var stopVerbs = []string{"bootout", "unload", "disable", "kill", "remove"}
 
-// R10: stopping dashcamd or its eslogger, or changing anything in dashcamd's data folder.
+// R10: stopping dashcamd or its eslogger, or changing its control socket or anything in
+// its data folder.
 func loggerTampering(e *Engine, ev *event.Event, c command) bool {
 	if ev.File != nil {
-		return e.changesDataDir(ev)
+		return e.changesOwnFiles(ev)
 	}
 	return e.stopsLogger(c)
 }
 
-// changesDataDir reports whether a file event changes anything in the data folder, or moves
-// something out of it.
-func (e *Engine) changesDataDir(ev *event.Event) bool {
-	if e.dataDir == "" || !changes(ev.Kind) && ev.Kind != event.KindFileChmod && ev.Kind != event.KindFileChown {
+// changesOwnFiles reports whether a file event changes the control socket or anything in the data
+// folder, or moves one of them away.
+func (e *Engine) changesOwnFiles(ev *event.Event) bool {
+	if !changes(ev.Kind) && ev.Kind != event.KindFileChmod && ev.Kind != event.KindFileChown {
 		return false
 	}
-	return e.inDataDir(ev.File.Path) || ev.Kind == event.KindFileRename && e.inDataDir(ev.File.OldPath)
+	return e.owns(ev.File.Path) || ev.Kind == event.KindFileRename && e.owns(ev.File.OldPath)
 }
 
 // stopsLogger reports whether c stops or removes dashcamd's launchd service, or kills dashcamd or
@@ -170,8 +171,10 @@ func (e *Engine) stopsLogger(c command) bool {
 	return c.shellKills(e.pid, "dashcamd", "eslogger")
 }
 
-func (e *Engine) inDataDir(p string) bool {
-	return p == e.dataDir || strings.HasPrefix(p, e.dataDir+"/")
+// owns reports whether p is the control socket, the data folder or in that folder.
+func (e *Engine) owns(p string) bool {
+	return e.socket != "" && p == e.socket ||
+		e.dataDir != "" && (p == e.dataDir || strings.HasPrefix(p, e.dataDir+"/"))
 }
 
 // R11: any file event in another project, and a change to a file outside the workspace. Reads

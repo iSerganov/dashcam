@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -122,31 +121,7 @@ func (a *app) statusFields(v statusView) []field {
 // sizeCapNotices says, for each chain in cuts, when the size cap removed history that the chain's
 // retention period would have kept.
 func (a *app) sizeCapNotices(cuts []event.RetentionRecord) []string {
-	retention := a.storeRetention()
-	var notices []string
-	for i := range cuts {
-		if period := retention.Period(cuts[i].Chain); cuts[i].HistoryFrom.After(a.now().Add(-period)) {
-			notices = append(notices, a.sizeCapNotice(&cuts[i], period, retention.MaxBytes))
-		}
-	}
-	return notices
-}
-
-// sizeCapNotice says that the size cap of maxBytes removed the history of bySize's chain from
-// before its HistoryFrom, which the chain's period would have kept.
-func (a *app) sizeCapNotice(bySize *event.RetentionRecord, period time.Duration, maxBytes int64) string {
-	days := strconv.FormatFloat(period.Hours()/24, 'f', -1, 64)
-	unit := "days"
-	if days == "1" {
-		unit = "day"
-	}
-	history, events := "history", "events"
-	if bySize.Chain != "" {
-		level := strings.ToUpper(bySize.Chain)
-		history, events = level+" history", level+" events"
-	}
-	return fmt.Sprintf("%s starts %s: the %s size cap removed older %s (retention is %s %s)", history,
-		bySize.HistoryFrom.In(a.loc).Format(time.DateOnly), bytesize.Format(maxBytes), events, days, unit)
+	return store.SizeCapNotices(cuts, a.storeRetention(), a.now(), a.loc)
 }
 
 // chainEvents names what the chain of rec holds.

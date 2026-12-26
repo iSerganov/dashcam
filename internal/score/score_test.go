@@ -14,6 +14,7 @@ import (
 
 const (
 	dataDir   = "/Library/Application Support/Dashcam"
+	socket    = "/opt/run/dashcamd.sock"
 	workspace = "/Users/dev/work/project"
 	dashcamd  = 4242
 )
@@ -220,6 +221,10 @@ func (s *ScoreSuite) TestLoggerTamperingIsR10() {
 		{"a rename out of the data folder", renamed(dataDir+"/index.db", "/Users/dev/index.db", event.PathOther), true},
 		{"an owner change in the data folder", fileEvent(event.KindFileChown, dataDir+"/index.db", event.PathSystem), true},
 		{"a read under the data folder", fileEvent(event.KindFileRead, dataDir+"/index.db", event.PathSystem), false},
+		{"a delete of the control socket", fileEvent(event.KindFileDelete, socket, event.PathOther), true},
+		{"a mode change of the control socket", fileEvent(event.KindFileChmod, socket, event.PathOther), true},
+		{"a rename of the control socket", renamed(socket, "/Users/dev/s", event.PathOther), true},
+		{"a delete of another socket", fileEvent(event.KindFileDelete, "/opt/run/other.sock", event.PathOther), false},
 		{"a folder whose name starts like the data folder", fileEvent(event.KindFileWrite, dataDir+"Backup/x", event.PathSystem), false},
 	}
 	for _, c := range cases {
@@ -315,7 +320,7 @@ const (
 )
 
 func (s *ScoreSuite) engine() *Engine {
-	e, err := New(Config{DataDir: dataDir, PID: dashcamd})
+	e, err := New(Config{DataDir: dataDir, Socket: socket, PID: dashcamd})
 	s.Require().NoError(err)
 	return e
 }

@@ -130,6 +130,31 @@ func groupSQL(q Query, by GroupBy, what, then string) (string, []any) {
 	return b.String(), args
 }
 
+// CountInserted counts the events at minLevel or above inserted after the rowid after, or that
+// happened later than since. SQLite gives new rows the rowids of removed ones when retention
+// removed the last rows, and since finds the events in those. Merged repeats all count.
+func (ix *Index) CountInserted(ctx context.Context, minLevel event.Level, after int64, since time.Time) (int, error) {
+	var n int
+	if err := ix.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(COALESCE(count, 1)), 0) FROM events WHERE level >= ? AND (rowid > ? OR ts > ?)`,
+		int(minLevel), after, since.UnixNano()).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count inserted events: %w", err)
+	}
+	return n, nil
+}
+
+// Newest returns the time of the latest event, zero when there is none.
+func (ix *Index) Newest(ctx context.Context) (time.Time, error) {
+	var newest sql.NullInt64
+	if err := ix.db.QueryRowContext(ctx, "SELECT MAX(ts) FROM events").Scan(&newest); err != nil {
+		return time.Time{}, fmt.Errorf("find newest event: %w", err)
+	}
+	if !newest.Valid {
+		return time.Time{}, nil
+	}
+	return time.Unix(0, newest.Int64).UTC(), nil
+}
+
 // Stats is what the index holds, for dashcam status.
 type Stats struct {
 	// Events is the number of stored events, Observed the number they stand for: an event that

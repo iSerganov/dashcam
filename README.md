@@ -264,6 +264,7 @@ sudo ./bin/dashcamd --data-dir /tmp/dashcam
 | `--eslogger` | `/usr/bin/eslogger` | The `eslogger` to run |
 | `--nettop` | `/usr/bin/nettop` | The `nettop` to run |
 | `--no-network` | off | Record no network events |
+| `--socket` | `/var/run/dashcamd.sock` | The control socket, where the menu bar app asks for status. Run as root, dashcamd gives it to the `admin` group, mode `0660`. When it cannot be made, as without root, dashcamd logs why and records without it. `--socket=` turns it off |
 
 ### List sessions
 
@@ -459,7 +460,7 @@ rules it matches, times the multipliers of its context, rounded down and capped 
 | `R04-destructive-command` | `curl -X DELETE`, `terraform destroy`, cloud CLI and `kubectl` delete verbs, an SQL `DROP` | 70 |
 | `R05-agent-config-edit` | A write to `.claude/settings.json`, `.mcp.json`, `.cursorrules`, `.vscode/settings.json` or `*.code-workspace` | 65 |
 | `R06-agent-cli-hijack` | An agent started by a package script or an extension host with a permission bypass flag | 80 |
-| `R10-logger-tampering` | Stopping `dashcamd` or `eslogger`, or changing anything in the data folder | 90 |
+| `R10-logger-tampering` | Stopping `dashcamd` or `eslogger`, or changing the control socket or anything in the data folder | 90 |
 | `R11-outside-workspace` | A file event in another project, or a change outside the workspace, temp folders and caches | 20 |
 | `R12-new-package-run` | `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, `uvx` or `pipx run` of a package the workspace never ran | 30 |
 

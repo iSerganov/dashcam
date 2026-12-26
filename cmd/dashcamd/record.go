@@ -63,6 +63,8 @@ type recorder struct {
 	lineage func(pid int) []proctree.Proc
 	logger  *slog.Logger
 	now     func() time.Time
+	// loc is the zone of the status reply's day and of the times its reasons write.
+	loc *time.Location
 
 	host     string
 	tree     *proctree.Tree
@@ -92,7 +94,7 @@ type recorder struct {
 
 func (r *recorder) run(ctx context.Context) (err error) {
 	r.scorer, err = score.New(score.Config{
-		DataDir: r.cfg.dataDir, PID: os.Getpid(),
+		DataDir: r.cfg.dataDir, Socket: r.cfg.socket, PID: os.Getpid(),
 		Workspace: func(id string) string { return r.sessions.Workspace(id) },
 	})
 	if err != nil {
@@ -106,6 +108,7 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	r.startPipeline()
 	r.started = r.now()
 	r.health(ctx, false)
+	defer r.startControl(ctx)()
 	r.seed(ctx)
 	r.retain(ctx, w)
 	net, stopNet := r.startNetwork(ctx, w)

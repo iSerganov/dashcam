@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store/index"
@@ -82,6 +83,17 @@ func (r *Reader) LatestSession(ctx context.Context) (string, error) {
 // Count counts the events q's filters select, per level and per agent, model or session.
 func (r *Reader) Count(ctx context.Context, q index.Query, by index.GroupBy) ([]index.Group, error) {
 	return r.ix.Count(ctx, q, by)
+}
+
+// CountStoredAfter counts the events at minLevel or above stored after the Follow cursor after, or that
+// happened later than since.
+func (r *Reader) CountStoredAfter(ctx context.Context, minLevel event.Level, after int64, since time.Time) (int, error) {
+	return r.ix.CountInserted(ctx, minLevel, after, since)
+}
+
+// Newest returns the time of the latest event, zero when there is none.
+func (r *Reader) Newest(ctx context.Context) (time.Time, error) {
+	return r.ix.Newest(ctx)
 }
 
 // Stats returns the counts, the time span and the chain head the index holds.

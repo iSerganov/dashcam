@@ -77,6 +77,39 @@ func (s *IndexSuite) TestStatsCountsAndSpansTheIndex() {
 	s.Equal(Stats{Events: 5, Observed: 5, Sessions: 3, Oldest: ts, Newest: ts.Add(3 * time.Hour), Head: "sha256:e5"}, got)
 }
 
+func (s *IndexSuite) TestCountInsertedFindsNewEventsByRowOrByTime() {
+	cases := []struct {
+		name  string
+		after int64
+		since time.Time
+		want  int
+	}{
+		{"zero cursor counts every event at the level", 0, time.Time{}, 3},
+		{"row past the cursor counts whatever its time", 3, ts.Add(24 * time.Hour), 1},
+		{"reused row before the cursor counts by its time", 100, ts.Add(time.Second), 2},
+		{"nothing after the cursor", 5, ts.Add(24 * time.Hour), 0},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.insertFixture()
+			got, err := s.ix.CountInserted(s.T().Context(), event.LevelHigh, c.after, c.since)
+			s.Require().NoError(err)
+			s.Equal(c.want, got)
+		})
+	}
+}
+
+func (s *IndexSuite) TestNewestIsTheLatestEventTime() {
+	empty, err := s.ix.Newest(s.T().Context())
+	s.Require().NoError(err)
+	s.Zero(empty)
+
+	s.insertFixture()
+	got, err := s.ix.Newest(s.T().Context())
+	s.Require().NoError(err)
+	s.Equal(ts.Add(3*time.Hour), got)
+}
+
 func (s *IndexSuite) TestCountGroupsUnattributedEventsUnderAnEmptyKey() {
 	ev := newEvent("01ORPHAN")
 	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Events: []Entry{{Event: ev, Segment: testSegment}}, Heads: map[string]Head{"": {Hash: ev.Hash}}}))
