@@ -16,8 +16,8 @@ const (
 )
 
 // BenchmarkReadPage times reading one page of records, the way a query fetches what the index
-// found, from an hour of about 100 MB of synthetic events, compressed and plain. Inside a zstd
-// segment a page costs decompressing up to its last record, so "newest" is the worst case.
+// found, from an hour of about 100 MB of synthetic events, compressed and plain. Of a compressed
+// segment a page costs decompressing the frames it touches, so "spread" is the worst case.
 func BenchmarkReadPage(b *testing.B) {
 	dir := b.TempDir()
 	compressed, plain := writeBenchSegments(b, dir)

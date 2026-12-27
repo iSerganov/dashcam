@@ -12,12 +12,12 @@
     "chain": "low",
     "through": "events-00000001-2026112512.ndjson",
     "segments": 1,
-    "bytes": 266,
+    "bytes": 291,
     "history_from": "2026-11-25T13:00:00Z",
     "anchor": "sha256:d8a309b40c4ac4501b0f38c62562a0dd0adcea63bb4708cea76e398fa058c235",
     "by_size": true,
     "prev_hash": "sha256:0e07dd1ac6c2d93223265db393395ebcbce16836f72950ebda4317f177a5c930",
-    "hash": "sha256:63377c98dc77960adcc6d85cd63b44db92726fc2d6ddb5cec9d15cc8c9714426"
+    "hash": "sha256:d51eb29170f4fafb8d8ecddc6cf5e9afce82465d8993fc9866f38e43305ad498"
   },
   "notices": [
     "LOW history starts 2026-11-25: the 2.5 GiB size cap removed older LOW events (retention is 14 days)"

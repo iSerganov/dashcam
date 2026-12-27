@@ -8,8 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-
-	"github.com/klauspost/compress/zstd"
 )
 
 const (
@@ -145,13 +143,7 @@ func writeCompressed(root *os.Root, src, dst string) error {
 	if err != nil {
 		return err
 	}
-	// One encoder goroutine: compressing an hour runs once an hour, and must not take every core.
-	enc, err := zstd.NewWriter(out, zstd.WithEncoderConcurrency(1))
-	if err == nil {
-		_, err = io.Copy(enc, in)
-		err = errors.Join(err, enc.Close())
-	}
-	if err == nil {
+	if err = writeFrames(out, in); err == nil {
 		err = out.Sync()
 	}
 	return errors.Join(err, out.Close())
@@ -163,11 +155,15 @@ func readLines(root *os.Root, f segmentFile, fn func(offset int64, line []byte) 
 		return err
 	}
 	defer func() { _ = file.Close() }()
-	r, done, err := plainStream(file, f.compressed)
-	if err != nil {
-		return err
+	var r io.Reader = file
+	if f.compressed {
+		dec, err := newDecoder(file)
+		if err != nil {
+			return err
+		}
+		defer dec.Close()
+		r = dec
 	}
-	defer done()
 	lines := bufio.NewScanner(r)
 	lines.Buffer(make([]byte, 0, 64<<10), maxLineLen+1)
 	var offset int64
@@ -178,17 +174,6 @@ func readLines(root *os.Root, f segmentFile, fn func(offset int64, line []byte) 
 		offset += int64(len(lines.Bytes())) + 1
 	}
 	return lines.Err()
-}
-
-func plainStream(file *os.File, compressed bool) (io.Reader, func(), error) {
-	if !compressed {
-		return file, func() {}, nil
-	}
-	dec, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1))
-	if err != nil {
-		return nil, nil, err
-	}
-	return dec, dec.Close, nil
 }
 
 var errStopReading = errors.New("stop reading")
