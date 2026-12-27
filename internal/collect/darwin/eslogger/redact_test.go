@@ -16,6 +16,12 @@ func TestRedactSuite(t *testing.T) {
 	suite.Run(t, new(RedactSuite))
 }
 
+type redactCase struct {
+	name string
+	args []string
+	want []string
+}
+
 // The key-shaped values below are split in two, so the source holds no string a secret
 // scanner would report.
 func (s *RedactSuite) TestSecretsAreRedacted() {
@@ -64,6 +70,92 @@ func (s *RedactSuite) TestSecretsAreRedacted() {
 	}
 }
 
+func (s *RedactSuite) TestPasswordsGivenToSecurityAreRedacted() {
+	s.checkRedacted([]redactCase{
+		{
+			"a login saved as hex",
+			fields("/usr/bin/security add-generic-password -U -a dev -s app -X 7333cr3t"),
+			fields("/usr/bin/security add-generic-password -U -a dev -s app -X <redacted>"),
+		},
+		{
+			"a password with spaces, after a service with a shell operator",
+			[]string{"security", "add-generic-password", "-s", "R & D", "-T", "", "-w", "my s3cr3t 'pass'", "login.keychain"},
+			[]string{"security", "add-generic-password", "-s", "R & D", "-T", "", "-w", "<redacted>", "login.keychain"},
+		},
+		{
+			"a password attached to its flag",
+			fields("security add-generic-password -a dev -Uws3cr3t"),
+			fields("security add-generic-password -a dev -Uw<redacted>"),
+		},
+		{
+			"the older -p of add-generic-password",
+			fields("security add-generic-password -a dev -p s3cr3t"),
+			fields("security add-generic-password -a dev -p <redacted>"),
+		},
+		{
+			"an internet password, but not its path",
+			fields("security add-internet-password -p /login -w s3cr3t"),
+			fields("security add-internet-password -p /login -w <redacted>"),
+		},
+		{
+			"security run by sudo",
+			fields("sudo security unlock-keychain -p s3cr3t ci.keychain"),
+			fields("sudo security unlock-keychain -p <redacted> ci.keychain"),
+		},
+		{
+			"the old and the new keychain password",
+			fields("security set-keychain-password -o 0ld -p s3cr3t"),
+			fields("security set-keychain-password -o <redacted> -p <redacted>"),
+		},
+		{
+			"the keychain password of a partition list",
+			fields("security set-key-partition-list -S apple: -k s3cr3t ci.keychain"),
+			fields("security set-key-partition-list -S apple: -k <redacted> ci.keychain"),
+		},
+		{
+			"the passphrase of an import, but not its keychain",
+			fields("security import c.p12 -k ci.keychain -P s3cr3t"),
+			fields("security import c.p12 -k ci.keychain -P <redacted>"),
+		},
+	})
+}
+
+func (s *RedactSuite) TestPasswordsGivenToSecurityInsideAShellCommandAreRedacted() {
+	s.checkRedacted([]redactCase{
+		{
+			"a quoted password inside sh -c",
+			sh(`security add-generic-password -s "my app" -w 'my s3cr3t' && make`),
+			sh(`security add-generic-password -s "my app" -w <redacted> && make`),
+		},
+		{
+			"a password with an escaped quote inside sh -c",
+			sh(`security unlock-keychain -p "a\"s3cr3t"; make`),
+			sh(`security unlock-keychain -p <redacted>; make`),
+		},
+		{
+			"a password on a continued line inside sh -c",
+			sh("security add-generic-password \\\n  -a dev \\\n  -w s3cr3t"),
+			sh("security add-generic-password \\\n  -a dev \\\n  -w <redacted>"),
+		},
+		{
+			"two commands inside sh -c",
+			sh("security create-keychain -p s3cr3t a; security unlock-keychain -p s3cr3t a"),
+			sh("security create-keychain -p <redacted> a; security unlock-keychain -p <redacted> a"),
+		},
+		{
+			"a password inside an eval",
+			sh(`eval 'security add-generic-password -a dev -w "my s3cr3t"' < /dev/null`),
+			sh(`eval 'security add-generic-password -a dev -w <redacted>' < /dev/null`),
+		},
+	})
+}
+
+func (s *RedactSuite) TestAQuotedPasswordInsideAQuotedEvalLeavesNothingOfIt() {
+	got := redactArgs(sh(`eval 'security add-generic-password -a dev -w '\''my s3cr3t'\''' < /dev/null && pwd`))
+
+	s.NotContains(strings.Join(got, " "), "s3cr3t")
+}
+
 func (s *RedactSuite) TestLookAlikesAreKept() {
 	cases := []struct {
 		name string
@@ -78,11 +170,24 @@ func (s *RedactSuite) TestLookAlikesAreKept() {
 		{"a variable whose name only starts with TOKEN", fields("env TOKENIZER=1 make")},
 		{"a variable whose name only starts with AUTH", fields("env AUTHOR=dev make")},
 		{"a word that only contains sk-", fields("open desk-organizer-application-v2")},
+		{"-w of find-generic-password, which prints the password", fields("security find-generic-password -w -s app")},
+		{"-w at the end of add-generic-password, which prompts", fields("security add-generic-password -a dev -s app -w")},
+		{"-w of security import, which takes no value", fields("security import c.p12 -w -k ci.keychain")},
+		{"-X of a command after security inside sh -c", sh("security add-generic-password -a dev -w && curl -X DELETE https://example.com")},
 		{"no arguments", nil},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			s.Equal(c.args, redactArgs(c.args))
+		})
+	}
+}
+
+func (s *RedactSuite) checkRedacted(cases []redactCase) {
+	s.T().Helper()
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, redactArgs(c.args))
 		})
 	}
 }
