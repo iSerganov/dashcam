@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/event/synth"
 )
 
 const (
@@ -59,6 +60,9 @@ func (s *IndexSuite) TestQuerySelectsAndOrdersEvents() {
 		{"since is inclusive and until exclusive", Query{Since: ts.Add(time.Second), Until: ts.Add(3 * time.Hour)}, ids("e4", "e3", "e2")},
 		{"session", Query{Session: sessionClaude}, ids("e2", "e1")},
 		{"agent", Query{Agent: agentCodex}, ids("e5", "e4", "e3")},
+		{"agent from a level up", Query{Agent: agentCodex, MinLevel: event.LevelMedium}, ids("e4", "e3")},
+		{"provider", Query{Provider: providerClaude}, ids("e2", "e1")},
+		{"provider and a model glob that only another provider's model matches", Query{Provider: providerClaude, Model: "gpt-5*"}, []string{}},
 		{"provider and model glob", Query{Provider: providerOpenAI, Model: "gpt-5*"}, ids("e5", "e4", "e3")},
 		{"kind glob", Query{Kind: kindNet}, ids("e5", "e2")},
 		{"path glob", Query{Path: "/Users/dev/.aws/*"}, ids("e1")},
@@ -97,6 +101,9 @@ func (s *IndexSuite) TestQueryPagesNeverRepeatOrSkipARow() {
 		{"oldest first above a level", Query{MinLevel: event.LevelMedium, Ascending: true}},
 		{"worst first above a level", Query{MinLevel: event.LevelMedium, Sort: SortLevel}},
 		{"least severe first above a level", Query{MinLevel: event.LevelMedium, Sort: SortLevel, Ascending: true}},
+		{"newest first of an agent", Query{Agent: agentCodex}},
+		{"oldest first of a session", Query{Session: sessionClaude, Ascending: true}},
+		{"newest first of a provider", Query{Provider: providerOpenAI}},
 	}
 	for _, c := range cases {
 		q := c.q
@@ -120,6 +127,72 @@ func (s *IndexSuite) TestQueryPagesNeverRepeatOrSkipARow() {
 			s.Equal(all, paged)
 		})
 	}
+}
+
+// identityQueries filter by what an index leads with before the level and the time.
+var identityQueries = []struct {
+	name string
+	q    Query
+}{
+	{"one agent", Query{Agent: agentClaude}},
+	{"agent from a level up", Query{Agent: agentClaude, MinLevel: event.LevelLow}},
+	{"agent, oldest first", Query{Agent: agentClaude, Ascending: true}},
+	{"agent since a time", Query{Agent: agentClaude, Since: ts.Add(time.Hour)}},
+	{"agent and kind glob", Query{Agent: agentClaude, Kind: kindNet}},
+	{"provider", Query{Provider: providerOpenAI}},
+	{"provider and model glob", Query{Provider: providerClaude, Model: "claude-*"}},
+	{"agent, provider and model glob", Query{Agent: agentClaude, Provider: providerClaude, Model: "claude-*"}},
+	{"session, agent, provider and model", Query{Session: sessionClaude, Agent: agentClaude, Provider: providerClaude, Model: modelClaude}},
+}
+
+func (s *IndexSuite) TestIdentityFiltersReadAnIndexInTimeOrderWithoutSorting() {
+	for _, c := range identityQueries {
+		s.Run(c.name, func() {
+			s.insertFixture()
+			for _, after := range []*Row{nil, {Time: ts.Add(time.Second), rowid: 2}} {
+				q := c.q
+				q.After = after
+				parts, err := s.ix.split(s.T().Context(), q)
+				s.Require().NoError(err)
+				query, args := q.build(parts)
+				s.NotContains(queryPlan(s.T(), s.ix, query, args), "TEMP B-TREE")
+			}
+		})
+	}
+}
+
+func (s *IndexSuite) TestIdentityFiltersReturnWhatOneSelectReturns() {
+	for _, c := range identityQueries {
+		s.Run(c.name, func() {
+			g := synth.New(1, ts)
+			_, err := insertBatch(s.ix, g, 0)
+			s.Require().NoError(err)
+			q := c.q
+			if q.Session != "" {
+				q.Session = g.Sessions()[0].ID
+			}
+			q.Limit = batchSize
+			query, args := q.build(nil)
+			want, err := s.ix.rows(s.T().Context(), "one select", query, args...)
+			s.Require().NoError(err)
+
+			got, err := s.ix.Query(s.T().Context(), q)
+			s.Require().NoError(err)
+			s.Equal(want, got)
+		})
+	}
+}
+
+func (s *IndexSuite) TestAProviderWithTooManyModelsIsQueriedAsOnePart() {
+	entries := make([]Entry, maxParts/int(event.LevelCritical+1)+1)
+	for i := range entries {
+		ev := newEvent(fmt.Sprintf("01EVENT%03d", i))
+		ev.Session = &event.Session{ID: "s", Model: &event.Model{Provider: providerOpenAI, Name: fmt.Sprintf("gpt-%d", i)}}
+		entries[i] = Entry{Event: ev, Segment: testSegment}
+	}
+	s.Require().NoError(s.ix.Write(s.T().Context(), Batch{Events: entries, Heads: map[string]Head{"": {Hash: entries[len(entries)-1].Event.Hash}}}))
+
+	s.Len(s.queryIDs(Query{Provider: providerOpenAI, Limit: maxParts}), len(entries))
 }
 
 func (s *IndexSuite) TestQueryRowsLocateTheRecord() {

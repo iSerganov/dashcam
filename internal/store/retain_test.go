@@ -140,9 +140,9 @@ func (s *RetainSuite) TestRetainRemovesAnEmptyClosedSegment() {
 
 func (s *RetainSuite) TestRetainForgetsTheSessionsARebuildWouldNotFind() {
 	running := &event.SessionRecord{RecordType: event.RecordTypeSession, ID: "s_only_in_removed",
-		Agent: event.Agent{Name: "claude-code"}, Started: ago(21 * day)}
+		Agent: event.Agent{Name: agentClaude}, Started: ago(21 * day)}
 	late := &event.SessionRecord{RecordType: event.RecordTypeSession, ID: "s_summary_kept",
-		Agent: event.Agent{Name: "claude-code"}, Started: ago(23 * day), Ended: ago(22 * day)}
+		Agent: event.Agent{Name: agentClaude}, Started: ago(23 * day), Ended: ago(22 * day)}
 	w := s.openWriter()
 	s.clock = ago(21 * day)
 	s.Require().NoError(w.Append(s.T().Context(), running))

@@ -125,11 +125,11 @@ func BenchmarkQuery(b *testing.B) {
 	})
 }
 
-func queryPlan(b *testing.B, ix *Index, query string, args []any) string {
-	b.Helper()
-	rows, err := ix.db.QueryContext(b.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+func queryPlan(tb testing.TB, ix *Index, query string, args []any) string {
+	tb.Helper()
+	rows, err := ix.db.QueryContext(tb.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 	if err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
 	defer func() { _ = rows.Close() }()
 	var steps []string
@@ -137,12 +137,12 @@ func queryPlan(b *testing.B, ix *Index, query string, args []any) string {
 		var id, parent, unused int
 		var detail string
 		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
-			b.Fatal(err)
+			tb.Fatal(err)
 		}
 		steps = append(steps, detail)
 	}
 	if err := rows.Err(); err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
 	return strings.Join(steps, " | ")
 }

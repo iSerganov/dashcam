@@ -46,7 +46,7 @@ type Query struct {
 	Ascending bool
 	// Limit is the page size; 0 means DefaultLimit. A walk over every match, as dashcam query
 	// --all does, should use pages of a few thousand rows: a filter whose index does not give the
-	// order, such as Session, Agent or Model, sorts all its matches again for each page.
+	// order, such as Agent sorted by level, sorts all its matches again for each page.
 	Limit int
 	// After continues from the last row of the previous page. It holds the row's SQLite rowid,
 	// which a full VACUUM can renumber, so a walk must not span one.
@@ -71,7 +71,11 @@ type Row struct {
 // Query returns the rows of the events q selects, in q's order. Paging is by keyset: a page
 // starts after the row in q.After, so pages never repeat or skip a row while inserts continue.
 func (ix *Index) Query(ctx context.Context, q Query) ([]Row, error) {
-	query, args := q.build()
+	parts, err := ix.split(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	query, args := q.build(parts)
 	return ix.rows(ctx, "query events", query, args...)
 }
 
@@ -183,23 +187,95 @@ func (ix *Index) LatestSession(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-func (q Query) build() (string, []any) {
+// maxParts is the most SELECTs that SQLite takes in one UNION ALL.
+const maxParts = 500
+
+// split returns conditions that cut the events q selects into parts that an index holds in time
+// order, or nil when q is one part. SQLite merges such parts and stops at the end of the page.
+// Without them it sorts every event of the session, agent or provider to find the newest few,
+// since those indexes hold the level before the time, and the provider's the model as well.
+func (ix *Index) split(ctx context.Context, q Query) ([]string, error) {
+	if q.Sort != SortTime || q.Session == "" && q.Agent == "" && q.Provider == "" {
+		return nil, nil
+	}
+	models := []string{""}
+	if q.Session == "" && q.Agent == "" {
+		var err error
+		if models, err = ix.modelParts(ctx, q); err != nil {
+			return nil, err
+		}
+	}
+	var parts []string
+	for level := q.MinLevel; level <= event.LevelCritical; level++ {
+		for _, model := range models {
+			parts = append(parts, fmt.Sprintf("%slevel = %d", model, level))
+		}
+	}
+	if len(parts) > maxParts {
+		return nil, nil
+	}
+	return parts, nil
+}
+
+// modelParts returns a condition for each model of q.Provider that q.Model matches, and one for
+// events with no model when q.Model is empty. It seeks from one model to the next in the index,
+// so its cost does not grow with the events.
+func (ix *Index) modelParts(ctx context.Context, q Query) ([]string, error) {
+	const provider = "provider = (SELECT id FROM strings WHERE value = ?1)"
+	rows, err := ix.db.QueryContext(ctx, `
+		WITH RECURSIVE models(id) AS (
+			SELECT min(model) FROM events WHERE `+provider+`
+			UNION ALL
+			SELECT (SELECT min(model) FROM events WHERE `+provider+` AND model > models.id)
+			FROM models WHERE models.id IS NOT NULL
+		)
+		SELECT id FROM models JOIN strings USING (id) WHERE ?2 = '' OR value GLOB ?2`, q.Provider, q.Model)
+	if err != nil {
+		return nil, fmt.Errorf("find models: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var parts []string
+	if q.Model == "" {
+		parts = append(parts, "model IS NULL AND ")
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("read model: %w", err)
+		}
+		parts = append(parts, fmt.Sprintf("model = %d AND ", id))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("find models: %w", err)
+	}
+	return parts, nil
+}
+
+// build returns the SELECT for q's page, as a UNION ALL of one SELECT per part when there are any.
+func (q Query) build(parts []string) (string, []any) {
 	where, args := q.withoutBoundsBehindCursor().filters()
 	if q.After != nil {
 		cond, after := q.keyset()
 		where, args = append(where, cond), append(args, after...)
 	}
-	var b strings.Builder
-	b.WriteString("SELECT " + rowColumns + " FROM events")
+	sel := "SELECT " + rowColumns + " FROM events"
 	if len(where) > 0 {
-		b.WriteString(" WHERE " + strings.Join(where, " AND "))
+		sel += " WHERE " + strings.Join(where, " AND ")
 	}
-	b.WriteString(" ORDER BY " + q.order() + " LIMIT ?")
+	var all []any
+	selects := make([]string, 0, max(len(parts), 1))
+	for _, part := range parts {
+		selects, all = append(selects, sel+" AND "+part), append(all, args...)
+	}
+	if len(parts) == 0 {
+		selects, all = append(selects, sel), args
+	}
 	limit := q.Limit
 	if limit == 0 {
 		limit = DefaultLimit
 	}
-	return b.String(), append(args, limit)
+	return strings.Join(selects, " UNION ALL ") + " ORDER BY " + q.order() + " LIMIT ?", append(all, limit)
 }
 
 func (q Query) filters() ([]string, []any) {

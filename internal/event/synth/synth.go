@@ -30,6 +30,8 @@ type agentProfile struct {
 	models   []string
 }
 
+// agents are the agents that sessions run. The first runs nine of ten, as most people mainly use
+// one.
 var agents = []agentProfile{
 	{event.Agent{Name: "claude-code", Version: "2.1.4", Vendor: "Anthropic"}, "anthropic",
 		[]string{"claude-opus-4-6", "claude-sonnet-4-5"}},
@@ -134,7 +136,10 @@ func (g *Generator) startSession() {
 		last.Ended = g.now
 		last.DurationS = int64(last.Ended.Sub(last.Started).Seconds())
 	}
-	p := agents[g.rng.IntN(len(agents))]
+	p := agents[0]
+	if g.rng.IntN(10) == 0 {
+		p = agents[1+g.rng.IntN(len(agents)-1)]
+	}
 	model := &event.Model{Provider: p.provider, Name: p.models[g.rng.IntN(len(p.models))], Source: "hook"}
 	if model.Name == "" {
 		model.Source = "api_host"
