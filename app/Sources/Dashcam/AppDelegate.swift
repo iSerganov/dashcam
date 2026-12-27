@@ -128,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             addSessions(status.sessions)
         }
         menu.addItem(.separator())
-        add("Run Health Check", enabled: status != nil) { [weak self] in self?.dashcam(["status"]) }
+        add("Run Health Check") { [weak self] in self?.runHealthCheck() }
         add("Open Log Folder", enabled: status != nil) { [weak self] in self?.openLogFolder() }
         menu.addItem(.separator())
         let login = add("Start at Login") { [weak self] in self?.toggleLoginItem() }
@@ -194,6 +194,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let dataDir = latest.status?.dataDir else { return }
         do {
             try Terminal.dashcam(arguments, dataDir: dataDir)
+        } catch {
+            complain((error as? AskError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    /// Runs dashcam doctor, also when dashcamd does not answer: that is when it helps most. dashcam
+    /// then looks in its default folder.
+    private func runHealthCheck() {
+        do {
+            try Terminal.dashcam(["doctor", "--socket", dashcamd.socket], dataDir: latest.status?.dataDir)
         } catch {
             complain((error as? AskError)?.message ?? error.localizedDescription)
         }

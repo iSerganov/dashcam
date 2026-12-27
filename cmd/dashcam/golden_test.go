@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/iSerganov/dashcam/internal/event"
+	"github.com/iSerganov/dashcam/internal/service"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
 )
@@ -28,7 +30,10 @@ var (
 	testZone = time.FixedZone("UTC-8", -8*60*60)
 )
 
-const testHome = "/Users/dev"
+const (
+	testHome    = "/Users/dev"
+	testVersion = "v0.1.0"
+)
 
 // Arguments and case names that several command tests share.
 const (
@@ -44,10 +49,12 @@ type cliSuite struct {
 	suite.Suite
 
 	dir string
+	// install is what doctor finds when it looks at the install.
+	install service.Inspection
 }
 
-func (s *cliSuite) SetupTest()    { s.dir = s.T().TempDir() }
-func (s *cliSuite) SetupSubTest() { s.dir = s.T().TempDir() }
+func (s *cliSuite) SetupTest()    { s.dir, s.install = s.T().TempDir(), service.Inspection{} }
+func (s *cliSuite) SetupSubTest() { s.SetupTest() }
 
 // writeStore writes the session summaries in testdata/sessions.ndjson, then the events in
 // testdata/events.ndjson, through the store's writer, so the chain and the index are the real ones.
@@ -112,8 +119,9 @@ func (s *cliSuite) root(out, errOut io.Writer, color bool, args ...string) *cobr
 	root := newRootCmd(env{
 		stdout: out, stderr: errOut, now: func() time.Time { return testNow }, loc: testZone, home: testHome,
 		color: color, batch: 3, retention: store.DefaultRetention, poll: 5 * time.Millisecond,
+		version: testVersion, serviceDir: s.dir, inspect: func(context.Context) service.Inspection { return s.install },
 	})
-	root.SetArgs(append(args, "--data-dir", s.dir))
+	root.SetArgs(append([]string{"--data-dir", s.dir}, args...))
 	return root
 }
 

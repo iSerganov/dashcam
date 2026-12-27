@@ -140,7 +140,7 @@ func (s *PauseSuite) TestPauseNeedsExactlyOneLength() {
 
 // socketPath returns a path for a socket in a new folder. A path under T.TempDir can be longer than
 // the 104 bytes macOS allows a socket.
-func (s *PauseSuite) socketPath() string {
+func (s *cliSuite) socketPath() string {
 	dir, err := os.MkdirTemp("", "dashcam")
 	s.Require().NoError(err)
 	s.T().Cleanup(func() { s.NoError(os.RemoveAll(dir)) })
@@ -149,7 +149,7 @@ func (s *PauseSuite) socketPath() string {
 
 // serve answers every request at path with reply, and sends the requests it gets to the channel it
 // returns.
-func (s *PauseSuite) serve(path string, reply control.Reply) <-chan control.Request {
+func (s *cliSuite) serve(path string, reply control.Reply) <-chan control.Request {
 	l, err := control.Listen(s.T().Context(), path, -1)
 	s.Require().NoError(err)
 	got := make(chan control.Request, 1)
@@ -168,7 +168,7 @@ func (s *PauseSuite) serve(path string, reply control.Reply) <-chan control.Requ
 	return got
 }
 
-func (s *PauseSuite) runAt(path, args string) (stdout string, err error) {
+func (s *cliSuite) runAt(path, args string) (stdout string, err error) {
 	stdout, _, err = s.run(false, append(strings.Fields(args), "--socket", path)...)
 	return stdout, err
 }

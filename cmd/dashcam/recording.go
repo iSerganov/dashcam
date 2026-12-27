@@ -58,7 +58,7 @@ func (a *app) recordingFields(v recordingView) []field {
 			thousands64(f.Filter.Kept), thousands64(f.Filter.Dropped), f.Filter.Tracked)}},
 	)
 	if n := f.Network; n != nil {
-		fields = append(fields, field{"Network", []string{networkLine(n)}})
+		fields = append(fields, field{labelNetwork, []string{networkLine(n)}})
 	}
 	if len(c.Missing) > 0 {
 		fields = append(fields, field{"Not on this macOS", []string{strings.Join(c.Missing, ", ")}})

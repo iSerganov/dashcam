@@ -85,6 +85,9 @@ type Installer struct {
 	// Interactive says that someone watches, so Install waits for Full Disk Access.
 	Interactive bool
 	Timing      Timing
+
+	// owner is the user that must own the installed files: root, but for tests, which cannot be root.
+	owner uint32
 }
 
 // Install installs the files in Source, replacing those of an earlier install, and starts dashcamd

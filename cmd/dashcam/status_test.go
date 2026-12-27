@@ -244,13 +244,13 @@ func oneDayRetention() *health.File {
 	return f
 }
 
-func (s *StatusSuite) writeHealth(f *health.File) {
+func (s *cliSuite) writeHealth(f *health.File) {
 	if f != nil {
 		s.Require().NoError(health.Write(s.dir, f))
 	}
 }
 
-func (s *StatusSuite) writeRetained(rt *retention) {
+func (s *cliSuite) writeRetained(rt *retention) {
 	if rt != nil {
 		filler := fillerEvent(rt.segmentAt)
 		switch {

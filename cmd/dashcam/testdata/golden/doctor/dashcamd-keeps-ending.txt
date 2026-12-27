@@ -1,0 +1,9 @@
+ok    Installed files   only root can change them
+fail  Service           dashcamd keeps ending, and launchd starts it again
+                        dashcamd's log may say why: /Library/Logs/Dashcam/dashcamd.log
+ok    Pause approval    macOS asks an administrator
+fail  dashcamd          dashcamd last reported at 2026-11-27 03:59:00 UTC-8
+                        run: sudo dashcam install
+fail  Control socket    dashcamd is not listening: is it running? (looked at SOCKET)
+                        run: sudo dashcam install
+ok    Store             it can be read; dashcam verify checks that nobody changed it
