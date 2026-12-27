@@ -29,6 +29,9 @@ go.work.sum
 # Spike and tool binaries built by make
 /bin/
 
+# What GoReleaser makes
+/dist/
+
 # env file
 .env
 

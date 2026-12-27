@@ -1,0 +1,10 @@
+#!/bin/sh
+# Installs Dashcam from the folder that macOS unpacked the package's scripts to. dashcam install
+# copies the programs into place, so a failed upgrade puts the earlier ones back.
+set -eu
+
+if [ "${3:-/}" != / ]; then
+	echo "Dashcam can be installed only on the Mac that runs the installer" >&2
+	exit 1
+fi
+exec "$(dirname "$0")/dashcam" install

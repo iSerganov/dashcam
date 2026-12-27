@@ -29,6 +29,10 @@ TIME      ID        LEVEL     SCORE  KIND       WHAT                            
   - [Features](#features)
   - [Requirements](#requirements)
   - [Installation](#installation)
+    - [With Homebrew](#with-homebrew)
+    - [With the installer package](#with-the-installer-package)
+    - [From source](#from-source)
+    - [After the install](#after-the-install)
   - [Usage](#usage)
     - [Run the recorder](#run-the-recorder)
     - [List sessions](#list-sessions)
@@ -44,6 +48,7 @@ TIME      ID        LEVEL     SCORE  KIND       WHAT                            
   - [How it works](#how-it-works)
   - [Development](#development)
     - [Continuous integration](#continuous-integration)
+    - [Make a release](#make-a-release)
   - [Contributing](#contributing)
   - [License](#license)
 
@@ -62,10 +67,10 @@ Everything stays on your Mac.
 ## Project status
 
 > [!WARNING]
-> Dashcam is in early development and has no release yet. The `dashcam` CLI and its store are
-> done. The daemon, `dashcamd`, records the process, file, privilege, OS and network events of
-> agent process trees, scores each event and keeps a summary of each agent session, but you start
-> it by hand, and its scores are placeholders until they are tuned on real sessions.
+> Dashcam is in early development, and its first release, v0.1.0, is not published yet: until then,
+> [build it from source](#from-source). The daemon, `dashcamd`, records the process, file, privilege,
+> OS and network events of agent process trees, scores each event and keeps a summary of each agent
+> session. Its scores are placeholders until they are tuned on real sessions.
 
 | Part | State |
 |---|---|
@@ -76,8 +81,8 @@ Everything stays on your Mac.
 | Agent detection by signature, sessions, lineage, models | Done in `dashcamd` |
 | Network recording: connections, bytes, DNS | Done in `dashcamd` |
 | Scoring rules | Done in `dashcamd`: nine rules in Go; rule files and tuning later |
-| Menu bar app: state, pause and resume, recent sessions | Done; built from source |
-| Homebrew and `.pkg` installers | Planned |
+| Menu bar app: state, pause and resume, recent sessions | Done |
+| Homebrew and `.pkg` installers | Done; they need the first release |
 | Linux and Windows | Later |
 
 ## Features
@@ -101,35 +106,72 @@ Everything stays on your Mac.
 
 ## Requirements
 
-- macOS 26 or later on Apple silicon.
-- To build from source: the Go version in [`go.mod`](go.mod).
+- macOS 26 or later, on Apple silicon or Intel.
+- To build from source: the Go version in [`go.mod`](go.mod), and Xcode for the menu bar app.
 
 ## Installation
 
-There are no prebuilt binaries yet. Build from source:
+Each way ends in `dashcam install`. It copies the programs to `/Library/Dashcam`, where only root can
+change them, and `Dashcam.app` to `/Applications`, and starts `dashcamd` now and at every boot. Then
+it shows how to allow `dashcamd` Full Disk Access, which only you can do: without it, nothing is
+recorded.
+
+### With Homebrew
+
+```sh
+brew install iserganov/tap/dashcam
+sudo dashcam install
+```
+
+Homebrew builds Dashcam on your Mac. It never runs anything as root, so the second command is yours to
+run, after each `brew upgrade` too: until then the earlier version keeps recording.
+
+### With the installer package
+
+```sh
+V=0.1.0
+curl -fL --remote-name-all "https://github.com/iSerganov/dashcam/releases/download/v$V/{dashcam-$V.pkg,checksums.txt}"
+shasum -a 256 -c --ignore-missing checksums.txt && sudo installer -pkg "dashcam-$V.pkg" -target /
+```
+
+The package is not signed with an Apple certificate, so macOS blocks it when you open it in Finder. The
+installer does not show the output of `dashcam install`: run `dashcam doctor` in a new terminal window
+to see what is left to do.
+
+`shasum` finds a damaged download. To check as well that this repository's release workflow built it,
+download `checksums.txt.sigstore.json` from the same release and use
+[cosign](https://github.com/sigstore/cosign):
+
+```sh
+cosign verify-blob --bundle checksums.txt.sigstore.json \
+  --certificate-identity "https://github.com/iSerganov/dashcam/.github/workflows/release.yml@refs/tags/v$V" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+```
+
+### From source
 
 ```sh
 git clone https://github.com/iSerganov/dashcam.git
 cd dashcam
 make bin            # builds bin/dashcam and bin/dashcamd
-./bin/dashcam --help
-```
-
-To record from boot on, install `dashcamd` as a service, from the folder that holds what you built:
-
-```sh
 make app            # optional: the menu bar app, needs Xcode
 sudo ./bin/dashcam install
 ```
 
-It copies the programs to `/Library/Dashcam`, where only root can change them, and `Dashcam.app` to
-`/Applications`, and starts `dashcamd` now and at every boot. Then it shows how to allow
-`dashcamd` Full Disk Access, which only you can do, and waits until recording works.
+Or install only the CLI with Go:
 
-- **Upgrade:** build again and run `sudo ./bin/dashcam install` again. If the new `dashcamd` does not
-  start, the earlier one is put back; if even that fails, `install` says where it kept the earlier
-  files. An upgrade can rebuild the index first, which takes minutes for a large store. macOS knows `dashcamd` by the hash of its build, so a new build
-  can lose Full Disk Access; `install` then shows how to allow it again.
+```sh
+go install github.com/iSerganov/dashcam/cmd/dashcam@latest
+```
+
+### After the install
+
+Open a new terminal window, and `dashcam` is on your `PATH`.
+
+- **Upgrade:** install the new version the same way. If the new `dashcamd` does not start, the earlier
+  one is put back; if even that fails, `install` says where it kept the earlier files. An upgrade can
+  rebuild the index first, which takes minutes for a large store. macOS knows `dashcamd` by the hash of
+  its build, so a new build can lose Full Disk Access; `install` then shows how to allow it again.
 - **`dashcamd`'s own [flags](#run-the-recorder)** go after `--`, as in
   `sudo dashcam install -- --retention-size 5GiB`. Later installs keep them; `--` alone clears them.
   `--data-dir` and `--socket` are refused: the service always uses the default ones. So are
@@ -140,18 +182,12 @@ It copies the programs to `/Library/Dashcam`, where only root can change them, a
 - **Is it working?** `install` ends with the report of `dashcam doctor`, which you can run at any time,
   without `sudo`.
 - **Its own messages** are in `/Library/Logs/Dashcam/dashcamd.log`, which starts over at 5 MiB.
-- **Remove:** `sudo dashcam uninstall` removes all of it but the recorded events.
+- **Remove:** `sudo dashcam uninstall` removes all of it but the recorded events. With Homebrew, run it
+  before `brew uninstall dashcam`.
 
-The first `sudo ./bin/dashcam install` runs a file that your user, and so any agent, can change. Build
-it yourself and install it right away.
-
-Open a new terminal window afterwards, and `dashcam` is on your `PATH`.
-
-Or install only the CLI with Go:
-
-```sh
-go install github.com/iSerganov/dashcam/cmd/dashcam@latest
-```
+**The first install trusts your user's files.** `sudo dashcam install` from Homebrew or a checkout, and
+`sudo installer` with a downloaded package, run as root what your user, and so any agent, can change.
+Install right after you build or download, with no agent running.
 
 ## Usage
 
@@ -641,6 +677,8 @@ R12 remembers packages only while `dashcamd` runs.
 | Build everything | `make build` |
 | Build `dashcam` and `dashcamd` into `bin/` | `make bin` |
 | Build the menu bar app, `bin/Dashcam.app` (needs Xcode) | `make app` |
+| Build the installer package into `bin/` (needs Xcode) | `make pkg VERSION=v0.1.0` |
+| Check the release settings, or build a release without publishing it (needs GoReleaser) | `make release.check`, `make release.dry` |
 | Run the tests, with the race detector | `make test` |
 | Run `dashcamd` and `dashcam` end to end over a fake `eslogger` | `make test.integration` |
 | Lint (golangci-lint v2) | `make lint` |
@@ -664,10 +702,20 @@ to a spike with `SPIKE_ARGS`, for example `make spike.eslogger SPIKE_ARGS="-dura
 
 Every pull request and every push to `master` runs these checks:
 - [`ci.yml`](.github/workflows/ci.yml) builds and tests on macOS and Linux, checks that `go.mod`
-  is tidy, lints on macOS, and runs the end-to-end test on macOS.
+  is tidy, lints on macOS, and runs the end-to-end test on macOS. It also builds the `.pkg` and the
+  Homebrew formula, and installs, upgrades and removes both on a fresh Mac.
 - [`security.yml`](.github/workflows/security.yml) runs govulncheck and a Trivy scan, and also
   runs weekly.
 - Actions are pinned to full commit SHAs, and Dependabot proposes updates every week.
+
+### Make a release
+
+1. Push a tag such as `v0.1.0`. [`release.yml`](.github/workflows/release.yml) builds the `.pkg` and the
+   source archive, signs their checksums, and makes a draft release.
+2. Read the draft and publish it.
+3. Copy the formula from the workflow run's summary to `Formula/dashcam.rb` in the
+   [tap](https://github.com/iSerganov/homebrew-tap). It is made from
+   [`packaging/dashcam.rb`](packaging/dashcam.rb).
 
 ## Contributing
 
