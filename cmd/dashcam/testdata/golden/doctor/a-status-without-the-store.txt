@@ -1,0 +1,11 @@
+ok    Installed files   only root can change them
+ok    Service           launchd runs dashcamd
+ok    Pause approval    macOS asks an administrator
+ok    dashcamd          it reports every few seconds
+ok    Version           v0.1.0
+ok    Full Disk Access  dashcamd has it
+ok    Events            eslogger sends them, and none were lost lately
+ok    Network           connections are recorded
+warn  Control socket    dashcamd answered: context deadline exceeded
+                        run dashcam doctor again in a minute
+ok    Store             it can be read; dashcam verify checks that nobody changed it

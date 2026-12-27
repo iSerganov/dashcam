@@ -8,4 +8,5 @@ ok    Events            eslogger sends them, and none were lost lately
 ok    Network           connections are recorded
 ok    Control socket    dashcamd answers
 warn  Store             history starts 2026-11-25: the 2.5 GiB size cap removed older events (retention is 14 days)
-                        to keep more, install dashcamd with a larger --retention-size
+                        to keep more, run: sudo dashcam install -- --retention-size SIZE
+                        add the other flags dashcamd has now, since these replace them all: they are in /Library/LaunchDaemons/com.github.iserganov.dashcamd.plist

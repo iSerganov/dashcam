@@ -3,7 +3,7 @@ ok    Service           launchd runs dashcamd
 ok    Pause approval    macOS asks an administrator
 ok    dashcamd          it reports every few seconds
 ok    Version           v0.1.0
-fail  Full Disk Access  macOS does not let dashcamd read events, so nothing is recorded; a new build must be allowed again
+fail  Full Disk Access  macOS does not let dashcamd read events, so nothing is recorded
                         1. Open System Settings, Privacy & Security, Full Disk Access.
                         2. If dashcamd is in the list, select it and click -: that entry is for an earlier build.
                         3. Click +, press Cmd-Shift-G, enter /Library/Dashcam/bin/dashcamd and click Open.

@@ -25,8 +25,17 @@ var errUnhealthy = errors.New("dashcam does not work as it should")
 
 const (
 	reinstall = "run: sudo dashcam install"
-	seeLog    = "dashcamd's log may say why: " + service.LogPath
-	asAdmin   = "run doctor as an administrator, or with sudo"
+	// installBuild is for when the installed dashcam is missing or old, so it cannot be the source.
+	installBuild = "in the folder of the Dashcam build to install, run: sudo ./bin/dashcam install"
+	matchBuilds  = "if dashcamd is the older one, " + installBuild +
+		"\nif it is the newer one, use the dashcam installed with it: " + service.InstalledDashcam
+	stillOpening = "dashcamd may still be opening its store, which can take minutes: run dashcam doctor again later\n" + seeLog
+	seeLog       = "dashcamd's log may say why: " + service.LogPath
+	asAdmin      = "run doctor as an administrator, or with sudo"
+	askAgain     = "run dashcam doctor again in a minute"
+	freeSocket   = "stop that dashcamd, then run: sudo dashcam install"
+	keepMore     = "to keep more, run: sudo dashcam install -- --retention-size SIZE" +
+		"\nadd the other flags dashcamd has now, since these replace them all: they are in " + service.PlistPath
 	// quietFor is how long eslogger may read nothing: a Mac in use causes events all the time.
 	quietFor = 5 * time.Minute
 )
@@ -39,6 +48,17 @@ const (
 	verdictWarn verdict = "warn"
 	verdictFail verdict = "fail"
 )
+
+// fixesByHand replaces the fixes that are about the installed service, for a dashcamd started by hand.
+var fixesByHand = map[string]string{
+	reinstall:          "start dashcamd on this folder again",
+	installBuild:       "start a dashcamd of this dashcam's build on this folder",
+	matchBuilds:        "use a dashcam and a dashcamd of the same build",
+	seeLog:             "dashcamd's log may say why",
+	freeSocket:         "give the socket of this folder's dashcamd with --socket",
+	keepMore:           "to keep more, start dashcamd with a larger --retention-size",
+	service.GrantSteps: "in System Settings, Privacy & Security, Full Disk Access, allow the app that starts dashcamd, such as Terminal",
+}
 
 var verdictColor = map[verdict]string{
 	verdictOK: termcolor.Green, verdictWarn: termcolor.Orange, verdictFail: termcolor.Red,
@@ -96,25 +116,29 @@ func (a *app) doctor(ctx context.Context, format output) error {
 
 func (a *app) checks(ctx context.Context) []check {
 	var checks []check
+	fixes, notReporting := fixesByHand, reinstall
 	if a.dataDir == a.serviceDir {
-		checks = installChecks(a.inspect(ctx))
+		found := a.inspect(ctx)
+		checks, fixes = installChecks(found), nil
+		if found.Files != nil {
+			fixes = map[string]string{reinstall: installBuild}
+		}
+		if found.Service == nil {
+			notReporting = stillOpening
+		}
 	}
-	reporting, f := a.checkReporting()
+	reporting, f := a.checkReporting(notReporting)
 	checks = append(checks, reporting)
 	if f != nil {
+		notReporting = reinstall
 		checks = append(checks, a.checkVersion(f))
 		checks = append(checks, a.checkEvents(f)...)
 		checks = append(checks, checkNetwork(f.Network))
 	}
-	checks = append(checks, a.checkSocket(ctx), a.checkStore(ctx))
-	if a.dataDir != a.serviceDir {
-		for i, c := range checks {
-			switch c.Fix {
-			case reinstall:
-				checks[i].Fix = "start dashcamd on this folder again"
-			case seeLog:
-				checks[i].Fix = "dashcamd's log may say why"
-			}
+	checks = append(checks, a.checkSocket(ctx, notReporting), a.checkStore(ctx))
+	for i, c := range checks {
+		if fix, ok := fixes[c.Fix]; ok {
+			checks[i].Fix = fix
 		}
 	}
 	return checks
@@ -122,7 +146,7 @@ func (a *app) checks(ctx context.Context) []check {
 
 func installChecks(found service.Inspection) []check {
 	checks := []check{
-		checkOf("Installed files", found.Files, verdictFail, "only root can change them", reinstall),
+		checkOf("Installed files", found.Files, verdictFail, "only root can change them", installBuild),
 		checkOf("Service", found.Service, verdictFail, "launchd runs dashcamd", reinstall),
 		checkOf("Pause approval", found.Right, verdictWarn, "macOS asks an administrator", reinstall),
 	}
@@ -141,15 +165,15 @@ func checkOf(name string, err error, bad verdict, detail, fix string) check {
 }
 
 // checkReporting checks that dashcamd runs and is not paused. It returns the health file only when
-// it is fresh: an old one says nothing about now.
-func (a *app) checkReporting() (check, *health.File) {
+// it is fresh: an old one says nothing about now. fix says what to do when there is none.
+func (a *app) checkReporting(fix string) (check, *health.File) {
 	v := a.recording()
 	c := check{Name: "dashcamd", Verdict: verdictOK, Detail: "it reports every few seconds"}
 	switch v.State {
 	case health.StateRecording, health.StateDegraded:
 		// The other checks say what is degraded.
 	case health.StateStopped:
-		c.Verdict, c.Detail, c.Fix = verdictFail, v.Reason, reinstall
+		c.Verdict, c.Detail, c.Fix = verdictFail, v.Reason, fix
 		if _, err := os.Stat(filepath.Join(a.dataDir, health.FileName)); errors.Is(err, fs.ErrPermission) {
 			c.Fix = asAdmin
 		}
@@ -164,10 +188,10 @@ func (a *app) checkVersion(f *health.File) check {
 	c := check{Name: "Version", Verdict: verdictOK, Detail: f.Version}
 	if f.Version != a.version {
 		running := f.Version
+		c.Verdict, c.Fix = verdictWarn, matchBuilds
 		if running == "" {
-			running = "an older version"
+			running, c.Fix = "an older version", installBuild
 		}
-		c.Verdict, c.Fix = verdictWarn, reinstall
 		c.Detail = fmt.Sprintf("dashcamd is %s, and this dashcam is %s", running, a.version)
 	}
 	return c
@@ -181,14 +205,14 @@ func (a *app) checkEvents(f *health.File) []check {
 	case string(eslogger.StateNoFullDiskAccess):
 		return []check{{
 			Name: "Full Disk Access", Verdict: verdictFail, Fix: service.GrantSteps,
-			Detail: "macOS does not let dashcamd read events, so nothing is recorded; a new build must be allowed again",
+			Detail: "macOS does not let dashcamd read events, so nothing is recorded",
 		}}
 	case string(eslogger.StateRunning):
 		return []check{{Name: "Full Disk Access", Verdict: verdictOK, Detail: "dashcamd has it"}, a.checkReading(f)}
 	}
 	return []check{{
 		Name: labelEvents, Verdict: verdictFail, Detail: "eslogger is " + c.State,
-		Fix: "run dashcam doctor again in a minute",
+		Fix: askAgain,
 	}}
 }
 
@@ -231,13 +255,34 @@ func checkNetwork(n *health.Network) check {
 	return check{Name: labelNetwork, Verdict: verdictOK, Detail: "connections are recorded"}
 }
 
-func (a *app) checkSocket(ctx context.Context) check {
-	_, err := a.ask(ctx, control.Request{Op: control.OpStatus})
-	fix := reinstall
-	if errors.Is(err, errNeedsSudo) {
+// checkSocket checks that the dashcamd of this store answers. fix says what to do when none does.
+func (a *app) checkSocket(ctx context.Context, fix string) check {
+	reply, err := a.ask(ctx, control.Request{Op: control.OpStatus})
+	verdict := verdictFail
+	switch {
+	case reply.Status != nil && !a.recordsHere(reply.Status.DataDir):
+		err, fix = fmt.Errorf("the dashcamd that answers records into %s", reply.Status.DataDir), freeSocket
+	case errors.Is(err, errRefused):
+		// The socket works: dashcamd is busy, or could not read its store.
+		verdict, fix = verdictWarn, askAgain
+	case errors.Is(err, errNeedsSudo):
 		fix = asAdmin
 	}
-	return checkOf("Control socket", err, verdictFail, "dashcamd answers", fix)
+	return checkOf("Control socket", err, verdict, "dashcamd answers", fix)
+}
+
+// recordsHere reports whether dir, from a status reply, is the folder doctor checks. The first
+// dashcamd with a control socket did not name its folder.
+func (a *app) recordsHere(dir string) bool {
+	if dir == "" {
+		return true
+	}
+	if own, err := filepath.Abs(a.dataDir); err == nil && own == dir {
+		return true
+	}
+	own, ownErr := os.Stat(a.dataDir)
+	other, otherErr := os.Stat(dir)
+	return ownErr == nil && otherErr == nil && os.SameFile(own, other)
 }
 
 func (a *app) checkStore(ctx context.Context) check {
@@ -250,7 +295,7 @@ func (a *app) checkStore(ctx context.Context) check {
 	case len(notices) > 0:
 		return check{
 			Name: "Store", Verdict: verdictWarn, Detail: strings.Join(notices, "; "),
-			Fix: "to keep more, install dashcamd with a larger --retention-size",
+			Fix: keepMore,
 		}
 	}
 	return check{Name: "Store", Verdict: verdictOK, Detail: "it can be read; dashcam verify checks that nobody changed it"}

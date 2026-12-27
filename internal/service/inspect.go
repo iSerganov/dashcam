@@ -34,6 +34,12 @@ const GrantSteps = `1. Open System Settings, Privacy & Security, Full Disk Acces
 // LogPath is the file launchd sends dashcamd's log to.
 const LogPath = logPath
 
+// PlistPath is the LaunchDaemon's plist, which holds dashcamd's flags.
+const PlistPath = plistPath
+
+// InstalledDashcam is the dashcam that belongs to the installed dashcamd.
+const InstalledDashcam = binDir + "/dashcam"
+
 // approvalRule holds what dashcam_rule in the control package defines, with a boolean as the name
 // of its element. That one needs cgo, which the dashcam inside the app is built without.
 var approvalRule = map[string]string{
@@ -57,7 +63,7 @@ func (i *Installer) Inspect(ctx context.Context) Inspection {
 // one of them can become root.
 func (i *Installer) inspectFiles() error {
 	var wrong []string
-	for _, path := range []string{programDir, binDir, daemonPath, binDir + "/dashcam", plistPath, pathsPath} {
+	for _, path := range []string{programDir, binDir, daemonPath, InstalledDashcam, plistPath, pathsPath} {
 		if problem := i.fileProblem(path); problem != "" {
 			wrong = append(wrong, path+" "+problem)
 		}

@@ -74,7 +74,8 @@ func (a *app) pause(ctx context.Context, length time.Duration) error {
 	return err
 }
 
-// ask sends req to dashcamd, and returns an error when dashcamd did not do what it asks.
+// ask sends req to dashcamd, and returns an error when dashcamd did not do what it asks. With
+// errRefused comes the reply, which can hold a part of the answer.
 func (a *app) ask(ctx context.Context, req control.Request) (control.Reply, error) {
 	reply, err := control.Ask(ctx, a.socket, req)
 	switch {
@@ -85,7 +86,7 @@ func (a *app) ask(ctx context.Context, req control.Request) (control.Reply, erro
 	case err != nil:
 		return control.Reply{}, err
 	case reply.Error != "":
-		return control.Reply{}, fmt.Errorf("%w: %s", errRefused, reply.Error)
+		return reply, fmt.Errorf("%w: %s", errRefused, reply.Error)
 	}
 	return reply, nil
 }

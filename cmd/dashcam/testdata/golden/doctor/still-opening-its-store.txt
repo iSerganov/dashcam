@@ -1,0 +1,10 @@
+ok    Installed files   only root can change them
+ok    Service           launchd runs dashcamd
+ok    Pause approval    macOS asks an administrator
+fail  dashcamd          dashcamd has not run on this store
+                        dashcamd may still be opening its store, which can take minutes: run dashcam doctor again later
+                        dashcamd's log may say why: /Library/Logs/Dashcam/dashcamd.log
+fail  Control socket    dashcamd is not listening: is it running? (looked at SOCKET)
+                        dashcamd may still be opening its store, which can take minutes: run dashcam doctor again later
+                        dashcamd's log may say why: /Library/Logs/Dashcam/dashcamd.log
+ok    Store             it can be read; dashcam verify checks that nobody changed it

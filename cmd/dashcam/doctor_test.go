@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,9 @@ type doctorGoldenCase struct {
 	args    string
 	// noSocket leaves out the dashcamd that answers.
 	noSocket bool
-	wantErr  error
+	// reply is what dashcamd answers.
+	reply   control.Reply
+	wantErr error
 }
 
 func (s *DoctorSuite) TestDoctorMatchesItsGoldens() {
@@ -58,7 +61,7 @@ func (s *DoctorSuite) TestDoctorMatchesItsGoldens() {
 			s.writeHealth(c.health)
 			socket := s.socketPath()
 			if !c.noSocket {
-				s.serve(socket, control.Reply{Status: &control.Status{}})
+				s.serve(socket, c.reply)
 			}
 			out, err := s.runAt(socket, argsDoctor+" "+c.args)
 			s.Require().ErrorIs(err, c.wantErr)
@@ -83,6 +86,16 @@ func doctorGoldenCases() []doctorGoldenCase {
 			golden: "doctor/dashcamd-keeps-ending", noSocket: true, wantErr: errUnhealthy,
 			install: service.Inspection{Service: service.ErrNotRunning},
 			health:  changed(func(f *health.File) { f.Written = testNow.Add(-time.Minute) }),
+		},
+		{golden: "doctor/still-opening-its-store", noSocket: true, wantErr: errUnhealthy},
+		{
+			golden: "doctor/a-status-without-the-store", health: healthy(),
+			reply: control.Reply{Status: &control.Status{}, Error: "context deadline exceeded"},
+		},
+		{golden: "doctor/busy", health: healthy(), reply: control.Reply{Error: control.ReplyBusy}},
+		{
+			golden: "doctor/another-dashcamd-answers", health: healthy(), wantErr: errUnhealthy,
+			reply: control.Reply{Status: &control.Status{DataDir: "/tmp/other"}},
 		},
 		{golden: "doctor/after-an-upgrade-without-install", health: changed(func(f *health.File) { f.Version = "v0.0.9" })},
 		{golden: "doctor/a-dashcamd-from-before-versions", health: changed(func(f *health.File) { f.Version = "" })},
@@ -156,8 +169,26 @@ func (s *DoctorSuite) TestAUserWhoMayNotReadTheStoreIsToldToUseSudo() {
 
 func (s *DoctorSuite) TestADashcamdStartedByHandIsNotCheckedAsAService() {
 	s.install = service.Inspection{Files: service.ErrFiles}
-	out, err := s.runAt(s.socketPath(), argsDoctor+" --data-dir "+s.T().TempDir())
+	s.writeRetained(&retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap, critical: true})
+	s.writeHealth(changed(func(f *health.File) {
+		f.Version, f.Collector.State = "v0.0.9", string(eslogger.StateNoFullDiskAccess)
+	}))
+	socket := s.socketPath()
+	s.serve(socket, control.Reply{Status: &control.Status{DataDir: "/tmp/other"}})
+	byHand := s.dir
+	s.dir = s.T().TempDir() // the folder of the installed dashcamd
+	out, err := s.runAt(socket, argsDoctor+" --data-dir "+byHand)
 	s.Require().ErrorIs(err, errUnhealthy)
-	s.NotContains(out, "Installed files")
-	s.NotContains(out, "dashcam install")
+	s.golden("doctor/started-by-hand", out)
+}
+
+func (s *DoctorSuite) TestTheFolderOfTheAnsweringDashcamdMayBeNamedThroughALink() {
+	s.writeStore()
+	s.writeHealth(healthy())
+	link := filepath.Join(s.T().TempDir(), "link")
+	s.Require().NoError(os.Symlink(s.dir, link))
+	socket := s.socketPath()
+	s.serve(socket, control.Reply{Status: &control.Status{DataDir: link}})
+	_, err := s.runAt(socket, argsDoctor)
+	s.NoError(err)
 }

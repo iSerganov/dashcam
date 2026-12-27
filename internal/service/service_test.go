@@ -145,13 +145,17 @@ func (s *ServiceSuite) TestAnUpgradeReplacesTheFilesAndKeepsTheFlagsUnlessToldOt
 	}
 }
 
-func (s *ServiceSuite) TestInstallingFromTheInstalledFolderOnlyChangesTheFlags() {
+func (s *ServiceSuite) TestInstallingFromTheInstalledFolderChangesTheFlagsAndRepairsTheModes() {
 	s.install()
+	s.Require().NoError(os.Chmod(s.at(daemonPath), 0o775)) //nolint:gosec // the mode the install must repair
 	s.source = s.at(binDir)
 	s.Require().NoError(s.installer().Install(s.T().Context(), []string{agentsFlag}))
 	s.Equal(oldBuild, s.read(daemonPath))
 	s.Equal(oldBuild, s.read(appPath+"/"+appExe))
 	s.Contains(s.read(plistPath), agentsFlag)
+	info, err := os.Stat(s.at(daemonPath))
+	s.Require().NoError(err)
+	s.Equal(fs.FileMode(0o755), info.Mode().Perm())
 	s.True(s.mac.loaded)
 }
 

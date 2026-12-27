@@ -3,7 +3,7 @@ ok    Service           launchd runs dashcamd
 ok    Pause approval    macOS asks an administrator
 ok    dashcamd          it reports every few seconds
 warn  Version           dashcamd is an older version, and this dashcam is v0.1.0
-                        run: sudo dashcam install
+                        in the folder of the Dashcam build to install, run: sudo ./bin/dashcam install
 ok    Full Disk Access  dashcamd has it
 ok    Events            eslogger sends them, and none were lost lately
 ok    Network           connections are recorded
