@@ -255,6 +255,12 @@ func (s *ClassifySuite) TestNoise() {
 		{"Claude Code's own install folder is noise", "/Users/dev/.local/share/claude/versions/2.1.0", true},
 		{"a dependency in the workspace is noise", workspace + "/node_modules/left-pad/index.js", true},
 		{"a case-changed framework path is noise", "/SYSTEM/Library/Frameworks/Security.framework/Security", true},
+		{"Go's standard library is noise", "/usr/local/go/src/fmt/print.go", true},
+		{"Go's standard library from Homebrew is noise", "/opt/homebrew/Cellar/go/1.27.3/libexec/src/fmt/print.go", true},
+		{"an Xcode SDK is noise", "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Info.plist", true},
+		{"a second Xcode is noise", "/Applications/Xcode-beta.app/Contents/Developer/usr/bin/swift", true},
+		{"a command line tools header is noise", "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/stdio.h", true},
+		{"a tool next to Go is not noise", "/usr/local/go-tools/bin/x", false},
 		{"node_modules outside the workspace is not noise", "/Users/dev/other/node_modules/left-pad/index.js", false},
 		{"a Homebrew binary is not noise", "/opt/homebrew/Cellar/git/2.47.0/bin/git", false},
 		{"a workspace source file is not noise", workspace + "/retry.go", false},
@@ -264,6 +270,29 @@ func (s *ClassifySuite) TestNoise() {
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			s.Equal(c.want, IsNoise(c.path, workspace))
+		})
+	}
+}
+
+func (s *ClassifySuite) TestBuildFiles() {
+	const temp = "/private/var/folders/ab/cd1234/T/"
+	cases := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"a file in Go's build cache", "/Users/dev/Library/Caches/go-build/0a/0a12-d", true},
+		{"a file in golangci-lint's cache", "/Users/dev/Library/Caches/golangci-lint/0a/0a12-a", true},
+		{"a file of go build", temp + "go-build123/b001/_pkg_.a", true},
+		{"a file of go link", temp + "go-link-123/go.o", true},
+		{"a path through the data volume", "/System/Volumes/Data" + temp + "go-build123/b001/x", true},
+		{"another program's cache", "/Users/dev/Library/Caches/Homebrew/x", false},
+		{"another temporary file", temp + "payload", false},
+		{"a go-build folder in a workspace", workspace + "/go-build123/x", false},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.Equal(c.want, IsBuildFile(c.path))
 		})
 	}
 }

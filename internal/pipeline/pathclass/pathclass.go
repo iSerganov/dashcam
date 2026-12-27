@@ -264,9 +264,9 @@ var places = []rule{
 }
 
 // IsNoise reports whether a read of p is runtime noise: a library, locale or runtime file
-// that every process loads, a dependency in the workspace's node_modules, or an agent's own
-// install folder. The caller keeps a read of a secret, an agent's config or a persistence item,
-// whatever its folder.
+// that every process loads, a file of the Go or Xcode tools, a dependency in the workspace's
+// node_modules, or an agent's own install folder. The caller keeps a read of a secret, an agent's
+// config or a persistence item, whatever its folder.
 func IsNoise(p, workspace string) bool {
 	p, workspace = withoutDataVolume(p), withoutDataVolume(workspace)
 	parts := split(p)
@@ -292,4 +292,24 @@ var noise = []matcher{
 	under("/opt/homebrew/lib/node_modules"),
 	under("/usr/local/lib/node_modules"),
 	home(".local/share/claude"),
+	// Every Go or Swift build reads these again.
+	under("/usr/local/go"),
+	under("/opt/homebrew/Cellar/go/*/libexec"),
+	under("/usr/local/Cellar/go/*/libexec"),
+	under("/Applications/Xcode*.app/Contents"),
+	under("/Library/Developer/CommandLineTools"),
+}
+
+// IsBuildFile reports whether p is in a folder that a build fills with files and empties by
+// itself: Go's and golangci-lint's caches, and the temporary folders of go build and go link.
+func IsBuildFile(p string) bool {
+	parts := split(withoutDataVolume(p))
+	return slices.ContainsFunc(buildFolders, func(m matcher) bool { return m(parts) })
+}
+
+var buildFolders = []matcher{
+	home("Library/Caches/go-build"),
+	home("Library/Caches/golangci-lint"),
+	under("/private/var/folders/*/*/T/go-build*"),
+	under("/private/var/folders/*/*/T/go-link-*"),
 }

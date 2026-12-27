@@ -330,20 +330,17 @@ func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
 	if isRead {
 		r.summaries.Read(ev)
 	}
-	noise := r.isNoise(ev)
-	if !noise {
-		r.writes.Observe(ev, rec.Start, rec.Truncates)
+	if count := r.countOnly(ev); count != nil {
+		r.countEvent(rec, ev, count)
+		return nil
 	}
+	r.writes.Observe(ev, rec.Start, rec.Truncates)
 	if ev.Kind == event.KindFileWrite {
 		return r.joinWrite(rec, ev)
 	}
 	var ready []*event.Event
 	if ev.Kind == event.KindProcExit {
 		ready = r.writes.ReleaseProcess(ev.Proc.PID)
-	}
-	if noise {
-		r.summaries.Noise(ev)
-		return ready
 	}
 	if !r.storable(ev) {
 		return ready
@@ -391,11 +388,33 @@ func (r *recorder) follow(rec *eslogger.Record, ev *event.Event) []*event.Event 
 // the minute's summary. It is a placeholder, to be tuned from a measured agent session.
 const maxInfoPerMinute = 200
 
-// isNoise reports whether ev is a read of a path on the noise list, which is counted in the
-// summary and not stored, and whose size the writes do not need.
-func (r *recorder) isNoise(ev *event.Event) bool {
-	return ev.Kind == event.KindFileRead && cappable(ev) &&
-		pathclass.IsNoise(ev.File.Path, r.sessions.Workspace(ev.Session.ID))
+// countOnly returns the summary count for ev when ev is counted and not stored, or nil when it is
+// stored: a folder listing, any event on a build's own files, or a read of a path on the noise list.
+// A rename is a build's own only when both of its paths are.
+func (r *recorder) countOnly(ev *event.Event) func(*event.Event) {
+	if ev.File == nil || !quiet(ev) {
+		return nil
+	}
+	switch {
+	case ev.Kind == event.KindFileReaddir:
+		return r.summaries.Listing
+	case pathclass.IsBuildFile(ev.File.Path) && (ev.File.OldPath == "" || pathclass.IsBuildFile(ev.File.OldPath)):
+		return r.summaries.BuildFile
+	case ev.Kind == event.KindFileRead && pathclass.IsNoise(ev.File.Path, r.sessions.Workspace(ev.Session.ID)):
+		return r.summaries.Noise
+	}
+	return nil
+}
+
+// countEvent counts ev in place of storing it. The writes of one open file count once, at its
+// close. The sizes of files are still followed, except for a read, which does not change one.
+func (r *recorder) countEvent(rec *eslogger.Record, ev *event.Event, count func(*event.Event)) {
+	if ev.Kind != event.KindFileRead {
+		r.writes.Observe(ev, rec.Start, rec.Truncates)
+	}
+	if ev.Kind != event.KindFileWrite || rec.FromClose {
+		count(ev)
+	}
 }
 
 // storable reports whether ev goes on to the store. An INFO event past the process's cap for
@@ -409,7 +428,7 @@ func (r *recorder) storable(ev *event.Event) bool {
 }
 
 // cappableKinds are the kinds a cap may leave out. Writes, creates, deletes, renames, mode and
-// owner changes, execs and folder listings are always stored.
+// owner changes and execs are stored, unless countOnly leaves them out.
 var cappableKinds = map[event.Kind]bool{
 	event.KindFileRead: true, event.KindFileOpen: true, event.KindProcFork: true, event.KindProcExit: true,
 }
@@ -419,13 +438,14 @@ var protectedClasses = map[event.PathClass]bool{
 	event.PathSecret: true, event.PathAgentConfig: true, event.PathPersistence: true,
 }
 
-// cappable reports whether the noise list and the cap may leave ev out: an INFO event of a
-// cappable kind, not about a protected path.
+// cappable reports whether the cap may leave ev out.
 func cappable(ev *event.Event) bool {
-	if ev.Level != event.LevelInfo || !cappableKinds[ev.Kind] {
-		return false
-	}
-	return ev.File == nil || !protectedClasses[ev.File.Class]
+	return quiet(ev) && cappableKinds[ev.Kind]
+}
+
+// quiet reports whether ev may be left out at all: an INFO event, not about a protected path.
+func quiet(ev *event.Event) bool {
+	return ev.Level == event.LevelInfo && (ev.File == nil || !protectedClasses[ev.File.Class])
 }
 
 // applyChanges passes the opened or the closed sessions of changes, which ev brought, to the

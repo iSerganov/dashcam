@@ -89,9 +89,9 @@ func (c *LevelCounts) Add(l Level, n int) {
 const WindowMinute = "minute"
 
 // SummaryRecord counts what one process did in one minute that the log leaves out: the repeats
-// of quiet file reads merged into a stored event's count, the folder opens and noise reads that
-// were not stored, and the events and connections past their caps. It is written only for a minute in which something was left
-// out, so a process that reads 40,000 files in a minute shows how many were dropped. When an event
+// of quiet file reads merged into a stored event's count, the folder opens, folder listings, noise
+// reads and build files that were not stored, and the events and connections past their caps. It is
+// written only for a minute in which something was left out, so a process that reads 40,000 files in a minute shows how many were dropped. When an event
 // reaches dashcamd after its minute was written, a second record covers the same minute, so a
 // reader adds the records of a minute.
 type SummaryRecord struct {
@@ -117,6 +117,11 @@ type SummaryRecord struct {
 	// Capped counts the INFO events left out because the process stored more in the minute than
 	// the cap allows.
 	Capped int `json:"capped,omitempty"`
+	// Listings counts the folder listings that were not stored.
+	Listings int `json:"listings,omitempty"`
+	// BuildFiles counts the events in a build's caches and temporary folders that were not
+	// stored. The writes of one open file count once, when it is closed.
+	BuildFiles int `json:"build_files,omitempty"`
 	// PrevHash and Hash must stay the last fields: package chain hashes the line up to them.
 	PrevHash string `json:"prev_hash,omitempty"`
 	Hash     string `json:"hash,omitempty"`

@@ -261,14 +261,14 @@ func (s *RecordSuite) TestQuietReadsAreMergedOrLeftOutAndCountedInASummary() {
 	}
 }
 
-func (s *RecordSuite) TestABurstOfReadsIsCappedButNoiseSecretsAndListingsAreHandledApart() {
+func (s *RecordSuite) TestABurstOfReadsIsCappedButNoiseAndSecretsAreHandledApart() {
 	const burst = 2000
 	withPath := func(kind event.Kind, path string) eslogger.Record {
 		r := rec(kind, event.Proc{PID: child})
 		r.Event.File.Path = path
 		return r
 	}
-	recs := make([]eslogger.Record, 0, burst+5)
+	recs := make([]eslogger.Record, 0, burst+4)
 	recs = append(recs,
 		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
@@ -278,7 +278,6 @@ func (s *RecordSuite) TestABurstOfReadsIsCappedButNoiseSecretsAndListingsAreHand
 	}
 	recs = append(recs,
 		withPath(event.KindFileRead, "/Users/dev/.ssh/id_ed25519"),
-		withPath(event.KindFileReaddir, "/Users/dev/work/gen"),
 		withPath(event.KindFileRead, "/usr/lib/libSystem.B.dylib"),
 	)
 	r := s.recorder(&fakeSource{recs: recs})
@@ -296,11 +295,65 @@ func (s *RecordSuite) TestABurstOfReadsIsCappedButNoiseSecretsAndListingsAreHand
 	s.Require().Len(summaries, 1)
 	sum := summaries[0]
 	s.Equal(1, stored["file.read secret"], "a secret read in the burst is stored")
-	s.Equal(1, stored["file.readdir workspace"], "a folder listing in the burst is stored")
 	s.LessOrEqual(stored["file.read workspace"], maxInfoPerMinute)
 	s.Equal(burst, stored["file.read workspace"]+sum.Capped, "every read past the cap is counted")
 	s.Equal(1, sum.Noise, "the library read is counted as noise, not stored")
 	s.Equal(burst+2, sum.Reads)
+}
+
+func (s *RecordSuite) TestListingsAndBuildFilesAreCountedUnlessTheyMatter() {
+	const (
+		cache  = "/Users/dev/Library/Caches/go-build/0a/0a12-d"
+		output = "/private/var/folders/ab/cd1234/T/go-build123/b001/exe/a.out"
+	)
+	on := func(kind event.Kind, path string) eslogger.Record {
+		r := rec(kind, event.Proc{PID: seeded})
+		r.Event.File.Path = path
+		return r
+	}
+	closed := on(event.KindFileWrite, cache)
+	closed.FromClose = true
+	renamed := func(from, to string) eslogger.Record {
+		r := on(event.KindFileRename, to)
+		r.Event.File.OldPath = from
+		return r
+	}
+	cases := []struct {
+		name       string
+		recs       []eslogger.Record
+		stored     int
+		listings   int
+		buildFiles int
+	}{
+		{"a folder listing is counted", []eslogger.Record{on(event.KindFileReaddir, workDir)}, 0, 1, 0},
+		{"a listing of a secret folder is stored", []eslogger.Record{on(event.KindFileReaddir, "/Users/dev/Library/Keychains")}, 1, 0, 0},
+		{"a create, read and delete in the build cache are counted", []eslogger.Record{
+			on(event.KindFileCreate, cache), on(event.KindFileRead, cache), on(event.KindFileDelete, cache),
+		}, 0, 0, 3},
+		{"the writes of one build file count once", []eslogger.Record{
+			on(event.KindFileWrite, cache), on(event.KindFileWrite, cache), closed,
+		}, 0, 0, 1},
+		{"a rename inside the build folders is counted", []eslogger.Record{renamed(output, cache)}, 0, 0, 1},
+		{"a rename out of the build folders is stored", []eslogger.Record{renamed(output, workDir+"/bin/app")}, 1, 0, 0},
+		{"an agent's config in a build folder is stored", []eslogger.Record{
+			on(event.KindFileRead, "/private/var/folders/ab/cd1234/T/go-build123/.mcp.json"),
+		}, 1, 0, 0},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			r := s.recorder(&fakeSource{recs: c.recs})
+
+			s.Require().NoError(r.run(context.Background()))
+
+			s.Len(s.stored(r.cfg.dataDir), c.stored)
+			listings, buildFiles := 0, 0
+			for _, sum := range s.summaries(r.cfg.dataDir) {
+				listings += sum.Listings
+				buildFiles += sum.BuildFiles
+			}
+			s.Equal([]int{c.listings, c.buildFiles}, []int{listings, buildFiles})
+		})
+	}
 }
 
 func (s *RecordSuite) TestAFolderOpenIsNotCountedAsAnEventOfTheSession() {
