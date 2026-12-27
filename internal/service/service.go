@@ -137,7 +137,7 @@ func (i *Installer) Uninstall(ctx context.Context) error {
 	}
 	i.say("Dashcam is removed")
 	i.say("what it recorded is kept in " + i.dataDir())
-	i.say("you can now remove eslogger from Full Disk Access in System Settings")
+	i.say("you can now remove dashcamd from Full Disk Access in System Settings")
 	return nil
 }
 

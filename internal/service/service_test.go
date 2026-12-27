@@ -252,7 +252,7 @@ func (s *ServiceSuite) TestWithoutFullDiskAccessInstallSaysHowToGiveIt() {
 		s.build(newBuild)
 		s.mac.state = eslogger.StateNoFullDiskAccess
 		s.Require().NoError(s.installer().Install(s.T().Context(), nil))
-		s.Contains(s.out.String(), eventReader)
+		s.Contains(s.out.String(), "enter "+daemonPath)
 		s.NotContains(s.mac.log(), fullDiskAccess)
 	})
 	s.Run("someone watches, so it opens System Settings and waits until dashcamd records", func() {

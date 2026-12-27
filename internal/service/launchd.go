@@ -16,8 +16,6 @@ const (
 	launchctl = "/bin/launchctl"
 	service   = "system/" + Label
 
-	// eventReader is the program Install tells the user to give Full Disk Access.
-	eventReader    = "/usr/bin/eslogger"
 	fullDiskAccess = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
 
 	// logTail is the most of dashcamd's log that a failed start shows.
@@ -100,8 +98,9 @@ func (i *Installer) logSince(offset int64) string {
 	return strings.TrimSpace(string(text))
 }
 
-// awaitAccess reports whether dashcamd records. When macOS refuses eslogger, it says how to give it
-// Full Disk Access, and waits for that when someone watches.
+// awaitAccess reports whether dashcamd records. When macOS refuses eslogger, it says how to give
+// dashcamd Full Disk Access, and waits for that when someone watches. macOS checks the access of the
+// program that starts eslogger, and knows dashcamd, which no developer signs, by the hash of its build.
 func (i *Installer) awaitAccess(ctx context.Context) {
 	state := func() string {
 		f, err := health.Read(i.dataDir())
@@ -124,8 +123,9 @@ func (i *Installer) awaitAccess(ctx context.Context) {
 	i.say(`
 macOS does not let Dashcam record yet. Only you can allow it:
   1. Open System Settings, Privacy & Security, Full Disk Access.
-  2. Click +, press Cmd-Shift-G, enter ` + eventReader + ` and click Open.
-  3. Check that the switch next to eslogger is on.`)
+  2. If dashcamd is in the list, select it and click -: that entry is for an earlier build.
+  3. Click +, press Cmd-Shift-G, enter ` + daemonPath + ` and click Open.
+  4. Check that the switch next to dashcamd is on.`)
 	if !i.Interactive {
 		return
 	}
