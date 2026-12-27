@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/cilium/ebpf/ringbuf"
 	"golang.org/x/sys/unix"
@@ -22,8 +21,6 @@ var recorders = []string{
 	probesProgRecordConnect, probesProgRecordDns4, probesProgRecordDns6, probesProgTreeExit,
 }
 
-const eventWait = 2 * time.Second
-
 // scenario does one thing and says which event must come of it.
 type scenario struct {
 	name string
@@ -31,12 +28,6 @@ type scenario struct {
 }
 
 func scenarios() []scenario {
-	self := os.Getpid()
-	network := func(k kind, port uint16, do func(context.Context, string) error) func(context.Context, string) (event, error) {
-		return func(ctx context.Context, dir string) (event, error) {
-			return event{kind: k, pid: self, port: port}, do(ctx, dir)
-		}
-	}
 	return []scenario{
 		{"exec, with its arguments", runWithArguments},
 		{"open", opening(openPlain)},
@@ -48,15 +39,18 @@ func scenarios() []scenario {
 		{"open through io_uring", opening(openRing)},
 		{"TCP connect, IPv4", connecting("tcp4", "127.0.0.1:0")},
 		{"TCP connect, IPv6", connecting("tcp6", "[::1]:0")},
-		{"DNS question, IPv4", network(kindDNS, 53, askDNS4)},
-		{"DNS question, IPv6", network(kindDNS, 53, askDNS6)},
-		{"DNS question, unconnected socket", network(kindDNS, 53, askDNSUnconnected)},
+		{"DNS question, IPv4", asking(unix.AF_INET, askConnected("udp4", dnsServer4))},
+		{"DNS question, IPv6", asking(unix.AF_INET6, askConnected("udp6", dnsServer6))},
+		{"DNS question, unconnected socket", asking(unix.AF_INET, askUnconnected4)},
+		{"DNS question, IPv4 server on an IPv6 socket", asking(unix.AF_INET6, askMapped)},
 	}
 }
 
 // outcome is how one scenario's event compares with what it did.
 type outcome struct {
 	seen, right, builtRight bool
+	// repeated says that more than one event was right.
+	repeated bool
 }
 
 // judge looks for the event that a scenario expects. The process must be right for it to count.
@@ -67,9 +61,10 @@ func judge(want event, got []event) outcome {
 			continue
 		}
 		o.seen = true
-		if e.port != want.port || e.data != want.data {
+		if e.port != want.port || e.family != want.family || e.addr != want.addr || e.data != want.data {
 			continue
 		}
+		o.repeated = o.right
 		o.right = true
 		o.builtRight = o.builtRight || e.built == strings.TrimSuffix(want.data, " (deleted)")
 	}
@@ -130,22 +125,34 @@ func (s scenario) check(ctx context.Context, reader *ringbuf.Reader, dir string)
 	if err != nil {
 		return "not tested: " + firstLine(err), false
 	}
+	got, err := pending(reader)
+	if err != nil {
+		return firstLine(err), false
+	}
+	return judge(want, got).describe(want.kind == kindOpen)
+}
+
+// pending gives the events in the buffer. The probes run inside the calls they see, so once a call
+// has returned its event is there.
+func pending(reader *ringbuf.Reader) ([]event, error) {
+	if err := reader.Flush(); err != nil {
+		return nil, fmt.Errorf("read the events: %w", err)
+	}
 	var got []event
-	var o outcome
-	reader.SetDeadline(time.Now().Add(eventWait))
-	for !o.right {
+	for {
 		record, err := reader.Read()
+		if errors.Is(err, ringbuf.ErrFlushed) {
+			return got, nil
+		}
 		if err != nil {
-			break
+			return nil, fmt.Errorf("read the events: %w", err)
 		}
 		e, err := parseEvent(record.RawSample)
 		if err != nil {
-			return firstLine(err), false
+			return nil, err
 		}
 		got = append(got, e)
-		o = judge(want, got)
 	}
-	return o.describe(want.kind == kindOpen)
 }
 
 func (o outcome) describe(hasPath bool) (string, bool) {
@@ -161,6 +168,8 @@ func (o outcome) describe(hasPath bool) (string, bool) {
 		return "MISSING\t", false
 	case !o.right:
 		return "WRONG DETAILS" + built, false
+	case o.repeated && !hasPath: // Making a file opens it too, so an open can come twice.
+		return "REPORTED TWICE" + built, false
 	}
 	return "right" + built, !hasPath || o.builtRight
 }

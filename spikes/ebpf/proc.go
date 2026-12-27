@@ -4,6 +4,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -11,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // treeOf gives a process and everything it has started so far.
@@ -55,6 +59,34 @@ func parseStat(stat string) (pid, parent int, ok bool) {
 	}
 	parent, err = strconv.Atoi(fields[1])
 	return pid, parent, err == nil
+}
+
+// process is a running process that can be waited for, though this program did not start it.
+type process int
+
+func openProcess(pid int) (process, error) {
+	fd, err := unix.PidfdOpen(pid, 0)
+	if err != nil {
+		return 0, fmt.Errorf("find the process to measure: %w", err)
+	}
+	return process(fd), nil
+}
+
+func (p process) close() error { return unix.Close(int(p)) }
+
+// wait returns when the process has ended or ctx is done.
+func (p process) wait(ctx context.Context) error {
+	const pollMillis = 100
+	for ctx.Err() == nil {
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(p), Events: unix.POLLIN}}, pollMillis) //nolint:gosec // A file descriptor is small.
+		if err != nil && !errors.Is(err, unix.EINTR) {
+			return fmt.Errorf("wait for the measured process: %w", err)
+		}
+		if n > 0 {
+			return nil
+		}
+	}
+	return nil
 }
 
 // ownCPU is the processor time this program has used.

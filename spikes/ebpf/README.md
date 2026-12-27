@@ -42,8 +42,8 @@ git clone https://github.com/golang/example && cd example && claude
 
 Give it real work: change code, run the tests. Meanwhile, in another terminal, run
 `make spike.ebpf.agent CONTAINER=dashcam-agent`. It counts what the shell of `docker run` starts, so
-do not start the agent with `docker exec`. Then `docker rm -f dashcam-agent` removes the container
-with the login in it.
+do not start the agent with `docker exec`, and it stops early when that shell ends. Then
+`docker rm -f dashcam-agent` removes the container with the login in it.
 
 ## Reading the report
 

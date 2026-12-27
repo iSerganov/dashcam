@@ -111,8 +111,8 @@ func (r *rig) attachBest(hooks []hook, done map[string]bool) {
 	r.missing++
 }
 
-// runMeasure counts the events and the processor time of all probes until the time is up or the
-// measured command ends.
+// runMeasure counts the events and the processor time of all probes until the time is up or what it
+// measures ends.
 func runMeasure(ctx context.Context, out io.Writer, t target) (err error) {
 	r, err := newRig(watch{all: t.all})
 	if err != nil {
@@ -144,10 +144,13 @@ func runMeasure(ctx context.Context, out io.Writer, t target) (err error) {
 	runErr := r.watch(ctx, t)
 	elapsed := time.Since(began)
 	costs, costErr := r.costs()
-	readerCPU, cpuErr := ownCPU()
-	err = errors.Join(runErr, costErr, cpuErr, reader.Close())
+	// The reader still has to work through what is in the buffer. That is a part of its cost.
+	if err := errors.Join(runErr, costErr, r.recorder.detach(), reader.Flush()); err != nil {
+		return errors.Join(err, reader.Close())
+	}
 	seen := <-counted
-	if err != nil {
+	readerCPU, err := ownCPU()
+	if err := errors.Join(err, reader.Close()); err != nil {
 		return err
 	}
 	return r.report(out, report{elapsed: elapsed, readerCPU: readerCPU - cpu, costs: costs, seen: seen})
@@ -163,21 +166,23 @@ func (a attached) read(into *ebpf.ProgramStats) error {
 }
 
 // watch puts the target into the process tree and waits for it.
-func (r *rig) watch(ctx context.Context, t target) error {
+func (r *rig) watch(ctx context.Context, t target) (err error) {
 	if len(t.command) > 0 {
 		return r.runCommand(ctx, t.command)
 	}
-	if !t.all {
-		tree, err := treeOf(t.pid)
-		if err != nil {
-			return err
-		}
-		if err := r.loader.add(tree...); err != nil {
-			return err
-		}
+	if t.all {
+		<-ctx.Done()
+		return nil
 	}
-	<-ctx.Done()
-	return nil
+	p, err := openProcess(t.pid)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, p.close()) }()
+	if err := r.loader.addTree(t.pid); err != nil {
+		return err
+	}
+	return p.wait(ctx)
 }
 
 // runCommand runs a command whose processes are all in the tree. This program joins the tree while
@@ -195,13 +200,17 @@ func (r *rig) runCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := cmd.Wait(); err != nil && ctx.Err() == nil {
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		return fmt.Errorf("the measured command was cut short: %w", ctx.Err())
+	}
+	if err != nil {
 		return fmt.Errorf("the measured command: %w", err)
 	}
 	return nil
 }
 
-// countEvents reads events until the reader is closed.
+// countEvents reads events until the reader is flushed or closed.
 func countEvents(reader *ringbuf.Reader) tally {
 	t := tally{events: map[kind]uint64{}}
 	var record ringbuf.Record
@@ -338,7 +347,7 @@ func timeProbed(ctx context.Context, args []string) (_ time.Duration, err error)
 	return took, err
 }
 
-func median(d []time.Duration) time.Duration {
+func median[T cmp.Ordered](d []T) T {
 	slices.Sort(d)
 	return d[len(d)/2]
 }

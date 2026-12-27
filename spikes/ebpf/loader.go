@@ -70,6 +70,33 @@ func (l *loader) add(pids ...int) error {
 	return nil
 }
 
+// addTree adds a process and all that it has started. A process can start another between the look at
+// /proc and the add, so it looks again until the tree holds everything it finds.
+func (l *loader) addTree(root int) error {
+	for {
+		found, err := treeOf(root)
+		if err != nil {
+			return err
+		}
+		missing := make([]int, 0, len(found))
+		for _, pid := range found {
+			var member uint8
+			err := l.tree.Lookup(treeKey(pid), &member)
+			if errors.Is(err, ebpf.ErrKeyNotExist) {
+				missing = append(missing, pid)
+			} else if err != nil {
+				return fmt.Errorf("look into the process tree: %w", err)
+			}
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		if err := l.add(missing...); err != nil {
+			return err
+		}
+	}
+}
+
 // probe is a set of loaded programs, with what keeps them attached.
 type probe struct {
 	*ebpf.Collection
@@ -78,11 +105,18 @@ type probe struct {
 }
 
 func (p *probe) close() error {
+	err := p.detach()
+	p.Close()
+	return err
+}
+
+// detach stops the programs, and leaves their maps to read.
+func (p *probe) detach() error {
 	errs := make([]error, 0, len(p.links))
 	for _, l := range p.links {
 		errs = append(errs, l.Close())
 	}
-	p.Close()
+	p.links = nil
 	return errors.Join(errs...)
 }
 

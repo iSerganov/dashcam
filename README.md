@@ -709,7 +709,7 @@ Every pull request and every push to `master` runs these checks:
 - [`ci.yml`](.github/workflows/ci.yml) builds and tests on macOS and Linux, checks that `go.mod`
   is tidy, lints on macOS, and runs the end-to-end test on macOS. It also builds the `.pkg` and the
   Homebrew formula, and installs, upgrades and removes both on a fresh Mac.
-- [`ebpf.yml`](.github/workflows/ebpf.yml) runs only when the eBPF spike changes. It compiles the
+- [`ebpf.yml`](.github/workflows/ebpf.yml) runs only when the eBPF spike, the `Makefile` or a dependency changes. It compiles the
   probes, then tests, lints and runs them on GitHub's Linux kernels, on amd64 and arm64.
 - [`security.yml`](.github/workflows/security.yml) runs govulncheck and a Trivy scan, and also
   runs weekly.

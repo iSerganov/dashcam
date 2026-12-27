@@ -3,13 +3,16 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
+	"net/netip"
 	"testing"
 	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/suite"
+	"golang.org/x/sys/unix"
 )
 
 type EBPFSuite struct {
@@ -101,23 +104,89 @@ func (s *EBPFSuite) TestJudge() {
 	open := func(pid int, data, built string) event {
 		return event{kind: kindOpen, pid: pid, data: data, built: built}
 	}
+	connect := func(family uint16, addr string) event {
+		return event{kind: kindConnect, pid: 1, port: 443, family: family, addr: netip.MustParseAddr(addr)}
+	}
 	for _, tc := range []struct {
 		name string
 		want event
 		got  event
 		out  outcome
 	}{
-		{"both paths right", open(1, "/a/b", ""), open(1, "/a/b", "/a/b"), outcome{true, true, true}},
+		{"both paths right", open(1, "/a/b", ""), open(1, "/a/b", "/a/b"), outcome{seen: true, right: true, builtRight: true}},
 		{"built path wrong", open(1, "/a/b", ""), open(1, "/a/b", "/b"), outcome{seen: true, right: true}},
 		{"path wrong", open(1, "/a/b", ""), open(1, "/b", "/b"), outcome{seen: true}},
 		{"another process", open(1, "/a/b", ""), open(2, "/a/b", "/a/b"), outcome{}},
 		{"another kind", open(1, "/a/b", ""), event{kind: kindExec, pid: 1, data: "/a/b"}, outcome{}},
-		{"built path of a deleted file has no mark", open(1, "/a/b (deleted)", ""), open(1, "/a/b (deleted)", "/a/b"), outcome{true, true, true}},
+		{"built path of a deleted file has no mark", open(1, "/a/b (deleted)", ""), open(1, "/a/b (deleted)", "/a/b"), outcome{seen: true, right: true, builtRight: true}},
+		{"address right", connect(unix.AF_INET, "127.0.0.1"), connect(unix.AF_INET, "127.0.0.1"), outcome{seen: true, right: true, builtRight: true}},
+		{"address wrong", connect(unix.AF_INET, "127.0.0.1"), connect(unix.AF_INET, "127.0.0.2"), outcome{seen: true}},
+		{"family wrong", connect(unix.AF_INET, "127.0.0.1"), connect(unix.AF_INET6, "127.0.0.1"), outcome{seen: true}},
 	} {
 		s.Run(tc.name, func() {
 			s.Equal(tc.out, judge(tc.want, []event{tc.got}))
 		})
 	}
+}
+
+func (s *EBPFSuite) TestAnEventThatComesTwiceIsAFailureButForAnOpen() {
+	for _, tc := range []struct {
+		name string
+		kind kind
+		ok   bool
+	}{
+		{"DNS question", kindDNS, false},
+		{"open", kindOpen, true},
+	} {
+		s.Run(tc.name, func() {
+			e := event{kind: tc.kind, pid: 1, data: "/a", built: "/a"}
+			_, ok := judge(e, []event{e, e}).describe(tc.kind == kindOpen)
+			s.Equal(tc.ok, ok)
+		})
+	}
+}
+
+func (s *EBPFSuite) TestParseEventReadsTheAddressOfAConnect() {
+	for _, tc := range []struct {
+		name   string
+		kind   kind
+		family uint16
+		bytes  []byte
+		want   netip.Addr
+	}{
+		{"IPv4", kindConnect, unix.AF_INET, []byte{127, 0, 0, 1}, netip.MustParseAddr("127.0.0.1")},
+		{"IPv6", kindConnect, unix.AF_INET6, netip.IPv6Loopback().AsSlice(), netip.IPv6Loopback()},
+		{"unknown family", kindConnect, 0, []byte{127, 0, 0, 1}, netip.Addr{}},
+		{"DNS question, which has none", kindDNS, unix.AF_INET, nil, netip.Addr{}},
+	} {
+		s.Run(tc.name, func() {
+			raw := rawEvent(tc.kind, "", "")
+			binary.NativeEndian.PutUint16(raw[16:], tc.family)
+			copy(raw[20:], tc.bytes)
+			e, err := parseEvent(raw)
+			s.Require().NoError(err)
+			s.Equal(tc.family, e.family)
+			s.Equal(tc.want, e.addr)
+		})
+	}
+}
+
+func (s *EBPFSuite) TestWaitForAProcess() {
+	s.Run("one that does not exist is an error", func() {
+		_, err := openProcess(1 << 30)
+		s.Require().ErrorIs(err, unix.ESRCH)
+	})
+	s.Run("the end of the process ends the wait", func() {
+		cmd := command(s.T().Context(), []string{"sleep", "0.2"})
+		s.Require().NoError(cmd.Start())
+		p, err := openProcess(cmd.Process.Pid)
+		s.Require().NoError(err)
+		ctx, cancel := context.WithTimeout(s.T().Context(), 10*time.Second)
+		defer cancel()
+		s.Require().NoError(p.wait(ctx))
+		s.Require().NoError(ctx.Err())
+		s.Require().NoError(errors.Join(p.close(), cmd.Wait()))
+	})
 }
 
 func (s *EBPFSuite) TestParseStat() {

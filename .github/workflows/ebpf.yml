@@ -7,6 +7,10 @@ on:
     paths:
       - spikes/ebpf/**
       - .github/workflows/ebpf.yml
+      # No other job compiles the spike, so what it is built with must run this one.
+      - go.mod
+      - go.sum
+      - Makefile
   workflow_dispatch:
 
 permissions:

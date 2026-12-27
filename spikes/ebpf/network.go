@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/netip"
 	"os"
+
+	"golang.org/x/sys/unix"
 )
 
 func connecting(network, address string) func(context.Context, string) (event, error) {
@@ -20,17 +22,37 @@ func connectTo(ctx context.Context, network, address string) (event, error) {
 	if err != nil {
 		return event{}, err
 	}
-	port := netip.MustParseAddrPort(listener.Addr().String()).Port()
+	to := netip.MustParseAddrPort(listener.Addr().String())
 	conn, err := new(net.Dialer).DialContext(ctx, network, listener.Addr().String())
 	if err == nil {
 		err = conn.Close()
 	}
-	return event{kind: kindConnect, pid: os.Getpid(), port: port}, errors.Join(err, listener.Close())
+	want := event{kind: kindConnect, pid: os.Getpid(), family: unix.AF_INET, port: to.Port(), addr: to.Addr()}
+	if to.Addr().Is6() {
+		want.family = unix.AF_INET6
+	}
+	return want, errors.Join(err, listener.Close())
 }
 
-// askDNSUnconnected names the server with each message, as some resolvers do.
-func askDNSUnconnected(ctx context.Context, _ string) error {
-	conn, err := new(net.ListenConfig).ListenPacket(ctx, "udp4", "127.0.0.1:0")
+// asking sends to the DNS port of this machine and expects an event of the socket's family.
+func asking(family uint16, ask func(ctx context.Context) error) func(context.Context, string) (event, error) {
+	return func(ctx context.Context, _ string) (event, error) {
+		return event{kind: kindDNS, pid: os.Getpid(), family: family, port: 53}, ask(ctx)
+	}
+}
+
+func askConnected(network, server string) func(context.Context) error {
+	return func(ctx context.Context) error { return sendUDP(ctx, network, server) }
+}
+
+func askUnconnected4(ctx context.Context) error { return askUnconnected(ctx, "udp4") }
+
+// askMapped asks an IPv4 server through an IPv6 socket, which Go opens for "udp".
+func askMapped(ctx context.Context) error { return askUnconnected(ctx, "udp") }
+
+// askUnconnected names the server with each message, as some resolvers do.
+func askUnconnected(ctx context.Context, network string) error {
+	conn, err := new(net.ListenConfig).ListenPacket(ctx, network, ":0")
 	if err != nil {
 		return err
 	}

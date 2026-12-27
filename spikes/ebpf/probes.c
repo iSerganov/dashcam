@@ -118,6 +118,7 @@ struct msghdr {
 	})
 
 #define AF_INET 2
+#define AF_INET6 10
 #define PATH_SIZE 4096
 #define NAME_SIZE 256
 #define MAX_DEPTH 64
@@ -209,6 +210,7 @@ static __always_inline struct event *new_event(__u32 kind, __u32 tgid)
 	e->built_len = 0;
 	e->family = 0;
 	e->port = 0;
+	__builtin_memset(e->addr, 0, sizeof(e->addr));
 	return e;
 }
 
@@ -387,6 +389,11 @@ static __always_inline int record_dns(struct sock *sk, struct msghdr *msg)
 SEC("fentry/udp_sendmsg")
 int record_dns4(__u64 *ctx)
 {
+	struct sock *sk = (void *)ctx[0];
+
+	// An IPv6 socket asks an IPv4 server: udpv6_sendmsg calls this function, and has a probe itself.
+	if (sk->__sk_common.skc_family == AF_INET6)
+		return 0;
 	return record_dns((void *)ctx[0], (void *)ctx[1]);
 }
 

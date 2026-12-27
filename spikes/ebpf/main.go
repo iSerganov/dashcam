@@ -25,7 +25,7 @@ const usage = `usage: spike-ebpf COMMAND
 
   hooks                                    attach every planned hook, trigger it, and say which work
   check                                    make known events happen and check what the probes report
-  measure [-duration 10m] -pid PID         count events and CPU while a process and its children work
+  measure [-duration 10m] -pid PID         count events and CPU while a process and its children work, at most until it ends
   measure [-duration 10m] -all             the same for every process
   measure -- COMMAND [ARGUMENT...]         the same for a command, until it ends
   overhead [-rounds 5] -- COMMAND [ARGUMENT...]   time a command with and without the probes`
@@ -72,8 +72,11 @@ func measure(ctx context.Context, args []string) error {
 	if *pid == 0 && !*all && flags.NArg() == 0 {
 		return errUsage
 	}
-	ctx, cancel := context.WithTimeout(ctx, *duration)
-	defer cancel()
+	if flags.NArg() == 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *duration)
+		defer cancel()
+	}
 	return runMeasure(ctx, os.Stdout, target{pid: *pid, all: *all, command: flags.Args()})
 }
 

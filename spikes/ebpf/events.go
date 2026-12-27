@@ -3,11 +3,13 @@
 package main
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // kind is what an event reports, as enum kind in probes.c has it.
@@ -35,7 +37,10 @@ type event struct {
 	kind kind
 	pid  int
 	port uint16
-	addr []byte
+	// family is a socket's address family, 0 for the other events.
+	family uint16
+	// addr is where a TCP connection goes.
+	addr netip.Addr
 	// data is a file's path, or a program's arguments with a zero after each.
 	data string
 	// built is a file's path put together from its directory entries.
@@ -49,10 +54,13 @@ func parseEvent(raw []byte) (event, error) {
 	}
 	u32 := func(at int) uint32 { return binary.NativeEndian.Uint32(raw[at:]) }
 	e := event{
-		kind: kind(u32(0)),
-		pid:  int(u32(4)),
-		port: binary.NativeEndian.Uint16(raw[18:]),
-		addr: bytes.Clone(raw[20:36]),
+		kind:   kind(u32(0)),
+		pid:    int(u32(4)),
+		family: binary.NativeEndian.Uint16(raw[16:]),
+		port:   binary.NativeEndian.Uint16(raw[18:]),
+	}
+	if e.kind == kindConnect {
+		e.addr = parseAddr(e.family, [16]byte(raw[20:36]))
 	}
 	dataLen, builtLen := int(u32(8)), int(u32(12))
 	if len(raw) < eventHeader+dataLen {
@@ -69,6 +77,16 @@ func parseEvent(raw []byte) (event, error) {
 		e.built = joinNames(string(raw[eventHeader+eventData:][:builtLen]))
 	}
 	return e, nil
+}
+
+func parseAddr(family uint16, raw [16]byte) netip.Addr {
+	switch family {
+	case unix.AF_INET:
+		return netip.AddrFrom4([4]byte(raw[:4]))
+	case unix.AF_INET6:
+		return netip.AddrFrom16(raw)
+	}
+	return netip.Addr{}
 }
 
 // joinNames turns a file's name and those of the folders above it into a path.
