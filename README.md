@@ -687,6 +687,8 @@ R12 remembers packages only while `dashcamd` runs.
 | Query benchmark with full records over 1M events (about 65 s) | `make bench.query` |
 | Rebuild the index from 1M events (about 2 min) | `make bench.rebuild` |
 | Write 1M events, then time `dashcam verify` (about 30 s) | `make bench.verify` |
+| Five incident replays under a real `dashcamd` ([needs root](gate1/README.md)) | `make gate1` |
+| CPU use of the installed recorder over 10 minutes ([details](gate1/README.md)) | `make gate1.cpu` |
 | eslogger cost: rate, agent share and CPU (needs root) | `make spike.eslogger` |
 | Record sanitized eslogger fixtures for this macOS (needs root) | `make fixtures.eslogger` |
 | Record the 9 rare events in a throwaway macOS VM | `make fixtures.eslogger.vm` |
