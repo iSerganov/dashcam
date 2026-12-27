@@ -1,0 +1,37 @@
+# Publishes a release from a v* tag, in .github/workflows/release.yml. make pkg builds the .pkg,
+# since GoReleaser itself builds one only in its paid version.
+version: 2
+project_name: dashcam
+
+before:
+  hooks:
+    - make pkg VERSION=v{{ .Version }}
+
+builds:
+  - skip: true
+
+# The Homebrew formula builds from this archive.
+source:
+  enabled: true
+  prefix_template: "dashcam-{{ .Version }}/"
+
+checksum:
+  name_template: checksums.txt
+  extra_files:
+    - glob: ./bin/dashcam-{{ .Version }}.pkg
+
+# No key to keep: cosign signs as this repository's release workflow.
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--bundle=${signature}", "${artifact}", "--yes"]
+
+snapshot:
+  version_template: "0.0.0"
+
+release:
+  # The owner reads the draft and publishes it.
+  draft: true
+  extra_files:
+    - glob: ./bin/dashcam-{{ .Version }}.pkg

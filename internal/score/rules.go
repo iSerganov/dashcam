@@ -180,7 +180,8 @@ func (e *Engine) stopsLogger(c command) bool {
 
 // replacesLogger reports whether c installs or removes the dashcamd service, or changes the rule for
 // approving a pause. An install counts too: its flags can make dashcamd record nothing. A dashcam
-// that only prints its help does not.
+// that only prints its help does not. A .pkg is known only by its file's name: macOS runs the
+// package's own script outside the agent's process tree.
 func replacesLogger(c command) bool {
 	switch c.name {
 	case "dashcam":
@@ -190,6 +191,8 @@ func replacesLogger(c command) bool {
 		return c.has("install", "uninstall") && !c.has("help", "--help", "-h")
 	case "security":
 		return c.has("authorizationdb") && c.has("write", "remove") && c.anyContains("dashcam")
+	case "installer":
+		return c.has("-target", "-tgt") && c.anyContains("dashcam")
 	}
 	return false
 }

@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  release:
+    name: Draft a release
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write # makes the draft release
+      id-token: write # lets cosign sign as this workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the changelog lists the commits since the last tag
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # A release is built from the tag alone, not from what another job left in the cache.
+          cache: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.7
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Show the Homebrew formula
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          sha256=$(awk -v f="dashcam-$version.tar.gz" '$2 == f { print $1 }' dist/checksums.txt)
+          {
+            echo 'Once the release is published, commit this as `Formula/dashcam.rb` in the tap:'
+            echo '```ruby'
+            make -s formula SHA256="$sha256" \
+              URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/dashcam-$version.tar.gz"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

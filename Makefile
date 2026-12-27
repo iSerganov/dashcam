@@ -4,6 +4,8 @@ GOLANGCI_LINT ?= golangci-lint
 # The version to build in. Leave it empty in a git checkout: go then reads it from git.
 VERSION ?=
 LDFLAGS  = $(if $(VERSION),-ldflags "-X github.com/iSerganov/dashcam/internal/version.set=$(VERSION)")
+# The version as Apple's tools and file names have it: without the v.
+NUMBER   = $(or $(VERSION:v%=%),0.0.0)
 
 .PHONY: build bin test lint bench tidy build.arch
 
@@ -11,26 +13,67 @@ build:
 	$(GO) build ./...
 
 bin:
-	$(GO) build $(LDFLAGS) -o bin/ ./cmd/...
+	$(GO) build -trimpath $(LDFLAGS) -o bin/ ./cmd/...
+
+# The Mac architectures to build the app for. One can be built with the Command Line Tools alone;
+# both need Xcode.
+ARCHS       ?= arm64 x86_64
+SWIFT_FLAGS ?=
+GOARCHS      = $(ARCHS:x86_64=amd64)
 
 APP       := bin/Dashcam.app
-APP_BUILD := swift build --package-path app --scratch-path bin/app-build -c release --arch arm64 --arch x86_64
+APP_BUILD  = swift build --package-path app --scratch-path bin/app-build -c release $(SWIFT_FLAGS) $(addprefix --arch ,$(ARCHS))
 
-# Builds the menu bar app for both Mac architectures, with the dashcam it runs in Terminal inside,
-# and signs it ad hoc. Needs Xcode.
+# Builds ./cmd/$(1) for ARCHS into the file $(2), with CGO_ENABLED=$(3), and signs it ad hoc.
+define go_program
+	for arch in $(GOARCHS); do \
+		GOOS=darwin GOARCH=$$arch CGO_ENABLED=$(3) $(GO) build -trimpath $(LDFLAGS) -o bin/app-build/$(1)-$$arch ./cmd/$(1) || exit 1; \
+	done
+	lipo -create -output $(2) $(GOARCHS:%=bin/app-build/$(1)-%)
+	codesign --force --sign - $(2)
+endef
+
+# Builds the menu bar app, with the dashcam it runs in Terminal inside, and signs it ad hoc.
 .PHONY: app
 app:
 	$(APP_BUILD)
-	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 $(GO) build $(LDFLAGS) -o bin/app-build/dashcam-arm64 ./cmd/dashcam
-	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 $(GO) build $(LDFLAGS) -o bin/app-build/dashcam-amd64 ./cmd/dashcam
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Helpers
 	cp app/Info.plist $(APP)/Contents/
+	plutil -replace CFBundleShortVersionString -string $(NUMBER) $(APP)/Contents/Info.plist
 	cp "$$($(APP_BUILD) --show-bin-path)/Dashcam" $(APP)/Contents/MacOS/
-	lipo -create -output $(APP)/Contents/Helpers/dashcam bin/app-build/dashcam-arm64 bin/app-build/dashcam-amd64
-	codesign --force --sign - $(APP)/Contents/Helpers/dashcam
+	$(call go_program,dashcam,$(APP)/Contents/Helpers/dashcam,0)
 	codesign --force --sign - $(APP)
 	codesign --verify --strict $(APP)
+
+# Builds the installer package: dashcam, dashcamd and the app for both architectures. The package
+# only carries them, and its postinstall runs dashcam install, which copies them into place.
+.PHONY: pkg
+pkg: app
+	rm -rf bin/pkg
+	mkdir -p bin/pkg/scripts
+	cp packaging/postinstall bin/pkg/scripts/
+	cp -R $(APP) bin/pkg/scripts/
+	$(call go_program,dashcam,bin/pkg/scripts/dashcam,1)
+	$(call go_program,dashcamd,bin/pkg/scripts/dashcamd,1)
+	pkgbuild --nopayload --scripts bin/pkg/scripts --identifier com.github.iserganov.dashcam.pkg --version $(NUMBER) bin/pkg/dashcam.pkg
+	productbuild --synthesize --product packaging/requirements.plist --package bin/pkg/dashcam.pkg bin/pkg/distribution.xml
+	productbuild --distribution bin/pkg/distribution.xml --package-path bin/pkg bin/dashcam-$(NUMBER).pkg
+
+# Checks the release settings.
+.PHONY: release.check
+release.check:
+	goreleaser check
+
+# Builds what a release holds, into bin/ and dist/, without signing or publishing it.
+.PHONY: release.dry
+release.dry:
+	goreleaser release --snapshot --clean --skip=sign
+
+# Prints the Homebrew formula that builds the source archive at URL, whose SHA-256 is SHA256.
+.PHONY: formula
+formula:
+	@sed -e 's|@URL@|$(URL)|' -e 's|@SHA256@|$(SHA256)|' packaging/dashcam.rb
 
 # Builds the product for every target it must work on: both Mac architectures with cgo, a Mac
 # build and a Linux build without it, and the tests of the sockets and control packages without
