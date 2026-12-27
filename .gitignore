@@ -29,6 +29,9 @@ go.work.sum
 # Spike and tool binaries built by make
 /bin/
 
+# The probes that make generate.ebpf compiles
+/spikes/ebpf/probes_bpfel.*
+
 # What GoReleaser makes
 /dist/
 

@@ -157,6 +157,51 @@ spike.nettop:
 	$(GO) build -o bin/spike-nettop ./spikes/nettop
 	./bin/spike-nettop $(SPIKE_ARGS)
 
+# Where clang and llvm-strip are, with a slash at the end. Apple's clang cannot compile for BPF, so
+# a Mac uses Homebrew's. Empty means the PATH.
+LLVM_BIN ?= $(addsuffix /bin/,$(shell brew --prefix llvm 2>/dev/null))
+
+# Compiles the eBPF spike's probes and writes the Go code that embeds them. Neither is in git.
+.PHONY: generate.ebpf
+generate.ebpf:
+	$(GO) tool bpf2go -go-package main -tags linux,ebpf -target bpfel -output-dir spikes/ebpf \
+		-cc $(LLVM_BIN)clang -strip $(LLVM_BIN)llvm-strip probes spikes/ebpf/probes.c -- -O2 -Wall -Werror
+
+# The eBPF spike runs in a container, on the kernel that Docker has: this machine's own on Linux, and
+# the one of Docker's virtual machine on a Mac.
+EBPF_ENV = GOOS=linux CGO_ENABLED=0
+EBPF_RUN = docker run --rm --privileged --pid=host -v "$(CURDIR)/bin:/spike:ro" -v "$(CURDIR)/spikes/ebpf/load.sh:/load.sh:ro" golang:1.27
+
+.PHONY: build.ebpf
+build.ebpf: generate.ebpf
+	$(EBPF_ENV) $(GO) build -trimpath -tags ebpf -o bin/spike-ebpf ./spikes/ebpf
+
+.PHONY: test.ebpf
+test.ebpf: generate.ebpf
+	$(EBPF_ENV) $(GO) test -c -trimpath -tags ebpf -o bin/spike-ebpf.test ./spikes/ebpf
+	$(EBPF_RUN) /spike/spike-ebpf.test
+
+.PHONY: lint.ebpf
+lint.ebpf: generate.ebpf
+	$(EBPF_ENV) $(GOLANGCI_LINT) run --build-tags ebpf ./spikes/ebpf/
+
+.PHONY: spike.ebpf
+spike.ebpf: build.ebpf
+	$(EBPF_RUN) /spike/spike-ebpf hooks
+	$(EBPF_RUN) /spike/spike-ebpf check
+
+.PHONY: spike.ebpf.load
+spike.ebpf.load: build.ebpf
+	$(EBPF_RUN) /spike/spike-ebpf measure -- /load.sh
+	$(EBPF_RUN) /spike/spike-ebpf overhead -- /load.sh
+
+# Measures an agent that works in the container CONTAINER, for DURATION seconds.
+.PHONY: spike.ebpf.agent
+spike.ebpf.agent: build.ebpf
+	@test -n "$(CONTAINER)" || { echo "name the agent's container: make $@ CONTAINER=dashcam-agent" >&2; exit 1; }
+	pid=$$(docker inspect --format '{{.State.Pid}}' "$(CONTAINER)") && \
+		$(EBPF_RUN) /spike/spike-ebpf measure -duration $(DURATION)s -pid $$pid
+
 MACOS_VERSION =$(shell sw_vers -productVersion | cut -d. -f1-2)
 
 .PHONY: fixtures.eslogger
