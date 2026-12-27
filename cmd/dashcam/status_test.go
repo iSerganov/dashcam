@@ -80,6 +80,8 @@ func statusGoldenCases() []statusGoldenCase {
 			golden: "status/degraded-while-eslogger-restarts",
 			health: dashcamdHealth(eslogger.StateRestarting, testNow.Add(-5*time.Second), time.Time{}),
 		},
+		{golden: "status/degraded-after-macos-dropped-events", health: droppedHealth(testNow.Add(-9 * time.Minute))},
+		{golden: "status/recording-long-after-a-drop", health: droppedHealth(testNow.Add(-10 * time.Minute))},
 		{golden: "status/network-recording", health: withNetwork(health.NetworkRecording)},
 		{golden: "status/degraded-without-dns-capture", health: withNetwork(health.NetworkDegraded,
 			"DNS capture is unavailable (no permission to open /dev/bpf: dashcamd must run as root), so hosts are named only by address")},
@@ -201,6 +203,13 @@ func dashcamdHealth(state eslogger.State, written, stopped time.Time) *health.Fi
 		Filter:    health.Filter{Kept: 70000, Dropped: 130000, Tracked: 9},
 		Retention: health.RetentionOf(store.DefaultRetention),
 	}
+}
+
+// droppedHealth is a running dashcamd's health file, whose eslogger last missed events at at.
+func droppedHealth(at time.Time) *health.File {
+	f := dashcamdHealth(eslogger.StateRunning, testNow.Add(-5*time.Second), time.Time{})
+	f.Collector.LastDropped = at
+	return f
 }
 
 // withNetwork is a running dashcamd's health file with network recording in state.

@@ -23,6 +23,9 @@ const (
 // rewrites it every 10 s.
 const StaleAfter = 30 * time.Second
 
+// DroppedFor is how long recording counts as degraded after the OS dropped events.
+const DroppedFor = 10 * time.Minute
+
 // TimeLayout is how a state's reason writes a time.
 const TimeLayout = "2006-01-02 15:04:05 MST"
 
@@ -40,6 +43,8 @@ func Recording(f *File, now time.Time, loc *time.Location) (State, string) {
 		return StateDegraded, "eslogger has no Full Disk Access"
 	case f.Collector.State != string(eslogger.StateRunning):
 		return StateDegraded, "eslogger is " + f.Collector.State
+	case !f.Collector.LastDropped.IsZero() && now.Sub(f.Collector.LastDropped) < DroppedFor:
+		return StateDegraded, "macOS dropped events, the latest at " + f.Collector.LastDropped.In(loc).Format(TimeLayout)
 	case f.Network != nil && f.Network.State == NetworkDegraded:
 		return StateDegraded, "network: " + strings.Join(f.Network.Problems, "; ")
 	}

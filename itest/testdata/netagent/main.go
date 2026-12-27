@@ -1,10 +1,14 @@
-// Command itest-net-agent plays an agent for the network end-to-end test. It reads one command a
-// line from stdin and prints "done" once it has carried it out:
+// Command itest-net-agent plays an agent for the end-to-end tests. It reads one command a line from
+// stdin and prints "done" once it has carried it out:
 //
 //	hold ADDR BYTES MS
 //
 // connects to ADDR, which must be on 127.0.0.1, sends BYTES at once, reads what the server sends,
 // keeps the connection open for MS milliseconds and closes it.
+//
+//	run FILE PROGRAM ARGS...
+//
+// runs PROGRAM as its child, whatever status it exits with, and writes what it prints to FILE.
 package main
 
 import (
@@ -15,6 +19,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -32,9 +37,17 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) != 4 || args[0] != "hold" {
-		return fmt.Errorf("want: hold ADDR BYTES MS, not %q", args)
+	switch {
+	case len(args) == 4 && args[0] == "hold":
+		return hold(args)
+	case len(args) >= 3 && args[0] == "run":
+		out, _ := exec.CommandContext(context.Background(), args[2], args[3:]...).CombinedOutput() //nolint:gosec // the test's own command
+		return os.WriteFile(args[1], out, 0o600)
 	}
+	return fmt.Errorf("want: hold ADDR BYTES MS, or run FILE PROGRAM ARGS, not %q", args)
+}
+
+func hold(args []string) error {
 	addr, err := netip.ParseAddrPort(args[1])
 	if err != nil || !addr.Addr().IsLoopback() {
 		return fmt.Errorf("address %q: want one on the loopback", args[1])

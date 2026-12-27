@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -75,10 +76,17 @@ func (r *recorder) answerStatus(ctx context.Context, req control.Request) contro
 // liveStatus returns a status that says whether dashcamd records now. It asks the collectors and
 // not the health file, which is up to 10 s old, and older just after the Mac wakes.
 func (r *recorder) liveStatus(after control.Cursor) *control.Status {
-	now := r.now()
-	st := &control.Status{Sessions: []control.Session{}, Cursor: after, Paused: pausedHealth(r.paused.Load())}
+	now, src := r.now(), r.src.Stats()
+	dataDir, err := filepath.Abs(r.cfg.dataDir)
+	if err != nil {
+		dataDir = r.cfg.dataDir
+	}
+	st := &control.Status{
+		DataDir: dataDir, Sessions: []control.Session{}, Cursor: after, Paused: pausedHealth(r.paused.Load()),
+	}
 	st.State, st.Reason = health.Recording(&health.File{
-		Written: now, Paused: st.Paused, Collector: health.Collector{State: string(r.src.Stats().State)}, Network: r.networkState(),
+		Written: now, Paused: st.Paused, Network: r.networkState(),
+		Collector: health.Collector{State: string(src.State), LastDropped: src.LastDropped},
 	}, now, r.loc)
 	return st
 }

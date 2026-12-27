@@ -551,8 +551,8 @@ func (r *recorder) health(ctx context.Context, stopped bool) {
 		Paused: pausedHealth(r.paused.Load()), Refused: r.refused,
 		Collector: health.Collector{
 			State: string(st.State), Lines: st.Lines, Events: st.Events, Skipped: st.Skipped,
-			DecodeErrors: st.DecodeErrors, Dropped: st.Dropped, Restarts: st.Restarts, LastLine: st.LastLine,
-			Missing: st.Missing,
+			DecodeErrors: st.DecodeErrors, Dropped: st.Dropped, LastDropped: st.LastDropped,
+			Restarts: st.Restarts, LastLine: st.LastLine, Missing: st.Missing,
 		},
 		Network:   r.networkHealth(),
 		Hashes:    r.pending.health(),

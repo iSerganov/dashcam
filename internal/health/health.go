@@ -62,10 +62,12 @@ type Collector struct {
 	Events       int64   `json:"events"`
 	Skipped      int64   `json:"skipped"`
 	DecodeErrors int64   `json:"decode_errors"`
-	// Dropped counts the events the OS dropped before the collector read them.
-	Dropped  int64     `json:"dropped"`
-	Restarts int64     `json:"restarts"`
-	LastLine time.Time `json:"last_line,omitzero"`
+	// Dropped counts the events the OS dropped before the collector read them, the latest at
+	// LastDropped.
+	Dropped     int64     `json:"dropped"`
+	LastDropped time.Time `json:"last_dropped,omitzero"`
+	Restarts    int64     `json:"restarts"`
+	LastLine    time.Time `json:"last_line,omitzero"`
 	// Missing lists the wanted events this macOS does not offer.
 	Missing []string `json:"missing,omitempty"`
 }

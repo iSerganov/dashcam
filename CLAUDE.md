@@ -16,6 +16,7 @@ agent-monitoring tools, in code or docs. Refer to that category as "hook-based m
 | Task | Command |
 |---|---|
 | Build, test, lint | `make build`, `make test`, `make lint` |
+| Menu bar app, in Swift (`app/`) | `make app` |
 | Store benchmark (1M events) | `make bench.store` |
 | Spikes | `make spike.sockets`, `make spike.nettop` |
 | eslogger spike and fixtures | `make spike.eslogger`, `make fixtures.eslogger` |
