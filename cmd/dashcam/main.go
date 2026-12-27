@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"os/signal"
-	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/termcolor"
+	"github.com/iSerganov/dashcam/internal/version"
 )
 
 func main() {
@@ -41,7 +41,7 @@ func newRootCmd(e env) *cobra.Command {
 	root := &cobra.Command{
 		Use:          "dashcam",
 		Short:        "Query what AI coding agents did on this Mac",
-		Version:      version(),
+		Version:      version.String(),
 		SilenceUsage: true,
 	}
 	root.SetOut(e.stdout)
@@ -49,7 +49,7 @@ func newRootCmd(e env) *cobra.Command {
 	root.PersistentFlags().StringVar(&a.dataDir, "data-dir", store.DefaultDataDir, "folder holding the events and the index")
 	root.PersistentFlags().StringVar(&a.socket, "socket", control.Path, "dashcamd's control socket, for pause and resume")
 	root.AddCommand(newVerifyCmd(a), newSessionsCmd(a), newQueryCmd(a), newExplainCmd(a), newStatusCmd(a), newTailCmd(a),
-		newPauseCmd(a), newResumeCmd(a))
+		newPauseCmd(a), newResumeCmd(a), newInstallCmd(a), newUninstallCmd(a))
 	return root
 }
 
@@ -69,11 +69,4 @@ func processEnv() env {
 		retention: store.DefaultRetention,
 		poll:      time.Second,
 	}
-}
-
-func version() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
-		return info.Main.Version
-	}
-	return "(unknown)"
 }

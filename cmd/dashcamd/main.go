@@ -22,6 +22,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/termcolor"
+	"github.com/iSerganov/dashcam/internal/version"
 )
 
 // defaultAgents are the command names of the agents dashcamd follows unless --agents says otherwise.
@@ -37,6 +38,8 @@ type config struct {
 	timing    timing
 	// socket is the control socket's path, empty for none.
 	socket string
+	// check makes dashcamd check its flags and exit, for dashcam install.
+	check bool
 }
 
 func main() {
@@ -51,6 +54,9 @@ func start(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dashcamd:", err)
 		return 2
+	}
+	if cfg.check {
+		return 0
 	}
 	logger := newLogger(os.Stderr, termcolor.IsTerminal(os.Stderr))
 	src, running, err := collector(cfg, logger)
@@ -79,8 +85,10 @@ func start(args []string) int {
 		now:       time.Now,
 		loc:       time.Local, //nolint:gosmopolitan // the menu's "today" and times are the user's own zone on purpose
 		host:      host,
+		log:       launchdLog(os.Getenv, os.Stderr),
 	}
-	logger.InfoContext(ctx, "dashcamd started", "pid", os.Getpid(), "retention", cfg.retention.String())
+	r.cutLog(ctx)
+	logger.InfoContext(ctx, "dashcamd started", "pid", os.Getpid(), "version", version.String(), "retention", cfg.retention.String())
 	if warning := cfg.retention.Warning(); warning != "" {
 		logger.WarnContext(ctx, warning)
 	}
@@ -119,8 +127,12 @@ func parseFlags(args []string) (config, error) {
 		return err
 	})
 	levelFlags(fs, &cfg.retention)
+	fs.BoolVar(&cfg.check, "check", false, "check the flags and exit without recording")
 	if err := fs.Parse(args); err != nil {
 		return config{}, err
+	}
+	if fs.NArg() > 0 {
+		return config{}, fmt.Errorf("dashcamd takes only flags, not %q", fs.Arg(0))
 	}
 	if *days <= 0 {
 		return config{}, fmt.Errorf("--retention-days must be positive, not %d", *days)
