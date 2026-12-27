@@ -37,6 +37,7 @@ TIME      ID        LEVEL     SCORE  KIND       WHAT                            
     - [Explain an event](#explain-an-event)
     - [Check the store](#check-the-store)
     - [Pause recording](#pause-recording)
+    - [Menu bar app](#menu-bar-app)
     - [Output for scripts](#output-for-scripts)
   - [Severity levels](#severity-levels)
   - [Where your data lives](#where-your-data-lives)
@@ -75,7 +76,7 @@ Everything stays on your Mac.
 | Agent detection by signature, sessions, lineage, models | Done in `dashcamd` |
 | Network recording: connections, bytes, DNS | Done in `dashcamd` |
 | Scoring rules | Done in `dashcamd`: nine rules in Go; rule files and tuning later |
-| Menu bar app | Planned |
+| Menu bar app: state, pause and resume, recent sessions | Done; built from source |
 | Homebrew and `.pkg` installers | Planned |
 | Linux and Windows | Later |
 
@@ -395,7 +396,8 @@ Network            recording: 3 flows open, 1,250 connects, 40 over the cap, 0 u
 Not on this macOS  kextload
 ```
 
-`Recording` is `recording`, `paused` with who paused it and until when, `degraded` while `eslogger` restarts or lacks Full Disk Access, or
+`Recording` is `recording`, `paused` with who paused it and until when, `degraded` while `eslogger`
+restarts or lacks Full Disk Access, for 10 minutes after macOS dropped events, or
 while part of network recording is not running, or `stopped` when `dashcamd` stopped or has not
 reported for 30 s. `Network` is `off` under `--no-network`; otherwise it counts the connections
 open now and since `dashcamd` started, the connects over the cap, how often a socket was left unfollowed
@@ -444,9 +446,10 @@ with another one. `dashcamd` decides who may pause or resume:
 - **An agent, or any process it started, is refused,** even as root. The request is stored as a
   CRITICAL `R10-logger-tampering` event in the agent's session.
 - **Root is accepted,** which is why the commands need `sudo`.
-- **A process the user approves is accepted.** This is for the menu bar app, which is not built yet.
-  The app will ask macOS for the authorization right `com.github.iserganov.dashcam.pause`, and macOS
-  will ask the user to confirm.
+- **A process the user approves is accepted.** This is how the [menu bar app](#menu-bar-app) pauses.
+  It asks macOS for the authorization right `com.github.iserganov.dashcam.pause`, and macOS asks an
+  administrator for Touch ID or the password, every time. `dashcamd` defines the right when it starts
+  as root, and checks that the approval is at most 10 seconds old.
 
 What this does not stop:
 
@@ -458,6 +461,40 @@ What this does not stop:
 - A process that leaves its agent's tree before `eslogger` reports it is not known to be the
   agent's. It still needs root or the user's approval.
 - A connection open during a pause can miss its last byte count, or count bytes sent while paused.
+
+### Menu bar app
+
+`Dashcam.app` shows in the menu bar whether `dashcamd` is recording, and pauses it. Building it needs
+Xcode:
+
+```sh
+make app
+open bin/Dashcam.app
+```
+
+| Icon | Meaning |
+|---|---|
+| Eye with a green pupil | Recording |
+| Eye with pause bars | Paused |
+| Eye with an amber `!` | Degraded, for the reasons `dashcam status` gives, or `dashcamd` does not answer |
+| Eye with a slash across it | `dashcamd` is not running |
+
+The number beside the icon counts the HIGH and CRITICAL events stored since you last opened the menu.
+The menu has:
+
+- the state, the sessions started today and the time of the last event;
+- pause for 15 minutes, 1 hour or until you resume, and resume, each after macOS asks you to approve;
+- the latest five sessions with their worst level. Choosing one runs `dashcam query` for it in
+  Terminal, with `sudo` when you may not read the store;
+- a health check, which runs `dashcam status`, and the log folder;
+- start at login, which the app turns on when it first starts.
+
+The app needs no Full Disk Access, and your user must be an administrator to reach `dashcamd`.
+Quitting it only hides the icon: `dashcamd` keeps recording. For a `dashcamd` run with another
+`--socket`, start it with `open bin/Dashcam.app --args -socket PATH`.
+
+The `d` in the icon is from [Orbitron](https://github.com/theleagueof/orbitron), under the SIL Open
+Font License 1.1.
 
 ### Output for scripts
 
@@ -566,6 +603,7 @@ R12 remembers packages only while `dashcamd` runs.
 |---|---|
 | Build everything | `make build` |
 | Build `dashcam` and `dashcamd` into `bin/` | `make bin` |
+| Build the menu bar app, `bin/Dashcam.app` (needs Xcode) | `make app` |
 | Run the tests, with the race detector | `make test` |
 | Run `dashcamd` and `dashcam` end to end over a fake `eslogger` | `make test.integration` |
 | Lint (golangci-lint v2) | `make lint` |

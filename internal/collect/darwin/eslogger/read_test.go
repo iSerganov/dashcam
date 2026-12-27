@@ -63,6 +63,7 @@ func (s *ReadSuite) TestLinesAreCounted() {
 				counts{c.wantEvents, c.wantErrors, c.wantSkipped, c.wantDropped},
 				counts{st.Events, st.DecodeErrors, st.Skipped, st.Dropped},
 			)
+			s.Equal(c.wantDropped == 0, st.LastDropped.IsZero(), "a drop has a time")
 		})
 	}
 }

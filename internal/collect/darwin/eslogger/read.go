@@ -29,9 +29,11 @@ type Stats struct {
 	// Lines counts every line read; each one ends as an event, a skipped line or a decode error.
 	Lines, Events, Skipped, DecodeErrors int64
 	// Dropped counts the global_seq_num values that never arrived: events Endpoint Security dropped.
-	Dropped  int64
-	Restarts int64
-	LastLine time.Time
+	// LastDropped is when the latest of them were missed, zero when none were.
+	Dropped     int64
+	LastDropped time.Time
+	Restarts    int64
+	LastLine    time.Time
 	// Subscribed and Missing are the wanted events this eslogger offers and the ones it does not.
 	Subscribed, Missing []string
 }
@@ -122,6 +124,7 @@ func (rd *reader) count(rec Record, stored bool, err error, lastSeq *uint64) {
 	}
 	if *lastSeq != 0 && rec.Seq > *lastSeq+1 {
 		st.Dropped += int64(rec.Seq - *lastSeq - 1) //nolint:gosec // a gap is far below MaxInt64
+		st.LastDropped = st.LastLine
 	}
 	*lastSeq = rec.Seq
 }

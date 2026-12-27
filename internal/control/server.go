@@ -84,6 +84,8 @@ type Status struct {
 	Reason string       `json:"reason,omitempty"`
 	// Paused is nil unless recording is paused.
 	Paused *health.Paused `json:"paused,omitempty"`
+	// DataDir is the folder of the store, which the app opens and has dashcam read.
+	DataDir string `json:"data_dir"`
 	// SessionsToday counts the sessions started since local midnight, and LastEvent is the time
 	// of the latest event stored, zero when there is none.
 	SessionsToday int       `json:"sessions_today"`

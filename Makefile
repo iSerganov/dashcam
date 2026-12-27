@@ -9,6 +9,25 @@ build:
 bin:
 	$(GO) build -o bin/ ./cmd/...
 
+APP       := bin/Dashcam.app
+APP_BUILD := swift build --package-path app --scratch-path bin/app-build -c release --arch arm64 --arch x86_64
+
+# Builds the menu bar app for both Mac architectures, with the dashcam it runs in Terminal inside,
+# and signs it ad hoc. Needs Xcode.
+.PHONY: app
+app:
+	$(APP_BUILD)
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 $(GO) build -o bin/app-build/dashcam-arm64 ./cmd/dashcam
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 $(GO) build -o bin/app-build/dashcam-amd64 ./cmd/dashcam
+	rm -rf $(APP)
+	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Helpers
+	cp app/Info.plist $(APP)/Contents/
+	cp "$$($(APP_BUILD) --show-bin-path)/Dashcam" $(APP)/Contents/MacOS/
+	lipo -create -output $(APP)/Contents/Helpers/dashcam bin/app-build/dashcam-arm64 bin/app-build/dashcam-amd64
+	codesign --force --sign - $(APP)/Contents/Helpers/dashcam
+	codesign --force --sign - $(APP)
+	codesign --verify --strict $(APP)
+
 # Builds the product for every target it must work on: both Mac architectures with cgo, a Mac
 # build and a Linux build without it, and the tests of the sockets and control packages without
 # cgo. Run it on a Mac. The spikes are left out of the cgo-less build, since the sockets spike

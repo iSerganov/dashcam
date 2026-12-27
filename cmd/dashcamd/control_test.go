@@ -37,6 +37,7 @@ func (s *RecordSuite) TestStatusOverTheControlSocketSaysWhatTheMenuShows() {
 	st := reply.Status
 	s.Require().NotNil(st)
 	s.Equal(health.StateDegraded, st.State, "the fake source reports no eslogger state")
+	s.Equal(r.cfg.dataDir, st.DataDir)
 	s.Equal(3, st.Alerts, "with no cursor every HIGH and CRITICAL event counts")
 	s.Equal(1, st.SessionsToday, "only the session started at t0 is from today")
 	s.Equal(t0.Add(-10*time.Minute), st.LastEvent)

@@ -24,11 +24,13 @@ static OSStatus dashcam_approved(const AuthorizationExternalForm *form, const ch
 	return status;
 }
 
-// dashcam_rule returns the rule of the right: an admin must authenticate each time. dashcamd asks
-// as root, so allow-root must be false, or it would find every authorization approved.
+// dashcam_rule returns the rule of the right: an admin must authenticate for each authorization.
+// dashcamd asks as root, so allow-root must be false, or it would find every authorization approved.
+// The timeout is how old the password or touch may be when dashcamd checks the authorization. With 0
+// macOS finds each one expired, and asks the app's user for nothing.
 static CFDictionaryRef dashcam_rule(void) {
-	int zero = 0;
-	CFNumberRef timeout = CFNumberCreate(NULL, kCFNumberIntType, &zero);
+	int seconds = 10;
+	CFNumberRef timeout = CFNumberCreate(NULL, kCFNumberIntType, &seconds);
 	const void *keys[] = {CFSTR("class"), CFSTR("allow-root"), CFSTR("group"), CFSTR("session-owner"),
 		CFSTR("authenticate-user"), CFSTR("shared"), CFSTR("timeout")};
 	const void *values[] = {CFSTR("user"), kCFBooleanFalse, CFSTR("admin"), kCFBooleanFalse,
