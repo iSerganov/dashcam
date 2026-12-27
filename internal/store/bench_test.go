@@ -20,6 +20,7 @@ const (
 	benchBatch  = 1_000
 	pageSize    = 50
 	walkSize    = 5000
+	agentClaude = "claude-code"
 )
 
 type benchStore struct {
@@ -29,8 +30,7 @@ type benchStore struct {
 
 // listQueries mirrors the dashcam query options, each with the CLI defaults (--since 24h,
 // --min-level LOW, --sort time, --order desc, --limit 50) unless the option overrides them. A
-// query marked walk is also read to its end at walkSize events a page, as dashcam query --all does:
-// one whose index gives the order, and one that sorts its matches again for each page.
+// query marked walk is also read to its end at walkSize events a page, as dashcam query --all does.
 var listQueries = []struct {
 	name  string
 	query func(s *benchStore) index.Query
@@ -40,6 +40,12 @@ var listQueries = []struct {
 	{"session latest", func(s *benchStore) index.Query { return page(s, 0, index.Query{Session: s.latestSession}) }, false},
 	{"agent codex-cli since 7d", func(s *benchStore) index.Query {
 		return page(s, 7*24*time.Hour, index.Query{Agent: "codex-cli"})
+	}, false},
+	{"agent claude-code since 7d min-level INFO", func(s *benchStore) index.Query {
+		return everyLevel(page(s, 7*24*time.Hour, index.Query{Agent: agentClaude}))
+	}, false},
+	{"provider anthropic model claude-* since 30d min-level INFO", func(s *benchStore) index.Query {
+		return everyLevel(page(s, 30*24*time.Hour, index.Query{Provider: "anthropic", Model: "claude-*"}))
 	}, false},
 	{"provider openai model gpt-5* since 30d", func(s *benchStore) index.Query {
 		return page(s, 30*24*time.Hour, index.Query{Provider: "openai", Model: "gpt-5*"})
@@ -64,6 +70,12 @@ func page(s *benchStore, since time.Duration, q index.Query) index.Query {
 	}
 	q.MinLevel = max(q.MinLevel, event.LevelLow)
 	q.Limit = pageSize
+	return q
+}
+
+// everyLevel makes q select INFO events too, about 95 of 100.
+func everyLevel(q index.Query) index.Query {
+	q.MinLevel = event.LevelInfo
 	return q
 }
 
