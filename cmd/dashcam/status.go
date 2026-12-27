@@ -102,7 +102,7 @@ func (a *app) statusFields(v statusView) []field {
 	}
 	fields := []field{
 		{"Data folder", []string{v.DataDir}},
-		{"Events", []string{events}},
+		{labelEvents, []string{events}},
 		{"Sessions", []string{thousands(v.Sessions)}},
 		{"Disk use", []string{bytesize.Format(v.DiskBytes)}},
 		{"Chain head", []string{orDash(v.ChainHead)}},

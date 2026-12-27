@@ -1,0 +1,11 @@
+fail  Installed files   the installed files are not as install left them
+                        in the folder of the Dashcam build to install, run: sudo ./bin/dashcam install
+fail  Service           launchd does not have the dashcamd service
+                        in the folder of the Dashcam build to install, run: sudo ./bin/dashcam install
+warn  Pause approval    the rule for approving a pause is missing or changed
+                        in the folder of the Dashcam build to install, run: sudo ./bin/dashcam install
+fail  dashcamd          dashcamd has not run on this store
+                        in the folder of the Dashcam build to install, run: sudo ./bin/dashcam install
+fail  Control socket    dashcamd is not listening: is it running? (looked at SOCKET)
+                        in the folder of the Dashcam build to install, run: sudo ./bin/dashcam install
+ok    Store             it can be read; dashcam verify checks that nobody changed it

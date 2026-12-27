@@ -51,7 +51,15 @@ them.`,
 			}
 			ctx, stop := withHangup(cmd.Context())
 			defer stop()
-			return i.Install(ctx, flags)
+			if err := i.Install(ctx, flags); err != nil || ctx.Err() != nil {
+				return err
+			}
+			// Install did its work whatever doctor finds, such as Full Disk Access still to give.
+			_, _ = fmt.Fprintln(a.stdout)
+			if err := a.doctor(ctx, outputTable); !errors.Is(err, errUnhealthy) {
+				return err
+			}
+			return nil
 		},
 	}
 }

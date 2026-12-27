@@ -137,6 +137,8 @@ It copies the programs to `/Library/Dashcam`, where only root can change them, a
   may be able to replace it.
 - **Who can read the log:** members of the `admin` group, without `sudo`. That includes the agents such
   a user runs. They can change nothing.
+- **Is it working?** `install` ends with the report of `dashcam doctor`, which you can run at any time,
+  without `sudo`.
 - **Its own messages** are in `/Library/Logs/Dashcam/dashcamd.log`, which starts over at 5 MiB.
 - **Remove:** `sudo dashcam uninstall` removes all of it but the recorded events.
 
@@ -164,6 +166,7 @@ go install github.com/iSerganov/dashcam/cmd/dashcam@latest
 | `dashcam verify` | Whether any stored record was edited, deleted or reordered |
 | `dashcam pause`, `dashcam resume` | [Pauses recording](#pause-recording) and starts it again |
 | `dashcam install`, `dashcam uninstall` | [Installs `dashcamd` as a service](#installation), or removes it |
+| `dashcam doctor` | Whether the service, Full Disk Access, the control socket and the store are as they should be, and how to fix what is not. Exits with status 1 when a check fails |
 
 Every command takes `--data-dir PATH` for a store somewhere other than
 `/Library/Application Support/Dashcam`, and `--help`. `install` and
@@ -520,7 +523,7 @@ The menu has:
 - pause for 15 minutes, 1 hour or until you resume, and resume, each after macOS asks you to approve;
 - the latest five sessions with their worst level. Choosing one runs `dashcam query` for it in
   Terminal, with `sudo` when you may not read the store;
-- a health check, which runs `dashcam status`, and the log folder;
+- a health check, which runs `dashcam doctor` and works when `dashcamd` does not, and the log folder;
 - start at login, which the app turns on when it first starts.
 
 The app needs no Full Disk Access, and your user must be an administrator to reach `dashcamd`.

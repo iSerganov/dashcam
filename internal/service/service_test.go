@@ -145,13 +145,17 @@ func (s *ServiceSuite) TestAnUpgradeReplacesTheFilesAndKeepsTheFlagsUnlessToldOt
 	}
 }
 
-func (s *ServiceSuite) TestInstallingFromTheInstalledFolderOnlyChangesTheFlags() {
+func (s *ServiceSuite) TestInstallingFromTheInstalledFolderChangesTheFlagsAndRepairsTheModes() {
 	s.install()
+	s.Require().NoError(os.Chmod(s.at(daemonPath), 0o775)) //nolint:gosec // the mode the install must repair
 	s.source = s.at(binDir)
 	s.Require().NoError(s.installer().Install(s.T().Context(), []string{agentsFlag}))
 	s.Equal(oldBuild, s.read(daemonPath))
 	s.Equal(oldBuild, s.read(appPath+"/"+appExe))
 	s.Contains(s.read(plistPath), agentsFlag)
+	info, err := os.Stat(s.at(daemonPath))
+	s.Require().NoError(err)
+	s.Equal(fs.FileMode(0o755), info.Mode().Perm())
 	s.True(s.mac.loaded)
 }
 
@@ -476,6 +480,9 @@ type fakeMac struct {
 	stuck            bool
 	refuseBootstraps int
 	loaded, right    bool
+	// ended says that the started dashcamd does not run, and rule is what security prints for the right.
+	ended bool
+	rule  string
 	// rebuildPolls is how often the started new build is seen running before it writes its health file.
 	rebuildPolls int
 	calls        []string
@@ -511,8 +518,11 @@ func (m *fakeMac) run(ctx context.Context, name string, args ...string) (string,
 }
 
 func (m *fakeMac) pgrep() (string, error) {
-	if !m.loaded || m.rebuildPolls == 0 {
+	if !m.loaded || m.ended {
 		return "", errExit
+	}
+	if m.rebuildPolls == 0 {
+		return "123\n", nil
 	}
 	if m.rebuildPolls--; m.rebuildPolls == 0 {
 		m.report(m.state)
@@ -528,7 +538,7 @@ func (m *fakeMac) security(args []string) (string, error) {
 	if args[1] == "remove" {
 		m.right = false
 	}
-	return "", nil
+	return m.rule, nil
 }
 
 func (m *fakeMac) launchctl(args []string) (string, error) {
@@ -544,7 +554,7 @@ func (m *fakeMac) launchctl(args []string) (string, error) {
 			m.refuseBootstraps--
 			return "Bootstrap failed: 5: Input/output error", errExit
 		}
-		m.loaded = true
+		m.loaded, m.ended = true, false
 		m.startDaemon()
 	case "asuser":
 		if slices.Contains(args, fullDiskAccess) && m.onSettings != nil {
@@ -562,6 +572,7 @@ func (m *fakeMac) startDaemon() {
 	}
 	if m.s.read(daemonPath) == brokenBuild {
 		m.s.write(logPath, brokenLog, 0o640)
+		m.ended = true
 		return
 	}
 	if m.rebuildPolls == 0 {

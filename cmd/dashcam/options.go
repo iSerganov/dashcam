@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iSerganov/dashcam/internal/service"
 	"github.com/iSerganov/dashcam/internal/store"
 )
 
@@ -37,11 +38,18 @@ type env struct {
 	retention store.Retention
 	// poll is how often --follow asks the index for new events.
 	poll time.Duration
+	// version is this dashcam's version.
+	version string
+	// serviceDir is the data folder of the installed dashcamd, and inspect looks at its install.
+	serviceDir string
+	inspect    func(ctx context.Context) service.Inspection
 }
 
 func (a *app) openReader(ctx context.Context) (*store.Reader, error) {
 	if _, err := os.Stat(store.IndexPath(a.dataDir)); errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w (looked in %s)", errNoStore, a.dataDir)
+	} else if err != nil {
+		return nil, err
 	}
 	return store.OpenReader(ctx, a.dataDir)
 }

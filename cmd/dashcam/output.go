@@ -23,6 +23,12 @@ const (
 	colModel = "MODEL"
 )
 
+// The labels that the reports of status and doctor share.
+const (
+	labelEvents  = "Events"
+	labelNetwork = "Network"
+)
+
 // levelColor is the colour of each level in a terminal: the worse the level, the redder.
 var levelColor = map[event.Level]string{
 	event.LevelCritical: termcolor.Red,

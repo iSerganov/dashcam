@@ -19,8 +19,7 @@ const stagingPattern = ".staging-*"
 type staging struct {
 	dir   string
 	files []*stagedFile
-	// daemon is the dashcamd that will run: the staged one, or the installed one when the install
-	// runs from the installed files.
+	// daemon is the staged dashcamd.
 	daemon string
 	// kept says that dir holds the only copy of the earlier install, so discard must leave it.
 	kept bool
@@ -34,7 +33,7 @@ type stagedFile struct {
 // stage copies the files to install and writes the LaunchDaemon's plist, all in a new staging
 // folder. The staging it returns with an error can be discarded.
 func (i *Installer) stage(flags []string) (*staging, error) {
-	st := &staging{daemon: i.at(daemonPath)}
+	st := &staging{}
 	if err := i.makeProgramDirs(); err != nil {
 		return st, err
 	}
@@ -75,18 +74,14 @@ func makeDir(dir string, mode fs.FileMode) error {
 	return os.Chmod(dir, mode)
 }
 
-// stageCopy stages name of the source folder for target, unless it is the installed file itself.
+// stageCopy stages name of the source folder for target. An install that runs from the installed
+// files stages them too, since a copy gets the right owner and mode.
 func (i *Installer) stageCopy(st *staging, name, target string) error {
 	src := filepath.Join(i.Source, name)
-	info, err := os.Stat(src)
-	if errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%w: %s", ErrIncomplete, src)
-	}
-	if err != nil {
+	} else if err != nil {
 		return err
-	}
-	if installed, err := os.Stat(target); err == nil && os.SameFile(info, installed) {
-		return nil
 	}
 	f := st.add(target)
 	if target == i.at(daemonPath) {

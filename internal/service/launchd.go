@@ -139,12 +139,7 @@ func (i *Installer) awaitAccess(ctx context.Context) {
 		i.say("Dashcam is not recording yet: eslogger is " + state() + "; run dashcam status in a minute")
 		return
 	}
-	i.say(`
-macOS does not let Dashcam record yet. Only you can allow it:
-  1. Open System Settings, Privacy & Security, Full Disk Access.
-  2. If dashcamd is in the list, select it and click -: that entry is for an earlier build.
-  3. Click +, press Cmd-Shift-G, enter ` + daemonPath + ` and click Open.
-  4. Check that the switch next to dashcamd is on.`)
+	i.say("\nmacOS does not let Dashcam record yet. Only you can allow it:\n" + GrantSteps)
 	if !i.Interactive {
 		return
 	}

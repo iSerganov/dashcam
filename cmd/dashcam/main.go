@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/iSerganov/dashcam/internal/control"
+	"github.com/iSerganov/dashcam/internal/service"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/termcolor"
 	"github.com/iSerganov/dashcam/internal/version"
@@ -41,7 +42,7 @@ func newRootCmd(e env) *cobra.Command {
 	root := &cobra.Command{
 		Use:          "dashcam",
 		Short:        "Query what AI coding agents did on this Mac",
-		Version:      version.String(),
+		Version:      e.version,
 		SilenceUsage: true,
 	}
 	root.SetOut(e.stdout)
@@ -49,7 +50,7 @@ func newRootCmd(e env) *cobra.Command {
 	root.PersistentFlags().StringVar(&a.dataDir, "data-dir", store.DefaultDataDir, "folder holding the events and the index")
 	root.PersistentFlags().StringVar(&a.socket, "socket", control.Path, "dashcamd's control socket, for pause and resume")
 	root.AddCommand(newVerifyCmd(a), newSessionsCmd(a), newQueryCmd(a), newExplainCmd(a), newStatusCmd(a), newTailCmd(a),
-		newPauseCmd(a), newResumeCmd(a), newInstallCmd(a), newUninstallCmd(a))
+		newPauseCmd(a), newResumeCmd(a), newInstallCmd(a), newUninstallCmd(a), newDoctorCmd(a))
 	return root
 }
 
@@ -59,14 +60,17 @@ func processEnv() env {
 		home = ""
 	}
 	return env{
-		stdout:    os.Stdout,
-		stderr:    os.Stderr,
-		now:       time.Now,
-		loc:       time.Local, //nolint:gosmopolitan // tables show times in the viewer's own zone on purpose
-		home:      home,
-		color:     termcolor.Enabled(termcolor.IsTerminal(os.Stdout), os.Getenv),
-		batch:     2000,
-		retention: store.DefaultRetention,
-		poll:      time.Second,
+		stdout:     os.Stdout,
+		stderr:     os.Stderr,
+		now:        time.Now,
+		loc:        time.Local, //nolint:gosmopolitan // tables show times in the viewer's own zone on purpose
+		home:       home,
+		color:      termcolor.Enabled(termcolor.IsTerminal(os.Stdout), os.Getenv),
+		batch:      2000,
+		retention:  store.DefaultRetention,
+		poll:       time.Second,
+		version:    version.String(),
+		serviceDir: store.DefaultDataDir,
+		inspect:    (&service.Installer{Root: "/", Run: runCommand}).Inspect,
 	}
 }

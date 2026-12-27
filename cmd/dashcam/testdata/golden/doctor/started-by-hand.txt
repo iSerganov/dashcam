@@ -1,0 +1,10 @@
+ok    dashcamd          it reports every few seconds
+warn  Version           dashcamd is v0.0.9, and this dashcam is v0.1.0
+                        use a dashcam and a dashcamd of the same build
+fail  Full Disk Access  macOS does not let dashcamd read events, so nothing is recorded
+                        in System Settings, Privacy & Security, Full Disk Access, allow the app that starts dashcamd, such as Terminal
+ok    Network           connections are recorded
+fail  Control socket    the dashcamd that answers records into /tmp/other
+                        give the socket of this folder's dashcamd with --socket
+warn  Store             history starts 2026-11-25: the 2.5 GiB size cap removed older events (retention is 14 days)
+                        to keep more, start dashcamd with a larger --retention-size

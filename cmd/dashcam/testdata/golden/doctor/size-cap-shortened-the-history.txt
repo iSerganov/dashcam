@@ -1,0 +1,12 @@
+ok    Installed files   only root can change them
+ok    Service           launchd runs dashcamd
+ok    Pause approval    macOS asks an administrator
+ok    dashcamd          it reports every few seconds
+ok    Version           v0.1.0
+ok    Full Disk Access  dashcamd has it
+ok    Events            eslogger sends them, and none were lost lately
+ok    Network           connections are recorded
+ok    Control socket    dashcamd answers
+warn  Store             history starts 2026-11-25: the 2.5 GiB size cap removed older events (retention is 14 days)
+                        to keep more, run: sudo dashcam install -- --retention-size SIZE
+                        add the other flags dashcamd has now, since these replace them all: they are in /Library/LaunchDaemons/com.github.iserganov.dashcamd.plist

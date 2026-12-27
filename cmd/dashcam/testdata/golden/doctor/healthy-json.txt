@@ -1,0 +1,55 @@
+{
+  "healthy": true,
+  "checks": [
+    {
+      "name": "Installed files",
+      "verdict": "ok",
+      "detail": "only root can change them"
+    },
+    {
+      "name": "Service",
+      "verdict": "ok",
+      "detail": "launchd runs dashcamd"
+    },
+    {
+      "name": "Pause approval",
+      "verdict": "ok",
+      "detail": "macOS asks an administrator"
+    },
+    {
+      "name": "dashcamd",
+      "verdict": "ok",
+      "detail": "it reports every few seconds"
+    },
+    {
+      "name": "Version",
+      "verdict": "ok",
+      "detail": "v0.1.0"
+    },
+    {
+      "name": "Full Disk Access",
+      "verdict": "ok",
+      "detail": "dashcamd has it"
+    },
+    {
+      "name": "Events",
+      "verdict": "ok",
+      "detail": "eslogger sends them, and none were lost lately"
+    },
+    {
+      "name": "Network",
+      "verdict": "ok",
+      "detail": "connections are recorded"
+    },
+    {
+      "name": "Control socket",
+      "verdict": "ok",
+      "detail": "dashcamd answers"
+    },
+    {
+      "name": "Store",
+      "verdict": "ok",
+      "detail": "it can be read; dashcam verify checks that nobody changed it"
+    }
+  ]
+}
