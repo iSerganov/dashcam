@@ -33,6 +33,12 @@ const (
 	logPath    = logDir + "/dashcamd.log"
 )
 
+// Paths returns the files and folders that Install puts on the Mac and Uninstall removes. The store
+// is not one of them.
+func Paths() []string {
+	return []string{plistPath, pathsPath, appPath, logDir, programDir}
+}
+
 const (
 	minMacOS = 26
 
@@ -133,7 +139,7 @@ func (i *Installer) Uninstall(ctx context.Context) error {
 		return err
 	}
 	i.quitApp(ctx)
-	for _, p := range []string{plistPath, pathsPath, appPath, logDir, programDir} {
+	for _, p := range Paths() {
 		if err := os.RemoveAll(i.at(p)); err != nil {
 			return err
 		}

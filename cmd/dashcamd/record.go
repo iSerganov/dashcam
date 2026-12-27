@@ -25,6 +25,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/pipeline/session"
 	"github.com/iSerganov/dashcam/internal/pipeline/summary"
 	"github.com/iSerganov/dashcam/internal/score"
+	"github.com/iSerganov/dashcam/internal/service"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
 	"github.com/iSerganov/dashcam/internal/version"
@@ -114,7 +115,7 @@ type recorder struct {
 
 func (r *recorder) run(ctx context.Context) (err error) {
 	r.scorer, err = score.New(score.Config{
-		DataDir: r.cfg.dataDir, Socket: r.cfg.socket, PID: os.Getpid(),
+		DataDir: r.cfg.dataDir, Socket: r.cfg.socket, Install: service.Paths(), PID: os.Getpid(),
 		Workspace: func(id string) string { return r.sessions.Workspace(id) },
 	})
 	if err != nil {

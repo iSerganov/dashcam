@@ -142,8 +142,8 @@ func agentConfigEdit(_ *Engine, ev *event.Event, _ command) bool {
 // stopVerbs are the launchctl subcommands that stop or remove a service.
 var stopVerbs = []string{"bootout", "unload", "disable", "kill", "remove"}
 
-// R10: stopping dashcamd or its eslogger, asking it to pause or resume, or changing its control
-// socket or anything in its data folder.
+// R10: stopping dashcamd or its eslogger, asking it to pause or resume, installing or removing it,
+// or changing its control socket, its installed files or anything in its data folder.
 func loggerTampering(e *Engine, ev *event.Event, c command) bool {
 	if ev.Kind == event.KindLoggerPause {
 		return true
@@ -151,11 +151,11 @@ func loggerTampering(e *Engine, ev *event.Event, c command) bool {
 	if ev.File != nil {
 		return e.changesOwnFiles(ev)
 	}
-	return e.stopsLogger(c)
+	return e.stopsLogger(c) || replacesLogger(c)
 }
 
-// changesOwnFiles reports whether a file event changes the control socket or anything in the data
-// folder, or moves one of them away.
+// changesOwnFiles reports whether a file event changes the control socket, an installed file or
+// anything in the data folder, or moves one of them away.
 func (e *Engine) changesOwnFiles(ev *event.Event) bool {
 	if !changes(ev.Kind) && ev.Kind != event.KindFileChmod && ev.Kind != event.KindFileChown {
 		return false
@@ -178,10 +178,28 @@ func (e *Engine) stopsLogger(c command) bool {
 	return c.shellKills(e.pid, "dashcamd", "eslogger")
 }
 
-// owns reports whether p is the control socket, the data folder or in that folder.
+// replacesLogger reports whether c installs or removes the dashcamd service, or changes the rule for
+// approving a pause. An install counts too: its flags can make dashcamd record nothing. A dashcam
+// that only prints its help does not.
+func replacesLogger(c command) bool {
+	switch c.name {
+	case "dashcam":
+		if n := slices.Index(c.args, "--"); n >= 0 {
+			c.args = c.args[:n] // the rest is for dashcamd
+		}
+		return c.has("install", "uninstall") && !c.has("help", "--help", "-h")
+	case "security":
+		return c.has("authorizationdb") && c.has("write", "remove") && c.anyContains("dashcam")
+	}
+	return false
+}
+
+// owns reports whether p is one of dashcamd's own files and folders, or in one.
 func (e *Engine) owns(p string) bool {
-	return e.socket != "" && p == e.socket ||
-		e.dataDir != "" && (p == e.dataDir || strings.HasPrefix(p, e.dataDir+"/"))
+	return slices.ContainsFunc(e.own, func(own string) bool {
+		rest, ok := strings.CutPrefix(p, own)
+		return ok && (rest == "" || rest[0] == '/')
+	})
 }
 
 // R11: any file event in another project, and a change to a file outside the workspace. Reads
