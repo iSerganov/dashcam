@@ -290,6 +290,9 @@ When recording was [paused](#pause-recording) during a session, a line under it 
 `not recorded 02:14–02:29`. In JSON it is `not_recorded`, a list of `from` and `to`, without `to`
 while the pause lasts.
 
+When `dashcamd` stops, its open sessions end with it: the next `dashcamd` stores their end, and starts
+a new session for each agent still running.
+
 ### Query events
 
 `dashcam query` lists the events that match its filters, newest first:
