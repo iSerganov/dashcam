@@ -234,6 +234,12 @@ Builds make most of the events, so some INFO events are only counted in that rec
   `go link`
 - reads of system libraries, and of the files of Go, Xcode and its command line tools
 
+A process also stores at most 200 INFO reads, opens, forks and exits a minute, and at most 200 INFO
+changes to temporary files (creates, writes, deletes, renames, mode and owner changes). The record
+counts the rest as `capped`. Temporary files are those in `/tmp`, `/var/tmp`, `/var/folders`,
+`~/Library/Caches`, `~/.cache`, `~/.npm` and `~/go/pkg/mod`, unless they are in the workspace. A file
+moved between a temporary folder and any other is always stored.
+
 An event scored LOW or higher is always stored. So is one about a secret, an agent's config or a
 persistence item, whatever its folder.
 

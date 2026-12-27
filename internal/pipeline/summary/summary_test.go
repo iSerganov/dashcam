@@ -71,6 +71,19 @@ func (s *SummarySuite) TestAdmitStoresUpToTheCapPerMinuteThenCountsTheRest() {
 	s.Zero(due[0].Reads, "Admit and Noise do not count reads; Read does")
 }
 
+func (s *SummarySuite) TestAdmitTempHasALimitApartFromAdmit() {
+	tr := New()
+	s.True(tr.Admit(by(1, 1), 1))
+	s.False(tr.Admit(by(1, 2), 1))
+
+	s.True(tr.AdmitTemp(by(1, 3), 1), "the limit Admit reached does not apply")
+	s.False(tr.AdmitTemp(by(1, 4), 1))
+
+	due := tr.Flush()
+	s.Require().Len(due, 1)
+	s.Equal(2, due[0].Capped)
+}
+
 func (s *SummarySuite) TestFlushWritesTheMinuteThatHasNotEnded() {
 	tr := New()
 	tr.Directory(by(1, 3))

@@ -24,8 +24,8 @@ type counts struct {
 	process                                               string
 	reads, merged, directories, netDropped, noise, capped int
 	listings, buildFiles                                  int
-	// stored counts the INFO events Admit let through.
-	stored int
+	// stored counts the INFO events Admit let through, and storedTemp those of AdmitTemp.
+	stored, storedTemp int
 }
 
 // Tracker counts the quiet file reads of each process in the minute they happen. It is not safe
@@ -78,11 +78,22 @@ func (t *Tracker) BuildFile(ev *event.Event) {
 // minute. It counts ev as stored when it may be, and as capped when it may not.
 func (t *Tracker) Admit(ev *event.Event, limit int) bool {
 	c := t.of(ev)
-	if c.stored >= limit {
+	return c.admit(&c.stored, limit)
+}
+
+// AdmitTemp is Admit for a change to a temporary file. It has a limit of its own, so a process
+// that read many files still has its first changes stored.
+func (t *Tracker) AdmitTemp(ev *event.Event, limit int) bool {
+	c := t.of(ev)
+	return c.admit(&c.storedTemp, limit)
+}
+
+func (c *counts) admit(stored *int, limit int) bool {
+	if *stored >= limit {
 		c.capped++
 		return false
 	}
-	c.stored++
+	*stored++
 	return true
 }
 

@@ -360,13 +360,16 @@ func (r *recorder) countFolder(ev *event.Event) {
 }
 
 // joinWrite holds ev for the other writes of its open file, or, when ev is the close, returns the
-// events ready to store. No file is read while recording is paused, so none is hashed.
+// events ready to store: none when the write is past the cap, which leaves it unhashed too. No file is read while recording is paused, so none is hashed.
 func (r *recorder) joinWrite(rec *eslogger.Record, ev *event.Event) []*event.Event {
 	if !rec.FromClose {
 		r.writes.Add(ev, rec.Start)
 		return nil
 	}
 	closed := r.writes.Close(ev, rec.Start)
+	if quiet(closed) && !r.storable(ev) {
+		return nil
+	}
 	if r.paused.Load() != nil {
 		return r.pending.skip(closed, event.HashPaused)
 	}
@@ -384,8 +387,8 @@ func (r *recorder) follow(rec *eslogger.Record, ev *event.Event) []*event.Event 
 	return nil
 }
 
-// maxInfoPerMinute is the most INFO events a process stores in a minute; the rest are counted in
-// the minute's summary. It is a placeholder, to be tuned from a measured agent session.
+// maxInfoPerMinute is the most INFO events of the cappable kinds a process stores in a minute, and,
+// counted apart, the most changes to temporary files. The rest are counted in the minute's summary. It is a placeholder, to be tuned from a measured agent session.
 const maxInfoPerMinute = 200
 
 // countOnly returns the summary count for ev when ev is counted and not stored, or nil when it is
@@ -421,14 +424,32 @@ func (r *recorder) countEvent(rec *eslogger.Record, ev *event.Event, count func(
 // the minute is counted in the summary instead. A repeat that the merger folds is storable
 // without using the cap, since it adds no event.
 func (r *recorder) storable(ev *event.Event) bool {
+	if r.changesTemp(ev) {
+		return r.summaries.AdmitTemp(ev, maxInfoPerMinute)
+	}
 	if !cappable(ev) {
 		return true
 	}
 	return r.merger.Joins(ev) || r.summaries.Admit(ev, maxInfoPerMinute)
 }
 
-// cappableKinds are the kinds a cap may leave out. Writes, creates, deletes, renames, mode and
-// owner changes and execs are stored, unless countOnly leaves them out.
+// changesTemp reports whether ev is a quiet change to a temporary file, which the cap may leave out.
+// A rename is one only when both of its paths are temporary, so a file moved in or out is stored.
+func (r *recorder) changesTemp(ev *event.Event) bool {
+	if ev.File == nil || !changeKinds[ev.Kind] || ev.File.Class != event.PathTemp || !quiet(ev) {
+		return false
+	}
+	return ev.File.OldPath == "" ||
+		r.classes.Classify(ev.File.OldPath, r.sessions.Workspace(ev.Session.ID)) == event.PathTemp
+}
+
+// changeKinds are the kinds that change a file. The cap leaves them out only for temporary files.
+var changeKinds = map[event.Kind]bool{
+	event.KindFileCreate: true, event.KindFileWrite: true, event.KindFileDelete: true,
+	event.KindFileRename: true, event.KindFileChmod: true, event.KindFileChown: true,
+}
+
+// cappableKinds are the kinds a cap may leave out for any file. Execs are always stored.
 var cappableKinds = map[event.Kind]bool{
 	event.KindFileRead: true, event.KindFileOpen: true, event.KindProcFork: true, event.KindProcExit: true,
 }
