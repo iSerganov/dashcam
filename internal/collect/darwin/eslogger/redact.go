@@ -2,6 +2,7 @@ package eslogger
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -19,12 +20,48 @@ const (
 	value = `[^\s\x00'"]+`
 )
 
-// redactRules run in order over the joined arguments. Each keeps the text that names the
-// secret and replaces the secret itself.
-var redactRules = []struct {
+// Pieces of a command inside the command string of "sh -c". A word may hold quoted parts, and
+// a shell operator such as && ends the command.
+const (
+	shellGap  = `(?:[ \t]|\\\n)+`
+	shellWord = `(?:'[^'\x00]*'|"(?:\\[^\x00]|[^"\\\x00])*"|\\[^\n\x00]|[^\s\x00'"\\;|&])+`
+)
+
+type redactRule struct {
 	re   *regexp.Regexp
 	repl string
-}{
+}
+
+// securityPasswords are the subcommands of macOS's security that take a password in an argument,
+// each with the flag before it. The same letter means something else in other subcommands: -w
+// makes find-generic-password print the password, and -p gives add-internet-password a path.
+var securityPasswords = []struct{ subcommand, flag string }{
+	{`add-(?:generic|internet)-password`, `-[AU]*[wX]`},
+	{`(?:add-generic-password|unlock-keychain|create-keychain|create-filevaultmaster-keychain|set-keychain-password)`, `-p`},
+	{`set-keychain-password`, `-o`},
+	{`set-(?:key|generic-password|internet-password)-partition-list`, `-k`},
+	{`(?:import|export)`, `-P`},
+}
+
+// securityRules returns two rules for each of securityPasswords: one for security's own
+// arguments, where a password is a whole argument, and one for security inside "sh -c".
+func securityRules() []redactRule {
+	rules := make([]redactRule, 0, 2*len(securityPasswords))
+	for _, p := range securityPasswords {
+		inArgs := `(security\x00` + p.subcommand + `(?:\x00[^\x00]*)*?\x00` + p.flag + `\x00?)[^\x00]+`
+		inShell := `(security` + shellGap + p.subcommand + `(?:` + shellGap + shellWord + `)*?` +
+			shellGap + p.flag + `(?:` + shellGap + `)?)` + shellWord
+		rules = append(rules,
+			redactRule{regexp.MustCompile(inArgs), "${1}" + redacted},
+			redactRule{regexp.MustCompile(inShell), "${1}" + redacted},
+		)
+	}
+	return rules
+}
+
+// redactRules run in order over the joined arguments. Each keeps the text that names the
+// secret and replaces the secret itself.
+var redactRules = slices.Concat(securityRules(), []redactRule{
 	// --password x and --password=x, and the same for --token, --secret and --api-key.
 	{regexp.MustCompile(`(?i)(--(?:password|token|secret|api-key)(?:=|` + gap + `)['"]?)` + value), "${1}" + redacted},
 	// mysql -psecret. Only the attached form is a password: "mysql -p name" prompts for one.
@@ -47,7 +84,7 @@ var redactRules = []struct {
 	},
 	// A PEM private key, up to its END line or the end of the argument.
 	{regexp.MustCompile(`-----BEGIN[^\x00]*?-----END[^\x00-]*-----|-----BEGIN[^\x00]*`), redacted},
-}
+})
 
 // redactArgs returns args with the secrets in them replaced by <redacted>. It returns args
 // itself when nothing matched.
