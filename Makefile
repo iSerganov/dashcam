@@ -185,9 +185,13 @@ test.ebpf: generate.ebpf
 lint.ebpf: generate.ebpf
 	$(EBPF_ENV) $(GOLANGCI_LINT) run --build-tags ebpf ./spikes/ebpf/
 
-.PHONY: spike.ebpf
-spike.ebpf: build.ebpf
+.PHONY: spike.ebpf spike.ebpf.hooks spike.ebpf.check
+spike.ebpf: spike.ebpf.hooks spike.ebpf.check
+
+spike.ebpf.hooks: build.ebpf
 	$(EBPF_RUN) /spike/spike-ebpf hooks
+
+spike.ebpf.check: build.ebpf
 	$(EBPF_RUN) /spike/spike-ebpf check
 
 .PHONY: spike.ebpf.load

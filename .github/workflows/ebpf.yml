@@ -45,10 +45,11 @@ jobs:
       - run: make spike.ebpf
       - run: make spike.ebpf.load
       # Lockdown can only be raised until the next boot, and the runner is thrown away after the job.
-      # What still works in each mode is a result, not a condition for merging.
+      # What still works in each mode is a result, not a condition for merging. With -k, the checks
+      # run even when a hook failed.
       - name: Run under lockdown, integrity
         continue-on-error: true
-        run: echo integrity | sudo tee /sys/kernel/security/lockdown && make spike.ebpf
+        run: echo integrity | sudo tee /sys/kernel/security/lockdown && make -k spike.ebpf
       - name: Run under lockdown, confidentiality
         continue-on-error: true
-        run: echo confidentiality | sudo tee /sys/kernel/security/lockdown && make spike.ebpf
+        run: echo confidentiality | sudo tee /sys/kernel/security/lockdown && make -k spike.ebpf

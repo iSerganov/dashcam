@@ -283,8 +283,10 @@ func loadBadModule(_ context.Context, _ string) error {
 	return refused(unix.InitModule(make([]byte, 4096), ""))
 }
 
+// refused accepts the errors for a file that is no module, and for one that a locked down kernel
+// refuses because it is not signed.
 func refused(err error) error {
-	if errors.Is(err, unix.ENOEXEC) {
+	if errors.Is(err, unix.ENOEXEC) || errors.Is(err, unix.EPERM) {
 		return nil
 	}
 	return fmt.Errorf("the kernel did not refuse a bad module as expected: %w", err)
