@@ -223,13 +223,21 @@ minute while the session changes, and a last one when the agent exits or `dashca
 To keep the log from filling with noise, `dashcamd` does not store the open of a folder as a read,
 and merges the reads of one file by one process that come within a second of each other into the
 first one, with a `count`, which `query` shows as `×3` after the path. For every process and
-minute in which it left reads out, it writes a `summary` record that says how many reads there
+minute in which it left something out, it writes a `summary` record that says how many reads there
 were, how many were merged and how many folders were opened. An event that reaches `dashcamd`
 more than two seconds late can add a second record for the same minute. The records are in the
 hash chain, and `dashcam verify` checks them, but no query shows them yet.
 
-A folder open leaves no event, only a count, so a rule cannot tell which folder a process
-listed.
+Builds make most of the events, so some INFO events are only counted in that record too:
+- folder listings
+- every event in Go's and golangci-lint's caches, and in the temporary folders of `go build` and
+  `go link`
+- reads of system libraries, and of the files of Go, Xcode and its command line tools
+
+An event scored LOW or higher is always stored. So is one about a secret, an agent's config or a
+persistence item, whatever its folder.
+
+A folder open leaves no event, only a count, so a rule cannot tell which folder a process opened.
 
 The writes of one open file are one `file.write`, with the file's size before them, when known,
 and its stat after. When the file is closed, `dashcamd` stores its SHA-256 and whether it carries

@@ -95,7 +95,10 @@ func (s *EndToEndSuite) TestEveryAgentTreeEventIsStoredWithItsKindAndNothingElse
 		_, inTree := st.owner[ev.Proc.PID]
 		s.True(inTree, "event %s comes from pid %d, outside every tree", ev.ID, ev.Proc.PID)
 	}
-	s.Equal(count(wantKinds), observed, "every event of the trees is stored, merged repeats counted")
+	directories, listings := s.leftOut(r)
+	s.Positive(listings, "the fixtures hold listings that no rule scores")
+	observed[event.KindFileReaddir] += listings
+	s.Equal(count(wantKinds), observed, "every event of the trees is stored, merged repeats and listings counted")
 	// Every recorded close is of a file that was not modified, which dashcamd skips by design.
 	s.Equal(wantTypes, fixtureTypes(s, st))
 	s.False(wantTypes["close"])
@@ -107,7 +110,8 @@ func (s *EndToEndSuite) TestEveryAgentTreeEventIsStoredWithItsKindAndNothingElse
 	s.Len(s.query(r), len(events))
 
 	s.checkSessions(st, events)
-	s.checkFolderOpensAreCounted(r, s.keptEvents(st.tree)-len(wantKinds))
+	s.Positive(directories, "the fixtures hold folder opens")
+	s.Equal(s.keptEvents(st.tree)-len(wantKinds), directories)
 	s.checkCLIShowsThreeSessions(r)
 	for _, args := range [][]string{
 		{"query"}, {"query", "--group-by", "agent"}, {"explain", events[0].ID}, {"verify"}, {"status"},
@@ -116,12 +120,11 @@ func (s *EndToEndSuite) TestEveryAgentTreeEventIsStoredWithItsKindAndNothingElse
 	}
 }
 
-// checkFolderOpensAreCounted adds up the summary records in the store's segments, which no
-// command shows, and wants them to hold every folder open the trees made.
-func (s *EndToEndSuite) checkFolderOpensAreCounted(r *run, want int) {
+// leftOut adds up the folder opens and listings in the store's summary records, which no command
+// shows.
+func (s *EndToEndSuite) leftOut(r *run) (directories, listings int) {
 	files, err := filepath.Glob(filepath.Join(store.EventsDir(r.data), "*.ndjson"))
 	s.Require().NoError(err)
-	got := 0
 	for _, file := range files {
 		data, err := os.ReadFile(file) //nolint:gosec // the test's own temp folder
 		s.Require().NoError(err)
@@ -129,12 +132,12 @@ func (s *EndToEndSuite) checkFolderOpensAreCounted(r *run, want int) {
 			var rec event.SummaryRecord
 			if bytes.HasPrefix(line, []byte(`{"record_type":"summary"`)) {
 				s.Require().NoError(json.Unmarshal(line, &rec))
-				got += rec.Directories
+				directories += rec.Directories
+				listings += rec.Listings
 			}
 		}
 	}
-	s.Positive(want, "the fixtures hold folder opens")
-	s.Equal(want, got)
+	return directories, listings
 }
 
 // checkCLIShowsThreeSessions wants dashcam sessions and query --group-by session to show one row
