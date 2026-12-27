@@ -130,6 +130,18 @@ bench.rebuild:
 bench.verify:
 	$(GO) test -run '^$$' -bench BenchmarkVerifyMillionEvents -benchtime 3x -timeout 30m ./cmd/dashcam/
 
+# Runs five incident replays under a real, temporary dashcamd (gate1/README.md). It asks for sudo.
+.PHONY: gate1
+gate1: bin
+	./gate1/replays.sh
+
+DURATION ?= 600
+
+# Measures the installed recorder's CPU use for DURATION seconds, while an agent works.
+.PHONY: gate1.cpu
+gate1.cpu: bin
+	./gate1/cpu.sh $(DURATION)
+
 .PHONY: spike.eslogger
 spike.eslogger:
 	$(GO) build -o bin/spike-eslogger ./spikes/eslogger
