@@ -246,6 +246,18 @@ func (ix *Index) Sessions(ctx context.Context, f SessionFilter) ([]event.Session
 	return out, nil
 }
 
+// FirstOpenSession returns the first segment that holds the last record of a session with no end, or
+// "" when every session ended.
+func (ix *Index) FirstOpenSession(ctx context.Context) (string, error) {
+	var name sql.NullString
+	err := ix.db.QueryRowContext(ctx, `SELECT min(segments.name) FROM sessions
+		JOIN segments ON segments.id = sessions.segment WHERE sessions.ended_at IS NULL`).Scan(&name)
+	if err != nil {
+		return "", fmt.Errorf("find open sessions: %w", err)
+	}
+	return name.String, nil
+}
+
 func scanSession(rows *sql.Rows) (event.SessionRecord, error) {
 	var rec event.SessionRecord
 	var version, vendor, models, workspace, counts, net sql.NullString

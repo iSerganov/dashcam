@@ -126,6 +126,9 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	if err := r.endOpenPause(ctx, w); err != nil {
 		return err
 	}
+	if err := r.endOpenSessions(ctx, w); err != nil {
+		return err
+	}
 	r.started = r.now()
 	r.health(ctx, false)
 	defer r.startControl(ctx)()

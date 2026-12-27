@@ -40,6 +40,8 @@ type column struct {
 type cell struct {
 	text  string
 	color string
+	// note is true for a line under a row, which runs past its column without widening it.
+	note bool
 }
 
 // A table lines its columns up by the text people see: padding is counted in runes and added
@@ -75,7 +77,9 @@ func (t *tableStream) write(rows [][]cell) error {
 	}
 	for _, row := range rows {
 		for i, c := range row {
-			t.widths[i] = max(t.widths[i], utf8.RuneCountInString(c.text))
+			if !c.note {
+				t.widths[i] = max(t.widths[i], utf8.RuneCountInString(c.text))
+			}
 		}
 	}
 	var b strings.Builder
@@ -90,7 +94,7 @@ func (t *tableStream) write(rows [][]cell) error {
 func (t *tableStream) writeRow(b *strings.Builder, row []cell) {
 	parts := make([]string, len(row))
 	for i, c := range row {
-		pad := strings.Repeat(" ", t.widths[i]-utf8.RuneCountInString(c.text))
+		pad := strings.Repeat(" ", max(0, t.widths[i]-utf8.RuneCountInString(c.text)))
 		text := termcolor.Paint(c.text, c.color, t.color)
 		if t.cols[i].right {
 			parts[i] = pad + text

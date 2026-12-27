@@ -70,6 +70,38 @@ func (s *RebuildSuite) TestOpenWriterReadsOnlyTheRecordsAfterEachChainsHead() {
 	s.Empty(s.snapshot().sessions, "the session records before the main chain's head are not read again")
 }
 
+func (s *RebuildSuite) TestOpenSessionsReadsTheLastFullRecordOfEachSessionWithNoEnd() {
+	start := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
+	session := func(id string, started time.Duration, processes int, ended time.Time) *event.SessionRecord {
+		return &event.SessionRecord{RecordType: event.RecordTypeSession, ID: id, Started: start.Add(started), Ended: ended, Processes: processes}
+	}
+	w, err := OpenWriter(s.T().Context(), s.dir, s.now)
+	s.Require().NoError(err)
+	defer func() { s.Require().NoError(w.Close()) }()
+	// Each hour goes to a segment of its own, and every segment but the last is compressed.
+	for hour, recs := range [][]chain.Record{
+		{session("s_ended", 0, 1, start.Add(time.Minute))},
+		{session("s_late", time.Hour, 2, time.Time{}), session("s_ends_later", 0, 1, time.Time{})},
+		{session("s_early", time.Minute, 3, time.Time{}), session("s_late", time.Hour, 4, time.Time{})},
+		{session("s_ends_later", 0, 1, start.Add(3*time.Hour))},
+	} {
+		s.clock = start.Add(time.Duration(hour) * time.Hour)
+		s.Require().NoError(w.Append(s.T().Context(), recs...))
+	}
+
+	open, err := w.OpenSessions(s.T().Context())
+
+	s.Require().NoError(err)
+	got := map[string]int{}
+	ids := make([]string, 0, len(open))
+	for _, rec := range open {
+		ids = append(ids, rec.ID)
+		got[rec.ID] = rec.Processes
+	}
+	s.Equal([]string{"s_early", "s_late"}, ids, "the earliest started first")
+	s.Equal(map[string]int{"s_early": 3, "s_late": 4}, got, "with a field the index does not keep")
+}
+
 func (s *RebuildSuite) TestAppendRefusesARecordThatIsNotAnEventOrASessionBeforeWritingAnything() {
 	cases := []struct {
 		name string

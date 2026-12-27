@@ -42,8 +42,8 @@ func (s *RecordSuite) TestStatusOverTheControlSocketSaysWhatTheMenuShows() {
 	s.Equal(t0.Add(-10*time.Minute), st.LastEvent)
 	s.Require().Len(st.Sessions, 5)
 	s.Equal(control.Session{
-		ID: "s_0", Agent: claude, Workspace: workDir, Started: t0, Worst: event.LevelCritical,
-	}, st.Sessions[0])
+		ID: "s_0", Agent: claude, Workspace: workDir, Started: t0, Ended: t0, Worst: event.LevelCritical,
+	}, st.Sessions[0], "a session an earlier dashcamd left open ended with it")
 	for i, sess := range st.Sessions {
 		s.Equal(fmt.Sprintf("s_%d", i), sess.ID, "the latest first")
 	}

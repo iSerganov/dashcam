@@ -1,11 +1,14 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
@@ -17,9 +20,10 @@ import (
 // Writer records into the store: each batch goes to the segments of its chains first, then into
 // the index. dashcamd writes with it. It is not safe for concurrent use.
 type Writer struct {
-	chains map[string]*segment.Writer
-	ix     *index.Index
-	now    func() time.Time
+	dataDir string
+	chains  map[string]*segment.Writer
+	ix      *index.Index
+	now     func() time.Time
 	// synced is when syncChains last ran, and written the chains appended to since.
 	synced  time.Time
 	written map[string]bool
@@ -34,7 +38,7 @@ type Writer struct {
 // written after a chain's last indexed event, as when dashcamd stopped between the two writes, are
 // indexed.
 func OpenWriter(ctx context.Context, dataDir string, now func() time.Time) (*Writer, error) {
-	w := &Writer{chains: map[string]*segment.Writer{}, now: now, written: map[string]bool{}}
+	w := &Writer{dataDir: dataDir, chains: map[string]*segment.Writer{}, now: now, written: map[string]bool{}}
 	for _, c := range chains {
 		segments, err := segment.Open(chainDir(dataDir, c), now)
 		if err != nil {
@@ -75,6 +79,29 @@ func (w *Writer) Hosts(ctx context.Context, limit int) ([]string, error) {
 // OpenPause returns the pause that no record has ended, and false when there is none.
 func (w *Writer) OpenPause(ctx context.Context) (index.Pause, bool, error) {
 	return w.ix.OpenPause(ctx)
+}
+
+// OpenSessions returns the last record of each session that has no end, the earliest started first.
+// The records come from the segments, since the index keeps only some of their fields.
+func (w *Writer) OpenSessions(ctx context.Context) ([]*event.SessionRecord, error) {
+	first, err := w.ix.FirstOpenSession(ctx)
+	if err != nil || first == "" {
+		return nil, err
+	}
+	last := map[string]*event.SessionRecord{}
+	err = scanChain(w.dataDir, mainChain, segment.Location{Segment: first}, func(_ segment.Location, line []byte) error {
+		if rec, ok := decode(line).(*event.SessionRecord); ok {
+			last[rec.ID] = rec
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read open sessions: %w", err)
+	}
+	maps.DeleteFunc(last, func(_ string, rec *event.SessionRecord) bool { return !rec.Ended.IsZero() })
+	return slices.SortedFunc(maps.Values(last), func(a, b *event.SessionRecord) int {
+		return cmp.Or(a.Started.Compare(b.Started), cmp.Compare(a.ID, b.ID))
+	}), nil
 }
 
 // Close closes the index and the segments, and releases the store.
