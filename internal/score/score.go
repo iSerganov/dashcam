@@ -47,7 +47,8 @@ type Engine struct {
 	// packages are the packages each workspace ran, for R12; remembered counts them all.
 	packages   map[string]map[string]struct{}
 	remembered int
-	// lookups are the processes of security that look up one named keychain item, oldest first.
+	// lookups are the processes of security that look up or save one named keychain item, oldest
+	// first.
 	lookups []int
 	// current is the state of the session of the event being scored, nil when it is not open.
 	current *state
