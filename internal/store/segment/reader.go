@@ -9,6 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"sort"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // ErrNoRecord is returned by Reader.Read for a location that holds no complete line.
@@ -37,7 +40,7 @@ func (r *Reader) Close() error {
 
 // Read returns the lines at locs, newline excluded, in the order of locs. It reads each segment
 // once, in ascending offset order, so a page of records costs at most one pass over each segment
-// it touches. Inside a compressed segment that pass decompresses up to the last offset asked.
+// it touches. Of a compressed segment that pass decompresses only the frames that hold the records.
 func (r *Reader) Read(locs []Location) ([][]byte, error) {
 	sorted := slices.Clone(locs)
 	slices.SortFunc(sorted, func(a, b Location) int {
@@ -71,24 +74,19 @@ func (r *Reader) readSegment(locs []Location, found map[Location][]byte) error {
 		return fmt.Errorf("segment %s: %w", name, err)
 	}
 	defer func() { _ = file.Close() }()
-	stream, done, err := plainStream(file, compressed)
-	if err != nil {
-		return fmt.Errorf("segment %s: %w", name, err)
-	}
-	defer done()
-
-	lines := bufio.NewReaderSize(stream, 64<<10)
-	var pos int64
-	for _, loc := range locs {
-		if err := seek(lines, file, compressed, loc.Offset-pos); err != nil {
-			return fmt.Errorf("%w: %s offset %d", ErrNoRecord, name, loc.Offset)
+	lines := &lineReader{file: file, lines: bufio.NewReaderSize(file, 64<<10)}
+	if compressed {
+		if err := lines.decompress(); err != nil {
+			return fmt.Errorf("segment %s: %w", name, err)
 		}
-		line, err := lines.ReadBytes('\n')
+		defer lines.dec.Close()
+	}
+	for _, loc := range locs {
+		line, err := lines.at(loc.Offset)
 		if err != nil {
 			return fmt.Errorf("%w: %s offset %d", ErrNoRecord, name, loc.Offset)
 		}
-		pos = loc.Offset + int64(len(line))
-		found[loc] = line[:len(line)-1]
+		found[loc] = line
 	}
 	return nil
 }
@@ -104,16 +102,72 @@ func (r *Reader) open(name string) (*os.File, bool, error) {
 	return file, false, err
 }
 
-func seek(lines *bufio.Reader, file *os.File, compressed bool, skip int64) error {
-	// A compressed segment can only be read forward, so the bytes in between are decompressed and
-	// discarded. A plain one seeks past them, counting what the buffer already read ahead.
-	if compressed {
-		_, err := lines.Discard(int(skip))
+// lineReader reads lines of one segment at ascending offsets.
+type lineReader struct {
+	file  *os.File
+	lines *bufio.Reader
+	// pos is the offset in the plain segment that lines is at.
+	pos int64
+	// dec decompresses file, nil for a plain segment. frames are where it can start, nil when the
+	// segment has no seek table.
+	dec    *zstd.Decoder
+	frames []frame
+}
+
+// decompress makes l read a compressed segment.
+func (l *lineReader) decompress() error {
+	var err error
+	if l.frames, err = readFrames(l.file); err != nil {
 		return err
 	}
-	if _, err := file.Seek(skip-int64(lines.Buffered()), io.SeekCurrent); err != nil {
+	if l.dec, err = newDecoder(l.file); err != nil {
 		return err
 	}
-	lines.Reset(file)
+	l.lines.Reset(l.dec)
+	return nil
+}
+
+// at returns the line at offset, newline excluded.
+func (l *lineReader) at(offset int64) ([]byte, error) {
+	if err := l.seek(offset); err != nil {
+		return nil, err
+	}
+	line, err := l.lines.ReadBytes('\n')
+	if err != nil {
+		return nil, err
+	}
+	l.pos = offset + int64(len(line))
+	return line[:len(line)-1], nil
+}
+
+func (l *lineReader) seek(offset int64) error {
+	if l.dec == nil {
+		// Seeking past the bytes in between counts what the buffer already read ahead.
+		if _, err := l.file.Seek(offset-l.pos-int64(l.lines.Buffered()), io.SeekCurrent); err != nil {
+			return err
+		}
+		l.lines.Reset(l.file)
+		return nil
+	}
+	after := sort.Search(len(l.frames), func(i int) bool { return l.frames[i].plain > offset })
+	if after > 0 && l.frames[after-1].plain > l.pos {
+		if err := l.startAt(l.frames[after-1]); err != nil {
+			return err
+		}
+	}
+	// Inside a frame a compressed segment can only be read forward.
+	_, err := l.lines.Discard(int(offset - l.pos))
+	return err
+}
+
+func (l *lineReader) startAt(f frame) error {
+	if _, err := l.file.Seek(f.compressed, io.SeekStart); err != nil {
+		return err
+	}
+	if err := l.dec.Reset(l.file); err != nil {
+		return err
+	}
+	l.lines.Reset(l.dec)
+	l.pos = f.plain
 	return nil
 }
