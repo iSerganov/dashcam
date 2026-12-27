@@ -694,6 +694,9 @@ R12 remembers packages only while `dashcamd` runs.
 | Record the 9 rare events in a throwaway macOS VM | `make fixtures.eslogger.vm` |
 | Socket polling of agent process trees | `make spike.sockets` |
 | nettop byte counts for short flows | `make spike.nettop` |
+| eBPF on Linux: which hooks work, and whether events are right ([needs Docker and LLVM](spikes/ebpf/README.md)) | `make spike.ebpf` |
+| CPU use and event volume of the eBPF probes under a fixed load, or while an agent works | `make spike.ebpf.load`, `make spike.ebpf.agent` |
+| Test and lint the eBPF spike, which the targets above leave out | `make test.ebpf`, `make lint.ebpf` |
 
 To develop, you also need golangci-lint v2 (the version pinned in
 [`ci.yml`](.github/workflows/ci.yml)) and the Xcode command line tools, since the socket spike
@@ -706,6 +709,8 @@ Every pull request and every push to `master` runs these checks:
 - [`ci.yml`](.github/workflows/ci.yml) builds and tests on macOS and Linux, checks that `go.mod`
   is tidy, lints on macOS, and runs the end-to-end test on macOS. It also builds the `.pkg` and the
   Homebrew formula, and installs, upgrades and removes both on a fresh Mac.
+- [`ebpf.yml`](.github/workflows/ebpf.yml) runs only when the eBPF spike, the `Makefile` or a dependency changes. It compiles the
+  probes, then tests, lints and runs them on GitHub's Linux kernels, on amd64 and arm64.
 - [`security.yml`](.github/workflows/security.yml) runs govulncheck and a Trivy scan, and also
   runs weekly.
 - Actions are pinned to full commit SHAs, and Dependabot proposes updates every week.

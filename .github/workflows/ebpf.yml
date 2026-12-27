@@ -1,0 +1,59 @@
+name: eBPF
+
+# The eBPF spike loads its probes into the runner's own kernel. The jobs in ci.yml leave it out,
+# since its probes need clang and are not in git.
+on:
+  pull_request:
+    paths:
+      - spikes/ebpf/**
+      - .github/workflows/ebpf.yml
+      # No other job compiles the spike, so what it is built with must run this one.
+      - go.mod
+      - go.sum
+      - Makefile
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spike:
+    name: Spike (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      LLVM_BIN: /usr/lib/llvm-18/bin/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18 llvm-18
+      - run: make generate.ebpf
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          # The same version as in ci.yml.
+          version: v2.15.0
+          args: --build-tags ebpf ./spikes/ebpf/
+      - run: make test.ebpf
+      - run: make spike.ebpf
+      - run: make spike.ebpf.load
+      # Lockdown can only be raised until the next boot, and the runner is thrown away after the job.
+      # What still works in each mode is a result, not a condition for merging. With -k, the checks
+      # run even when a hook failed.
+      - name: Run under lockdown, integrity
+        continue-on-error: true
+        run: echo integrity | sudo tee /sys/kernel/security/lockdown && make -k spike.ebpf
+      - name: Run under lockdown, confidentiality
+        continue-on-error: true
+        run: echo confidentiality | sudo tee /sys/kernel/security/lockdown && make -k spike.ebpf

@@ -21,6 +21,7 @@ agent-monitoring tools, in code or docs. Refer to that category as "hook-based m
 | Store benchmark (1M events) | `make bench.store` |
 | Spikes | `make spike.sockets`, `make spike.nettop` |
 | eslogger spike and fixtures | `make spike.eslogger`, `make fixtures.eslogger` |
+| eBPF spike (Docker and LLVM; the targets above skip it) | `make spike.ebpf`, `make test.ebpf`, `make lint.ebpf` |
 
 `make test` is plain `go test -race` over every package. `make lint` is golangci-lint v2 with the
 92 linters in `.golangci.yml`; a change is not done until both pass.
