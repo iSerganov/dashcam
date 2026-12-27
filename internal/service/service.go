@@ -160,11 +160,13 @@ func (i *Installer) checkMacOS(ctx context.Context) error {
 }
 
 // checkFlags refuses the flags an installed dashcamd must not have: dashcam and the app look for
-// it at the default folder and socket, and with the others it exits instead of recording.
+// it at the default folder and socket, --eslogger and --nettop name programs that root would run at
+// every boot from where another user may replace them, and with the others it exits instead of
+// recording.
 func checkFlags(flags []string) error {
 	for _, f := range flags {
 		name, _, _ := strings.Cut(strings.TrimLeft(f, "-"), "=")
-		if strings.HasPrefix(f, "-") && slices.Contains([]string{"data-dir", "socket", "check", "help", "h"}, name) {
+		if strings.HasPrefix(f, "-") && slices.Contains([]string{"data-dir", "socket", "eslogger", "nettop", "check", "help", "h"}, name) {
 			return fmt.Errorf("%w: --%s is not for an installed dashcamd", ErrBadFlags, name)
 		}
 	}

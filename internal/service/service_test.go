@@ -176,6 +176,8 @@ func (s *ServiceSuite) TestARefusedInstallChangesNothingAndDoesNotStopTheService
 		{"flags dashcamd refuses", []string{"--bad"}, func() {}, ErrBadFlags},
 		{"another data folder", []string{"--data-dir", "/tmp/dc"}, func() {}, ErrBadFlags},
 		{"another socket", []string{"-socket=/tmp/s"}, func() {}, ErrBadFlags},
+		{"another eslogger", []string{"--eslogger", "/tmp/eslogger"}, func() {}, ErrBadFlags},
+		{"another nettop", []string{"--nettop=/tmp/nettop"}, func() {}, ErrBadFlags},
 		{"a flag that makes dashcamd exit", []string{"--help"}, func() {}, ErrBadFlags},
 		{"a link inside the app", nil, func() {
 			s.Require().NoError(os.Symlink("/etc", filepath.Join(s.source, "Dashcam.app", "link")))

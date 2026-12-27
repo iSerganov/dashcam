@@ -132,7 +132,9 @@ It copies the programs to `/Library/Dashcam`, where only root can change them, a
   can lose Full Disk Access; `install` then shows how to allow it again.
 - **`dashcamd`'s own [flags](#run-the-recorder)** go after `--`, as in
   `sudo dashcam install -- --retention-size 5GiB`. Later installs keep them; `--` alone clears them.
-  `--data-dir` and `--socket` are refused: the service always uses the default ones.
+  `--data-dir` and `--socket` are refused: the service always uses the default ones. So are
+  `--eslogger` and `--nettop`: root would run the program they name at every boot, and another user
+  may be able to replace it.
 - **Who can read the log:** members of the `admin` group, without `sudo`. That includes the agents such
   a user runs. They can change nothing.
 - **Its own messages** are in `/Library/Logs/Dashcam/dashcamd.log`, which starts over at 5 MiB.
