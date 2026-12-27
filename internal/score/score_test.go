@@ -14,9 +14,12 @@ import (
 
 const (
 	dataDir   = "/Library/Application Support/Dashcam"
-	socket    = "/opt/run/dashcamd.sock"
-	workspace = "/Users/dev/work/project"
-	dashcamd  = 4242
+	installed = "/Library/Dashcam"
+	// installedPlist is a file of the install, where installed is a folder.
+	installedPlist = "/Library/LaunchDaemons/com.github.iserganov.dashcamd.plist"
+	socket         = "/opt/run/dashcamd.sock"
+	workspace      = "/Users/dev/work/project"
+	dashcamd       = 4242
 )
 
 type ScoreSuite struct {
@@ -226,6 +229,21 @@ func (s *ScoreSuite) TestLoggerTamperingIsR10() {
 		{"a mode change of the control socket", fileEvent(event.KindFileChmod, socket, event.PathOther), true},
 		{"a rename of the control socket", renamed(socket, "/Users/dev/s", event.PathOther), true},
 		{"a delete of another socket", fileEvent(event.KindFileDelete, "/opt/run/other.sock", event.PathOther), false},
+		{"dashcam uninstall", exec("dashcam", "uninstall"), true},
+		{"dashcam install with flags for dashcamd", exec("/opt/homebrew/bin/dashcam", "install", "--", "--agents", "none"), true},
+		{"dashcam install whose flags for dashcamd ask for help", exec("dashcam", "install", "--", "--help"), true},
+		{"the help of dashcam install", exec("dashcam", "install", "--help"), false},
+		{"dashcam help uninstall", exec("dashcam", "help", "uninstall"), false},
+		{"dashcam doctor", exec("dashcam", "doctor"), false},
+		{"another program's install", exec("brew", "install", "dashcam"), false},
+		{"a new rule for approving a pause", exec("security", "authorizationdb", "write", "com.github.iserganov.dashcam.pause", "allow"), true},
+		{"a read of the rule for approving a pause", exec("security", "authorizationdb", "read", "com.github.iserganov.dashcam.pause"), false},
+		{"another right's rule", exec("security", "authorizationdb", "write", "com.example.right", "allow"), false},
+		{"a write to the installed plist", fileEvent(event.KindFileWrite, installedPlist, event.PathSystem), true},
+		{"a new file in the installed folder", fileEvent(event.KindFileCreate, installed+"/bin/dashcamd", event.PathSystem), true},
+		{"a rename of the installed folder", renamed(installed, installed+".old", event.PathSystem), true},
+		{"a read of an installed file", fileEvent(event.KindFileRead, installed+"/bin/dashcam", event.PathSystem), false},
+		{"another service's plist", fileEvent(event.KindFileWrite, "/Library/LaunchDaemons/com.example.plist", event.PathSystem), false},
 		{"a folder whose name starts like the data folder", fileEvent(event.KindFileWrite, dataDir+"Backup/x", event.PathSystem), false},
 	}
 	for _, c := range cases {
@@ -321,7 +339,7 @@ const (
 )
 
 func (s *ScoreSuite) engine() *Engine {
-	e, err := New(Config{DataDir: dataDir, Socket: socket, PID: dashcamd})
+	e, err := New(Config{DataDir: dataDir, Socket: socket, PID: dashcamd, Install: []string{installed, installedPlist}})
 	s.Require().NoError(err)
 	return e
 }

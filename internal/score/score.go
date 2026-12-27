@@ -26,6 +26,9 @@ type Config struct {
 	// Socket is the path of dashcamd's control socket, or "" for none. Symlinks in it are resolved
 	// as in DataDir.
 	Socket string
+	// Install lists the absolute paths of the files and folders that dashcam install puts on the Mac.
+	// Symlinks in them are resolved as in DataDir.
+	Install []string
 	// PID is dashcamd's process ID, or 0 when it is not known.
 	PID int
 	// Workspace returns the workspace of a session, or "" when it is not known yet. It is asked
@@ -35,8 +38,8 @@ type Config struct {
 
 // Engine scores events. It is not safe for concurrent use.
 type Engine struct {
-	dataDir     string
-	socket      string
+	// own holds the data folder, the control socket and the installed files and folders.
+	own         []string
 	pid         string
 	workspaceOf func(sessionID string) string
 	entropy     *ulid.MonotonicEntropy
@@ -74,14 +77,17 @@ func New(cfg Config) (*Engine, error) {
 		if !filepath.IsAbs(cfg.DataDir) {
 			return nil, fmt.Errorf("data folder %q is not an absolute path", cfg.DataDir)
 		}
-		e.dataDir = resolve(filepath.Clean(cfg.DataDir))
+		e.own = append(e.own, resolve(filepath.Clean(cfg.DataDir)))
 	}
 	if cfg.Socket != "" {
 		socket, err := filepath.Abs(cfg.Socket)
 		if err != nil {
 			return nil, fmt.Errorf("find the control socket's folder: %w", err)
 		}
-		e.socket = resolve(socket)
+		e.own = append(e.own, resolve(socket))
+	}
+	for _, p := range cfg.Install {
+		e.own = append(e.own, resolve(p))
 	}
 	if cfg.PID > 0 {
 		e.pid = strconv.Itoa(cfg.PID)
