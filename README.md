@@ -36,6 +36,7 @@ TIME      ID        LEVEL     SCORE  KIND       WHAT                            
     - [Count events](#count-events)
     - [Explain an event](#explain-an-event)
     - [Check the store](#check-the-store)
+    - [Pause recording](#pause-recording)
     - [Output for scripts](#output-for-scripts)
   - [Severity levels](#severity-levels)
   - [Where your data lives](#where-your-data-lives)
@@ -68,7 +69,7 @@ Everything stays on your Mac.
 | Part | State |
 |---|---|
 | Event store: hash-chained log, SQLite index, retention | Done |
-| `dashcam` CLI: `sessions`, `query`, `explain`, `status`, `verify` | Done |
+| `dashcam` CLI: `sessions`, `query`, `explain`, `status`, `verify`, `pause`, `resume` | Done |
 | `dashcamd` recording through `eslogger` | Done; 9 rare events still to check against real recordings |
 | Agent process trees, by command name | Done |
 | Agent detection by signature, sessions, lineage, models | Done in `dashcamd` |
@@ -130,10 +131,11 @@ go install github.com/iSerganov/dashcam/cmd/dashcam@latest
 | `dashcam explain <id>` | Why an event got its score |
 | `dashcam status` | Whether `dashcamd` is recording, what the store holds, and whether the size cap shortened the history |
 | `dashcam verify` | Whether any stored record was edited, deleted or reordered |
+| `dashcam pause`, `dashcam resume` | [Pauses recording](#pause-recording) and starts it again |
 
 Every command takes `--data-dir PATH` for a store somewhere other than
-`/Library/Application Support/Dashcam`, and `--help`. All but `verify` take `--output table`,
-`json` or `ndjson`.
+`/Library/Application Support/Dashcam`, and `--help`. All but `verify`, `pause` and `resume` take
+`--output table`, `json` or `ndjson`.
 
 If there is no store yet, `dashcam` says `no store yet: is dashcamd running?` and exits with
 status 1.
@@ -284,6 +286,10 @@ received, or `-` when it used no network.
 It lists the latest 20 sessions started in the last 24 hours, latest first. Use `--since 7d`,
 `--agent claude-code`, or `--limit N` (`0` lists all).
 
+When recording was [paused](#pause-recording) during a session, a line under it says when, as
+`not recorded 02:14–02:29`. In JSON it is `not_recorded`, a list of `from` and `to`, without `to`
+while the pause lasts.
+
 ### Query events
 
 `dashcam query` lists the events that match its filters, newest first:
@@ -386,7 +392,7 @@ Network            recording: 3 flows open, 1,250 connects, 40 over the cap, 0 u
 Not on this macOS  kextload
 ```
 
-`Recording` is `recording`, `degraded` while `eslogger` restarts or lacks Full Disk Access, or
+`Recording` is `recording`, `paused` with who paused it and until when, `degraded` while `eslogger` restarts or lacks Full Disk Access, or
 while part of network recording is not running, or `stopped` when `dashcamd` stopped or has not
 reported for 30 s. `Network` is `off` under `--no-network`; otherwise it counts the connections
 open now and since `dashcamd` started, the connects over the cap, how often a socket was left unfollowed
@@ -416,6 +422,39 @@ medium chain intact: <records> records in <segments> segments, ending at head sh
 high chain intact: <records> records in <segments> segments, ending at head sha256:<hash>
 main chain intact: <records> records in <segments> segments, ending at head sha256:<hash>
 ```
+
+### Pause recording
+
+```sh
+sudo dashcam pause --for 15m        # or 1h, or any whole number of seconds
+sudo dashcam pause --until-resume
+sudo dashcam resume
+```
+
+While recording is paused, `dashcamd` stores no events except those of `R10-logger-tampering`. The
+start and the end of each pause are records in the hash chain, so `dashcam verify` covers them. If
+`dashcamd` restarts during a pause, it ends the pause and records again.
+
+`dashcam` sends the request to `dashcamd`'s control socket; use `--socket PATH` when `dashcamd` runs
+with another one. `dashcamd` decides who may pause or resume:
+
+- **An agent, or any process it started, is refused,** even as root. The request is stored as a
+  CRITICAL `R10-logger-tampering` event in the agent's session.
+- **Root is accepted,** which is why the commands need `sudo`.
+- **A process the user approves is accepted.** This is for the menu bar app, which is not built yet.
+  The app will ask macOS for the authorization right `com.github.iserganov.dashcam.pause`, and macOS
+  will ask the user to confirm.
+
+What this does not stop:
+
+- A root process that an agent starts outside its own tree, such as with `sudo launchctl submit`,
+  can pause. The `sudo` and `launchctl` commands are recorded, and so is the program that asked for
+  the pause.
+- Any process may ask macOS for the right, and the dialog names that process, not Dashcam. An agent
+  running outside its tree can pause if the user approves its dialog.
+- A process that leaves its agent's tree before `eslogger` reports it is not known to be the
+  agent's. It still needs root or the user's approval.
+- A connection open during a pause can miss its last byte count, or count bytes sent while paused.
 
 ### Output for scripts
 

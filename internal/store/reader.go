@@ -75,6 +75,11 @@ func (r *Reader) Sessions(ctx context.Context, f index.SessionFilter) ([]event.S
 	return r.ix.Sessions(ctx, f)
 }
 
+// Pauses returns the pauses that overlap from through to, oldest first.
+func (r *Reader) Pauses(ctx context.Context, from, to time.Time) ([]index.Pause, error) {
+	return r.ix.Pauses(ctx, from, to)
+}
+
 // LatestSession returns the ID of the session that started last, or index.ErrNoSessions.
 func (r *Reader) LatestSession(ctx context.Context) (string, error) {
 	return r.ix.LatestSession(ctx)

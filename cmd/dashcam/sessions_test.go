@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/suite"
 
@@ -23,6 +24,7 @@ func (s *SessionsSuite) TestSessionsMatchTheirGoldens() {
 	cases := []struct {
 		golden string
 		color  bool
+		paused bool
 		args   string
 	}{
 		{golden: "sessions/default-last-24h"},
@@ -31,10 +33,16 @@ func (s *SessionsSuite) TestSessionsMatchTheirGoldens() {
 		{golden: "sessions/output-json", args: argJSON},
 		{golden: "sessions/output-ndjson", args: "--output ndjson"},
 		{golden: "sessions/color", color: true},
+		{golden: "sessions/not-recorded", paused: true},
+		{golden: "sessions/not-recorded-color", paused: true, color: true},
+		{golden: "sessions/not-recorded-json", paused: true, args: argJSON},
 	}
 	for _, c := range cases {
 		s.Run(c.golden, func() {
 			s.writeStore()
+			if c.paused {
+				s.appendPauses()
+			}
 			out, errOut, err := s.run(c.color, strings.Fields("sessions "+c.args)...)
 			s.Require().NoError(err)
 			s.Empty(errOut)
@@ -127,5 +135,25 @@ func (s *SessionsSuite) TestModelNameShowsTheFirstNamedModelAndHowManyMore() {
 		s.Run(c.name, func() {
 			s.Equal(c.want, modelName(c.models))
 		})
+	}
+}
+
+// appendPauses stores three pauses: one from before s_01JDX5B7Q1 ended until after s_01JDX6C3K8
+// started, one inside both s_01JDX6C3K8 and latestSession, and one that still lasts.
+func (s *SessionsSuite) appendPauses() {
+	at := func(hour, minute int) time.Time { return time.Date(2026, 11, 27, hour, minute, 0, 0, time.UTC) }
+	for _, p := range []struct{ from, to time.Time }{
+		{from: at(9, 20), to: at(9, 45)},
+		{from: at(10, 14), to: at(10, 29)},
+		{from: at(11, 50)},
+	} {
+		start := &event.PauseRecord{RecordType: event.RecordTypePause, Time: p.from, Action: event.PauseStart, By: event.ByCLI}
+		s.appendAt(testNow, start)
+		if !p.to.IsZero() {
+			s.appendAt(testNow, &event.PauseRecord{
+				RecordType: event.RecordTypePause, Time: p.to, Action: event.PauseEnd, By: event.ByCLI,
+				Paused: start.Hash, Since: start.Time,
+			})
+		}
 	}
 }

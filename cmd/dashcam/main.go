@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/termcolor"
 )
@@ -31,6 +32,8 @@ type app struct {
 	env
 
 	dataDir string
+	// socket is where dashcamd takes requests to pause and resume.
+	socket string
 }
 
 func newRootCmd(e env) *cobra.Command {
@@ -44,7 +47,9 @@ func newRootCmd(e env) *cobra.Command {
 	root.SetOut(e.stdout)
 	root.SetErr(e.stderr)
 	root.PersistentFlags().StringVar(&a.dataDir, "data-dir", store.DefaultDataDir, "folder holding the events and the index")
-	root.AddCommand(newVerifyCmd(a), newSessionsCmd(a), newQueryCmd(a), newExplainCmd(a), newStatusCmd(a), newTailCmd(a))
+	root.PersistentFlags().StringVar(&a.socket, "socket", control.Path, "dashcamd's control socket, for pause and resume")
+	root.AddCommand(newVerifyCmd(a), newSessionsCmd(a), newQueryCmd(a), newExplainCmd(a), newStatusCmd(a), newTailCmd(a),
+		newPauseCmd(a), newResumeCmd(a))
 	return root
 }
 
