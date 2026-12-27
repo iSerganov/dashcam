@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -352,6 +353,69 @@ func (s *RecordSuite) TestListingsAndBuildFilesAreCountedUnlessTheyMatter() {
 				buildFiles += sum.BuildFiles
 			}
 			s.Equal([]int{c.listings, c.buildFiles}, []int{listings, buildFiles})
+		})
+	}
+}
+
+func (s *RecordSuite) TestChangesToTempFilesAreCappedUnlessTheyMatter() {
+	const (
+		temp = "/private/var/folders/ab/cd1234/T/"
+		over = 50
+	)
+	on := func(kind event.Kind, path string) eslogger.Record {
+		r := rec(kind, event.Proc{PID: seeded})
+		r.Event.File.Path = path
+		return r
+	}
+	closed := func(path string) eslogger.Record {
+		r := on(event.KindFileWrite, path)
+		r.FromClose = true
+		return r
+	}
+	renamed := func(from, to string) eslogger.Record {
+		r := on(event.KindFileRename, to)
+		r.Event.File.OldPath = from
+		return r
+	}
+	burst := func(n int, dir string, eventsOn func(path string) []eslogger.Record) []eslogger.Record {
+		recs := make([]eslogger.Record, 0, n)
+		for i := range n {
+			recs = append(recs, eventsOn(fmt.Sprintf("%sf%d", dir, i))...)
+		}
+		return recs
+	}
+	create := func(path string) []eslogger.Record { return []eslogger.Record{on(event.KindFileCreate, path)} }
+	full := burst(maxInfoPerMinute, temp, create)
+	cases := []struct {
+		name   string
+		recs   []eslogger.Record
+		stored int
+		capped int
+	}{
+		{"creates past the cap are counted", burst(maxInfoPerMinute+over, temp, create), maxInfoPerMinute, over},
+		{"creates in the workspace are never capped", burst(maxInfoPerMinute+over, workDir+"/", create), maxInfoPerMinute + over, 0},
+		{"the writes of one open file use the cap once", burst(maxInfoPerMinute+over, temp, func(path string) []eslogger.Record {
+			return []eslogger.Record{on(event.KindFileWrite, path), on(event.KindFileWrite, path), closed(path)}
+		}), maxInfoPerMinute, over},
+		{"reads do not use up the cap of temp changes", append(burst(maxInfoPerMinute, workDir+"/", func(path string) []eslogger.Record {
+			return []eslogger.Record{on(event.KindFileRead, path)}
+		}), closed(temp+"payload")), maxInfoPerMinute + 1, 0},
+		{"a rename inside temp is capped", append(slices.Clone(full), renamed(temp+"a", temp+"b")), maxInfoPerMinute, 1},
+		{"a rename out of temp is stored", append(slices.Clone(full), renamed(temp+"a", workDir+"/a")), maxInfoPerMinute + 1, 0},
+		{"a rename into temp is stored", append(slices.Clone(full), renamed(workDir+"/a", temp+"a")), maxInfoPerMinute + 1, 0},
+		{"an agent's config in temp is stored", append(slices.Clone(full), closed(temp+".mcp.json")), maxInfoPerMinute + 1, 0},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			r := s.recorder(&fakeSource{recs: c.recs})
+
+			s.Require().NoError(r.run(context.Background()))
+
+			capped := 0
+			for _, sum := range s.summaries(r.cfg.dataDir) {
+				capped += sum.Capped
+			}
+			s.Equal([]int{c.stored, c.capped}, []int{len(s.stored(r.cfg.dataDir)), capped})
 		})
 	}
 }

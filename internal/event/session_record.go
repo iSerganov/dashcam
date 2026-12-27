@@ -115,7 +115,7 @@ type SummaryRecord struct {
 	// Noise counts the reads of libraries, locales and runtimes that were not stored.
 	Noise int `json:"noise,omitempty"`
 	// Capped counts the INFO events left out because the process stored more in the minute than
-	// the cap allows.
+	// a cap allows. The writes of one open file count once.
 	Capped int `json:"capped,omitempty"`
 	// Listings counts the folder listings that were not stored.
 	Listings int `json:"listings,omitempty"`
