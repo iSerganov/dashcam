@@ -81,6 +81,7 @@ func (s *FlagsSuite) TestBadFlagsAreRefused() {
 		{"a period in part of an hour", []string{infoFlag, "1.5h"}},
 		{"a size of zero", []string{sizeFlag, "0GiB"}},
 		{"a size too large for int64", []string{sizeFlag, "9000000TiB"}},
+		{"a word that is not a flag, as when a flag's dashes are forgotten", []string{"retention-size", "5GiB"}},
 		{"an agent list with no names", []string{"--agents", " , "}},
 	}
 	for _, c := range cases {
@@ -89,4 +90,9 @@ func (s *FlagsSuite) TestBadFlagsAreRefused() {
 			s.Error(err)
 		})
 	}
+}
+
+func (s *FlagsSuite) TestCheckReportsWhetherTheFlagsAreRightWithoutRecording() {
+	s.Equal(0, start([]string{"--check", daysFlag, "3"}))
+	s.Equal(2, start([]string{"--check", daysFlag, "0"}))
 }

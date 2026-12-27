@@ -27,6 +27,7 @@ import (
 	"github.com/iSerganov/dashcam/internal/score"
 	"github.com/iSerganov/dashcam/internal/store"
 	"github.com/iSerganov/dashcam/internal/store/chain"
+	"github.com/iSerganov/dashcam/internal/version"
 )
 
 // source sends decoded eslogger records until its context ends; eslogger.Supervisor is one.
@@ -65,7 +66,9 @@ type recorder struct {
 	// lineage reads a process and its parents; nil where it cannot.
 	lineage func(pid int) []proctree.Proc
 	logger  *slog.Logger
-	now     func() time.Time
+	// log is the file launchd sends the logger's lines to, nil when dashcamd was started otherwise.
+	log *os.File
+	now func() time.Time
 	// loc is the zone of the status reply's day and of the times its reasons write.
 	loc *time.Location
 
@@ -540,6 +543,7 @@ func (r *recorder) retain(ctx context.Context, w *store.Writer) {
 	if _, err := w.Retain(ctx, r.now(), r.cfg.retention); err != nil {
 		r.logger.ErrorContext(ctx, "removing old events failed", "err", err)
 	}
+	r.cutLog(ctx)
 }
 
 // health rewrites the health file; stopped marks a clean stop. A failed write is logged only:
@@ -547,7 +551,7 @@ func (r *recorder) retain(ctx context.Context, w *store.Writer) {
 func (r *recorder) health(ctx context.Context, stopped bool) {
 	now, st := r.now(), r.src.Stats()
 	f := health.File{
-		PID: os.Getpid(), Started: r.started, Written: now, LastBatch: r.lastBatch,
+		PID: os.Getpid(), Version: version.String(), Started: r.started, Written: now, LastBatch: r.lastBatch,
 		Paused: pausedHealth(r.paused.Load()), Refused: r.refused,
 		Collector: health.Collector{
 			State: string(st.State), Lines: st.Lines, Events: st.Events, Skipped: st.Skipped,

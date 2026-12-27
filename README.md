@@ -115,7 +115,37 @@ make bin            # builds bin/dashcam and bin/dashcamd
 ./bin/dashcam --help
 ```
 
-Or install the CLI with Go:
+To record from boot on, install `dashcamd` as a service, from the folder that holds what you built:
+
+```sh
+make app            # optional: the menu bar app, needs Xcode
+sudo ./bin/dashcam install
+```
+
+It copies the programs to `/Library/Dashcam`, where only root can change them, and `Dashcam.app` to
+`/Applications`, and starts `dashcamd` now and at every boot. Then it shows how to allow
+`dashcamd` Full Disk Access, which only you can do, and waits until recording works.
+
+- **Upgrade:** build again and run `sudo ./bin/dashcam install` again. If the new `dashcamd` does not
+  start, the earlier one is put back; if even that fails, `install` says where it kept the earlier
+  files. An upgrade can rebuild the index first, which takes minutes for a large store. macOS knows `dashcamd` by the hash of its build, so a new build
+  can lose Full Disk Access; `install` then shows how to allow it again.
+- **`dashcamd`'s own [flags](#run-the-recorder)** go after `--`, as in
+  `sudo dashcam install -- --retention-size 5GiB`. Later installs keep them; `--` alone clears them.
+  `--data-dir` and `--socket` are refused: the service always uses the default ones. So are
+  `--eslogger` and `--nettop`: root would run the program they name at every boot, and another user
+  may be able to replace it.
+- **Who can read the log:** members of the `admin` group, without `sudo`. That includes the agents such
+  a user runs. They can change nothing.
+- **Its own messages** are in `/Library/Logs/Dashcam/dashcamd.log`, which starts over at 5 MiB.
+- **Remove:** `sudo dashcam uninstall` removes all of it but the recorded events.
+
+The first `sudo ./bin/dashcam install` runs a file that your user, and so any agent, can change. Build
+it yourself and install it right away.
+
+Open a new terminal window afterwards, and `dashcam` is on your `PATH`.
+
+Or install only the CLI with Go:
 
 ```sh
 go install github.com/iSerganov/dashcam/cmd/dashcam@latest
@@ -133,10 +163,12 @@ go install github.com/iSerganov/dashcam/cmd/dashcam@latest
 | `dashcam status` | Whether `dashcamd` is recording, what the store holds, and whether the size cap shortened the history |
 | `dashcam verify` | Whether any stored record was edited, deleted or reordered |
 | `dashcam pause`, `dashcam resume` | [Pauses recording](#pause-recording) and starts it again |
+| `dashcam install`, `dashcam uninstall` | [Installs `dashcamd` as a service](#installation), or removes it |
 
 Every command takes `--data-dir PATH` for a store somewhere other than
-`/Library/Application Support/Dashcam`, and `--help`. All but `verify`, `pause` and `resume` take
-`--output table`, `json` or `ndjson`.
+`/Library/Application Support/Dashcam`, and `--help`. `install` and
+`uninstall` work only on the default folder. All but `verify`, `pause`, `resume`, `install` and
+`uninstall` take `--output table`, `json` or `ndjson`.
 
 If there is no store yet, `dashcam` says `no store yet: is dashcamd running?` and exits with
 status 1.
@@ -248,7 +280,8 @@ sudo ./bin/dashcam status --data-dir /tmp/dashcam
 sudo ./bin/dashcam query --data-dir /tmp/dashcam --min-level INFO
 ```
 
-The store is owned by root and readable by root only, so read it with `sudo` too.
+The store of a `dashcamd` started by hand is owned by root, so read it with `sudo` too. An installed
+`dashcamd` lets the `admin` group read its store.
 
 ```sh
 sudo ./bin/dashcamd --data-dir /tmp/dashcam
@@ -267,6 +300,7 @@ sudo ./bin/dashcamd --data-dir /tmp/dashcam
 | `--eslogger` | `/usr/bin/eslogger` | The `eslogger` to run |
 | `--nettop` | `/usr/bin/nettop` | The `nettop` to run |
 | `--no-network` | off | Record no network events |
+| `--check` | off | Check the flags and exit without recording |
 | `--socket` | `/var/run/dashcamd.sock` | The control socket, for requests for status, pause and resume. Run as root, dashcamd gives it to the `admin` group, mode `0660`. When it cannot be made, as without root, dashcamd logs why and records without it. `--socket=` turns it off |
 
 ### List sessions

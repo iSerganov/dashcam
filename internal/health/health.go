@@ -21,7 +21,9 @@ var ErrNoFile = errors.New("health: dashcamd has not written its health file")
 
 // File is what dashcamd last reported.
 type File struct {
-	PID     int       `json:"pid"`
+	PID int `json:"pid"`
+	// Version is dashcamd's version.
+	Version string    `json:"version,omitempty"`
 	Started time.Time `json:"started"`
 	Written time.Time `json:"written"`
 	// Stopped is when dashcamd stopped cleanly; zero while it runs, or after it was killed.

@@ -1,13 +1,17 @@
 GO            ?= go
 GOLANGCI_LINT ?= golangci-lint
 
+# The version to build in. Leave it empty in a git checkout: go then reads it from git.
+VERSION ?=
+LDFLAGS  = $(if $(VERSION),-ldflags "-X github.com/iSerganov/dashcam/internal/version.set=$(VERSION)")
+
 .PHONY: build bin test lint bench tidy build.arch
 
 build:
 	$(GO) build ./...
 
 bin:
-	$(GO) build -o bin/ ./cmd/...
+	$(GO) build $(LDFLAGS) -o bin/ ./cmd/...
 
 APP       := bin/Dashcam.app
 APP_BUILD := swift build --package-path app --scratch-path bin/app-build -c release --arch arm64 --arch x86_64
@@ -17,8 +21,8 @@ APP_BUILD := swift build --package-path app --scratch-path bin/app-build -c rele
 .PHONY: app
 app:
 	$(APP_BUILD)
-	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 $(GO) build -o bin/app-build/dashcam-arm64 ./cmd/dashcam
-	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 $(GO) build -o bin/app-build/dashcam-amd64 ./cmd/dashcam
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 $(GO) build $(LDFLAGS) -o bin/app-build/dashcam-arm64 ./cmd/dashcam
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 $(GO) build $(LDFLAGS) -o bin/app-build/dashcam-amd64 ./cmd/dashcam
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Helpers
 	cp app/Info.plist $(APP)/Contents/
