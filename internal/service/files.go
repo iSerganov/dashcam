@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 )
 
@@ -21,6 +22,8 @@ type staging struct {
 	// daemon is the dashcamd that will run: the staged one, or the installed one when the install
 	// runs from the installed files.
 	daemon string
+	// kept says that dir holds the only copy of the earlier install, so discard must leave it.
+	kept bool
 }
 
 type stagedFile struct {
@@ -35,15 +38,7 @@ func (i *Installer) stage(flags []string) (*staging, error) {
 	if err := i.makeProgramDirs(); err != nil {
 		return st, err
 	}
-	leftovers, err := filepath.Glob(filepath.Join(i.at(programDir), stagingPattern))
-	if err != nil {
-		return st, err
-	}
-	for _, dir := range leftovers {
-		if err := os.RemoveAll(dir); err != nil {
-			return st, err
-		}
-	}
+	var err error
 	if st.dir, err = os.MkdirTemp(i.at(programDir), stagingPattern); err != nil {
 		return st, err
 	}
@@ -64,12 +59,20 @@ func (i *Installer) stage(flags []string) (*staging, error) {
 
 func (i *Installer) makeProgramDirs() error {
 	for _, dir := range []string{i.at(programDir), i.at(binDir)} {
-		err := os.MkdirAll(dir, 0o755) //nolint:gosec // every user runs dashcam from here
-		if err := errors.Join(err, i.Chown(dir, rootUID, wheelGID)); err != nil {
+		if err := errors.Join(makeDir(dir, 0o755), i.Chown(dir, rootUID, wheelGID)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// makeDir makes dir and its parents. It sets dir's mode apart, because the umask of the shell that
+// runs the install must not decide who can open it.
+func makeDir(dir string, mode fs.FileMode) error {
+	if err := os.MkdirAll(dir, mode); err != nil {
+		return err
+	}
+	return os.Chmod(dir, mode)
 }
 
 // stageCopy stages name of the source folder for target, unless it is the installed file itself.
@@ -94,8 +97,11 @@ func (i *Installer) stageCopy(st *staging, name, target string) error {
 
 func (i *Installer) stageText(st *staging, target, text string) error {
 	f := st.add(target)
-	err := os.WriteFile(f.fresh, []byte(text), 0o644) //nolint:gosec // launchd's and path_helper's files are readable by all
-	return errors.Join(err, i.Chown(f.fresh, rootUID, wheelGID))
+	const mode = 0o644
+	if err := os.WriteFile(f.fresh, []byte(text), mode); err != nil {
+		return err
+	}
+	return errors.Join(os.Chmod(f.fresh, mode), i.Chown(f.fresh, rootUID, wheelGID))
 }
 
 // add gives target a place in the staging folder for its new file and for the one it replaces.
@@ -136,9 +142,29 @@ func (st *staging) undo() error {
 	return errors.Join(errs...)
 }
 
+// keep makes discard leave the staging folder when it holds files that swap replaced, and returns an
+// error that says where they are.
+func (st *staging) keep() error {
+	if !slices.ContainsFunc(st.files, func(f *stagedFile) bool { return f.saved }) {
+		return nil
+	}
+	st.kept = true
+	return fmt.Errorf("the earlier install could not be put back: its files are kept in %s, and end in .old", st.dir)
+}
+
+// discardLeftovers removes the staging folders of earlier installs that failed or were killed. Only
+// a dashcamd that runs makes the files in them useless.
+func (i *Installer) discardLeftovers() error {
+	leftovers, err := filepath.Glob(filepath.Join(i.at(programDir), stagingPattern))
+	for _, dir := range leftovers {
+		err = errors.Join(err, os.RemoveAll(dir))
+	}
+	return err
+}
+
 // discard removes the staging folder, and the program folders when nothing is installed in them.
 func (i *Installer) discard(st *staging) error {
-	if st.dir == "" {
+	if st.dir == "" || st.kept {
 		return nil
 	}
 	if err := os.RemoveAll(st.dir); err != nil {
@@ -167,7 +193,7 @@ func (i *Installer) copyTree(src, dst string) error {
 		to := filepath.Join(dst, rel)
 		switch {
 		case d.IsDir():
-			err = os.Mkdir(to, 0o755) //nolint:gosec // every user runs the app
+			err = makeDir(to, 0o755)
 		case d.Type().IsRegular():
 			err = copyFile(path, to)
 		default:

@@ -127,7 +127,8 @@ It copies the programs to `/Library/Dashcam`, where only root can change them, a
 `dashcamd` Full Disk Access, which only you can do, and waits until recording works.
 
 - **Upgrade:** build again and run `sudo ./bin/dashcam install` again. If the new `dashcamd` does not
-  start, the earlier one is put back. macOS knows `dashcamd` by the hash of its build, so a new build
+  start, the earlier one is put back; if even that fails, `install` says where it kept the earlier
+  files. An upgrade can rebuild the index first, which takes minutes for a large store. macOS knows `dashcamd` by the hash of its build, so a new build
   can lose Full Disk Access; `install` then shows how to allow it again.
 - **`dashcamd`'s own [flags](#run-the-recorder)** go after `--`, as in
   `sudo dashcam install -- --retention-size 5GiB`. Later installs keep them; `--` alone clears them.

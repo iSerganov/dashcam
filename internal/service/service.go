@@ -60,11 +60,16 @@ type Timing struct {
 	// Stop, Start and Settle are the longest waits for dashcamd to stop, to write its health file,
 	// and to say whether eslogger may run.
 	Stop, Start, Settle time.Duration
+	// Rebuild is the longest wait, after Start, for a dashcamd that runs but has no health file yet,
+	// as while it rebuilds the index of a large store.
+	Rebuild time.Duration
 }
 
 // DefaultTiming leaves dashcamd the time to write what it has read, and to rewrite its health file
 // twice.
-var DefaultTiming = Timing{Poll: 500 * time.Millisecond, Stop: 40 * time.Second, Start: 15 * time.Second, Settle: 25 * time.Second}
+var DefaultTiming = Timing{
+	Poll: 500 * time.Millisecond, Stop: 40 * time.Second, Start: 15 * time.Second, Settle: 25 * time.Second, Rebuild: 30 * time.Minute,
+}
 
 // Installer installs and removes the service.
 type Installer struct {
@@ -108,7 +113,7 @@ func (i *Installer) Install(ctx context.Context, flags []string) error {
 	if err := i.replace(ctx, st); err != nil {
 		return errors.Join(err, i.discard(st))
 	}
-	if err := i.discard(st); err != nil {
+	if err := errors.Join(i.discard(st), i.discardLeftovers()); err != nil {
 		return err
 	}
 	i.say("dashcamd is running, and starts with the Mac")
@@ -167,7 +172,8 @@ func checkFlags(flags []string) error {
 }
 
 // replace stops the running service, puts the staged files in place and starts dashcamd. On an
-// error it puts the earlier files back, and starts the earlier service if it ran.
+// error it puts the earlier files back, and starts the earlier service if it ran. When it cannot put
+// them back, it keeps them in the staging folder.
 func (i *Installer) replace(ctx context.Context, st *staging) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -190,10 +196,10 @@ func (i *Installer) replace(ctx context.Context, st *staging) error {
 		return nil
 	}
 	if stopErr := i.stop(kept); stopErr != nil {
-		return errors.Join(err, stopErr)
+		return errors.Join(err, stopErr, st.keep())
 	}
 	if undoErr := st.undo(); undoErr != nil {
-		return errors.Join(err, undoErr)
+		return errors.Join(err, undoErr, st.keep())
 	}
 	if ran {
 		return errors.Join(err, i.bootstrap(kept))
@@ -205,7 +211,7 @@ func (i *Installer) replace(ctx context.Context, st *staging) error {
 // group, whose members may then read them. A file made later takes the group of its folder.
 func (i *Installer) prepareFolders() error {
 	for _, dir := range []string{i.dataDir(), i.at(logDir)} {
-		if err := os.MkdirAll(dir, 0o750); err != nil {
+		if err := makeDir(dir, 0o750); err != nil {
 			return err
 		}
 		err := filepath.WalkDir(dir, func(path string, _ os.DirEntry, err error) error {
@@ -222,7 +228,7 @@ func (i *Installer) prepareFolders() error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(f.Close(), i.Chown(i.at(logPath), rootUID, adminGID))
+	return errors.Join(f.Chmod(0o640), f.Close(), i.Chown(i.at(logPath), rootUID, adminGID))
 }
 
 func (i *Installer) dataDir() string {

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -47,7 +49,9 @@ them.`,
 			if err != nil {
 				return err
 			}
-			return i.Install(cmd.Context(), flags)
+			ctx, stop := withHangup(cmd.Context())
+			defer stop()
+			return i.Install(ctx, flags)
 		},
 	}
 }
@@ -62,7 +66,9 @@ func newUninstallCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return i.Uninstall(cmd.Context())
+			ctx, stop := withHangup(cmd.Context())
+			defer stop()
+			return i.Uninstall(ctx)
 		},
 	}
 }
@@ -91,7 +97,17 @@ func (a *app) installer(cmd *cobra.Command) (*service.Installer, error) {
 	}, nil
 }
 
+// withHangup cancels the context when the terminal closes or the reader of the output goes away.
+// Either would otherwise end dashcam at once, with dashcamd stopped and its files half replaced.
+func withHangup(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, syscall.SIGHUP, syscall.SIGPIPE)
+}
+
+// runCommand runs a command in a session of its own. In dashcam's, a Ctrl-C would go from the
+// terminal straight to the command, also to one that ctx protects from it.
 func runCommand(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput() //nolint:gosec // the installer names every program by its full path
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // the installer names every program by its full path
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

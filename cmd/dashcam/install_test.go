@@ -3,8 +3,11 @@ package main
 import (
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/suite"
 )
@@ -45,5 +48,24 @@ func (s *InstallSuite) TestInstallAndUninstallRefuseWhatTheyCannotDo() {
 			root.SetArgs(strings.Fields(c.args))
 			s.Require().ErrorIs(root.ExecuteContext(s.T().Context()), c.want)
 		})
+	}
+}
+
+func (s *InstallSuite) TestACommandRunsOutsideTheProcessGroupThatCtrlCInterrupts() {
+	out, err := runCommand(s.T().Context(), "/bin/sh", "-c", "ps -o pgid= -p $$")
+	s.Require().NoError(err)
+	group, err := strconv.Atoi(strings.TrimSpace(out))
+	s.Require().NoError(err)
+	s.NotEqual(syscall.Getpgrp(), group)
+}
+
+func (s *InstallSuite) TestAClosedTerminalCancelsTheInstallInsteadOfEndingDashcam() {
+	ctx, stop := withHangup(s.T().Context())
+	defer stop()
+	s.Require().NoError(syscall.Kill(os.Getpid(), syscall.SIGHUP))
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		s.Fail("the signal did not cancel the context")
 	}
 }

@@ -50,6 +50,13 @@ func (i *Installer) bootstrap(ctx context.Context) error {
 	return nil
 }
 
+// alive reports whether a dashcamd that launchd started runs. It is not between two starts of one
+// that keeps ending.
+func (i *Installer) alive(ctx context.Context) bool {
+	_, err := i.Run(ctx, "/usr/bin/pgrep", "-P", "1", "-f", "^"+daemonPath+"( |$)")
+	return err == nil
+}
+
 // start starts the service, and waits until the new dashcamd writes its health file.
 func (i *Installer) start(ctx context.Context) error {
 	var logged int64
@@ -64,13 +71,25 @@ func (i *Installer) start(ctx context.Context) error {
 		f, err := health.Read(i.dataDir())
 		return err == nil && f.Started.After(launched) && f.Stopped.IsZero()
 	}
-	if i.wait(ctx, i.Timing.Start, started) {
+	if i.wait(ctx, i.Timing.Start, started) || i.awaitRebuild(ctx, started) {
 		return nil
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	return fmt.Errorf("%w started but does not record; its log says:\n%s", ErrNotStarted, i.logSince(logged))
+}
+
+// awaitRebuild waits for started for as long as dashcamd runs, and reports whether it started.
+// dashcamd writes its health file only once the store is open, and an upgrade can first have to
+// rebuild the index, which takes minutes for a large store.
+func (i *Installer) awaitRebuild(ctx context.Context, started func() bool) bool {
+	if !i.alive(ctx) {
+		return started()
+	}
+	i.say("dashcamd is still opening its store, which can take minutes after an upgrade. Ctrl-C goes back to the earlier install.")
+	i.wait(ctx, i.Timing.Rebuild, func() bool { return started() || !i.alive(ctx) })
+	return started()
 }
 
 // logSince returns the end of what dashcamd logged after the first offset bytes.

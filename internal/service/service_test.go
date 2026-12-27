@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -70,6 +72,22 @@ func (s *ServiceSuite) TestAFirstInstallPutsEveryFileInPlaceAndStartsDashcamd() 
 	}
 	s.Contains(s.mac.log(), "launchctl asuser 501 /usr/bin/sudo -u #501 /usr/bin/open -n "+s.at(appPath))
 	s.Contains(s.out.String(), "Dashcam is recording")
+}
+
+func (s *ServiceSuite) TestTheUmaskDoesNotDecideWhoCanUseTheInstall() {
+	s.build(newBuild)
+	old := syscall.Umask(0o077)
+	defer syscall.Umask(old)
+	s.Require().NoError(s.installer().Install(s.T().Context(), nil))
+	for path, mode := range map[string]fs.FileMode{
+		programDir: 0o755, binDir: 0o755, daemonPath: 0o755, plistPath: 0o644, pathsPath: 0o644,
+		appPath: 0o755, appPath + "/Contents": 0o755, appPath + "/" + appExe: 0o755,
+		store.DefaultDataDir: 0o750, logDir: 0o750, logPath: 0o640,
+	} {
+		info, err := os.Stat(s.at(path))
+		s.Require().NoError(err)
+		s.Equal(mode, info.Mode().Perm(), path)
+	}
 }
 
 func (s *ServiceSuite) TestWhatRunsAsRootBelongsToRootAndTheStoreToTheAdminGroup() {
@@ -212,6 +230,59 @@ func (s *ServiceSuite) TestAFailedUpgradePutsTheEarlierInstallBack() {
 	}
 }
 
+func (s *ServiceSuite) TestInstallWaitsForADashcamdThatRebuildsItsIndex() {
+	s.Run("until it writes its health file", func() {
+		s.install()
+		s.build(newBuild)
+		s.mac.rebuildPolls = 20
+		i := s.installer()
+		i.Timing.Rebuild = time.Minute
+		s.Require().NoError(i.Install(s.T().Context(), nil))
+		s.Equal(newBuild, s.read(daemonPath))
+		s.Contains(s.out.String(), "still opening its store")
+	})
+	s.Run("but not for longer than the limit", func() {
+		s.install()
+		before := s.tree()
+		s.build(newBuild)
+		s.mac.rebuildPolls = math.MaxInt
+		s.Require().ErrorIs(s.installer().Install(s.T().Context(), nil), ErrNotStarted)
+		s.Equal(before, s.tree())
+	})
+}
+
+func (s *ServiceSuite) TestAFailedRollbackKeepsTheEarlierFilesUntilAnInstallWorks() {
+	cases := []struct {
+		name  string
+		block func()
+	}{
+		{"the new dashcamd does not stop", func() { s.mac.stuck = true }},
+		{"an earlier file cannot be put back", func() {
+			s.Require().NoError(os.Remove(s.at(pathsPath)))
+			s.Require().NoError(os.MkdirAll(s.at(pathsPath+"/in the way"), 0o750))
+			s.Require().NoError(os.RemoveAll(filepath.Join(s.staging()[0], "4-dashcam.old")))
+		}},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			s.install()
+			s.build(brokenBuild)
+			s.mac.onBootstrap = c.block
+			err := s.installer().Install(s.T().Context(), nil)
+			s.Require().Len(s.staging(), 1)
+			s.Require().ErrorContains(err, s.staging()[0])
+
+			s.mac.stuck, s.mac.onBootstrap = false, nil
+			s.Require().Error(s.installer().Install(s.T().Context(), nil))
+			s.Len(s.staging(), 1, "an install that fails too leaves them")
+
+			s.build(newBuild)
+			s.Require().NoError(s.installer().Install(s.T().Context(), nil))
+			s.noStaging()
+		})
+	}
+}
+
 func (s *ServiceSuite) TestCtrlCWhileDashcamdStartsPutsTheEarlierInstallBack() {
 	s.install()
 	before := s.tree()
@@ -325,7 +396,7 @@ func (s *ServiceSuite) installer() *Installer {
 	return &Installer{
 		Root: s.root, Source: s.source, Run: s.mac.run, Out: s.out,
 		Chown:  func(string, int, int) error { return nil },
-		Timing: Timing{Poll: time.Millisecond, Stop: 50 * time.Millisecond, Start: 50 * time.Millisecond, Settle: 50 * time.Millisecond},
+		Timing: Timing{Poll: time.Millisecond, Stop: 50 * time.Millisecond, Start: 50 * time.Millisecond, Settle: 50 * time.Millisecond, Rebuild: 50 * time.Millisecond},
 	}
 }
 
@@ -362,10 +433,12 @@ func (s *ServiceSuite) writeFile(path, content string, mode fs.FileMode) {
 	s.Require().NoError(os.WriteFile(path, []byte(content), mode))
 }
 
-func (s *ServiceSuite) noStaging() {
-	left, err := filepath.Glob(filepath.Join(s.at(programDir), stagingPattern))
+func (s *ServiceSuite) noStaging() { s.Empty(s.staging()) }
+
+func (s *ServiceSuite) staging() []string {
+	dirs, err := filepath.Glob(filepath.Join(s.at(programDir), stagingPattern))
 	s.Require().NoError(err)
-	s.Empty(left)
+	return dirs
 }
 
 // tree returns the content of every file below the root, and an entry ending in / for each folder.
@@ -401,7 +474,9 @@ type fakeMac struct {
 	stuck            bool
 	refuseBootstraps int
 	loaded, right    bool
-	calls            []string
+	// rebuildPolls is how often the started new build is seen running before it writes its health file.
+	rebuildPolls int
+	calls        []string
 
 	onBootstrap, onSettings func()
 }
@@ -423,12 +498,24 @@ func (m *fakeMac) run(ctx context.Context, name string, args ...string) (string,
 		return m.macOS + "\n", nil
 	case "stat":
 		return m.console + "\n", nil
+	case "pgrep":
+		return m.pgrep()
 	case "security":
 		return m.security(args)
 	case "launchctl":
 		return m.launchctl(args)
 	}
 	return "", nil
+}
+
+func (m *fakeMac) pgrep() (string, error) {
+	if !m.loaded || m.rebuildPolls == 0 {
+		return "", errExit
+	}
+	if m.rebuildPolls--; m.rebuildPolls == 0 {
+		m.report(m.state)
+	}
+	return "123\n", nil
 }
 
 func (m *fakeMac) security(args []string) (string, error) {
@@ -475,7 +562,9 @@ func (m *fakeMac) startDaemon() {
 		m.s.write(logPath, brokenLog, 0o640)
 		return
 	}
-	m.report(m.state)
+	if m.rebuildPolls == 0 {
+		m.report(m.state)
+	}
 }
 
 func (m *fakeMac) report(state eslogger.State) {
