@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/health"
 )
 
@@ -128,8 +128,8 @@ func (i *Installer) awaitAccess(ctx context.Context) {
 		}
 		return f.Collector.State
 	}
-	recording := func() bool { return state() == string(eslogger.StateRunning) }
-	refused := func() bool { return state() == string(eslogger.StateNoFullDiskAccess) }
+	recording := func() bool { return state() == string(collect.StateRunning) }
+	refused := func() bool { return state() == string(collect.StateNoFullDiskAccess) }
 	i.wait(ctx, i.Timing.Settle, func() bool { return recording() || refused() })
 	switch {
 	case recording():

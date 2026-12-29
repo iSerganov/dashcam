@@ -4,13 +4,14 @@ import (
 	"cmp"
 	"encoding/json"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
 // userChange decodes sudo and su, whose payloads share their field names. A UID eslogger
 // prints as null stays nil, so an unknown user is never stored as root.
 func userChange(kind event.Kind) decodeFunc {
-	return func(raw json.RawMessage, rec *Record) (bool, error) {
+	return func(raw json.RawMessage, rec *collect.Record) (bool, error) {
 		p, err := payload[struct {
 			Success bool   `json:"success"`
 			FromUID *int   `json:"from_uid"`
@@ -36,7 +37,7 @@ func userChange(kind event.Kind) decodeFunc {
 
 // decodeSetuid records a change from the process's effective UID to the one it set. eslogger
 // reports only setuid calls that succeeded.
-func decodeSetuid(raw json.RawMessage, rec *Record) (bool, error) {
+func decodeSetuid(raw json.RawMessage, rec *collect.Record) (bool, error) {
 	p, err := payload[struct {
 		UID *int `json:"uid"`
 	}](raw)
@@ -61,10 +62,10 @@ type requester struct {
 
 // setActor makes the requesting process the event's Proc, so the agent filter sees the
 // process that asked, not the daemon. The reporting process stays when no requester is named.
-func (r *requester) setActor(rec *Record) {
+func (r *requester) setActor(rec *collect.Record) {
 	for _, p := range []*process{r.Petitioner, r.Instigator} {
 		if p != nil && p.AuditToken.PID != 0 {
-			rec.setProc(p)
+			setProc(rec, p)
 			return
 		}
 	}
@@ -72,7 +73,7 @@ func (r *requester) setActor(rec *Record) {
 
 // requestedBy decodes the events stored with their kind and the process that requested them.
 func requestedBy(kind event.Kind) decodeFunc {
-	return func(raw json.RawMessage, rec *Record) (bool, error) {
+	return func(raw json.RawMessage, rec *collect.Record) (bool, error) {
 		p, err := payload[requester](raw)
 		if err != nil {
 			return false, err

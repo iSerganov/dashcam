@@ -16,7 +16,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/store"
@@ -327,15 +327,15 @@ func (s *ServiceSuite) TestASwapThatStopsHalfWayIsUndone() {
 func (s *ServiceSuite) TestWithoutFullDiskAccessInstallSaysHowToGiveIt() {
 	s.Run("nobody watches, so it does not wait", func() {
 		s.build(newBuild)
-		s.mac.state = eslogger.StateNoFullDiskAccess
+		s.mac.state = collect.StateNoFullDiskAccess
 		s.Require().NoError(s.installer().Install(s.T().Context(), nil))
 		s.Contains(s.out.String(), "enter "+daemonPath)
 		s.NotContains(s.mac.log(), fullDiskAccess)
 	})
 	s.Run("someone watches, so it opens System Settings and waits until dashcamd records", func() {
 		s.build(newBuild)
-		s.mac.state = eslogger.StateNoFullDiskAccess
-		s.mac.onSettings = func() { s.mac.report(eslogger.StateRunning) }
+		s.mac.state = collect.StateNoFullDiskAccess
+		s.mac.onSettings = func() { s.mac.report(collect.StateRunning) }
 		i := s.installer()
 		i.Interactive = true
 		s.Require().NoError(i.Install(s.T().Context(), nil))
@@ -343,7 +343,7 @@ func (s *ServiceSuite) TestWithoutFullDiskAccessInstallSaysHowToGiveIt() {
 	})
 	s.Run("Ctrl-C ends the wait and leaves the service installed", func() {
 		s.build(newBuild)
-		s.mac.state = eslogger.StateNoFullDiskAccess
+		s.mac.state = collect.StateNoFullDiskAccess
 		ctx, cancel := context.WithCancel(s.T().Context())
 		s.mac.onSettings = cancel
 		i := s.installer()
@@ -395,7 +395,7 @@ func (s *ServiceSuite) reset() {
 	for _, dir := range []string{"/Library/LaunchDaemons", "/Applications", "/etc/paths.d"} {
 		s.Require().NoError(os.MkdirAll(s.at(dir), 0o750))
 	}
-	s.mac = &fakeMac{s: s, macOS: "26.5", console: "501", state: eslogger.StateRunning}
+	s.mac = &fakeMac{s: s, macOS: "26.5", console: "501", state: collect.StateRunning}
 }
 
 func (s *ServiceSuite) installer() *Installer {
@@ -475,7 +475,7 @@ type fakeMac struct {
 
 	macOS, console string
 	// state is what the started dashcamd reports about eslogger.
-	state eslogger.State
+	state collect.State
 	// stuck keeps the service loaded after bootout, and refuseBootstraps fails that many starts.
 	stuck            bool
 	refuseBootstraps int
@@ -580,7 +580,7 @@ func (m *fakeMac) startDaemon() {
 	}
 }
 
-func (m *fakeMac) report(state eslogger.State) {
+func (m *fakeMac) report(state collect.State) {
 	now := time.Now()
 	m.s.Require().NoError(health.Write(m.s.at(store.DefaultDataDir), &health.File{
 		Started: now, Written: now, Collector: health.Collector{State: string(state)},

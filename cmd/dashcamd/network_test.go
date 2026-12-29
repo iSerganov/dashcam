@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/dnscap"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
@@ -71,8 +71,8 @@ func (s *RecordSuite) TestAFlowOfATrackedProcessIsRecordedUnderItsSession() {
 
 func (s *RecordSuite) TestAFlowStillOpenWhenTheSessionEndsCountsInItsLastRecord() {
 	agentExec := rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe})
-	src := &gatedSource{first: []eslogger.Record{agentExec}, gate: make(chan struct{}),
-		then: []eslogger.Record{rec(event.KindProcExit, event.Proc{PID: agent})}}
+	src := &gatedSource{first: []collect.Record{agentExec}, gate: make(chan struct{}),
+		then: []collect.Record{rec(event.KindProcExit, event.Proc{PID: agent})}}
 	socks := newFakeSockets()
 	socks.set(agent, conn)
 	counter := &fakeCounter{sample: []nettop.Flow{{PID: agent, Proto: tcp, Local: local, Remote: remote, In: 10, Out: 20}}, running: true}
@@ -161,7 +161,7 @@ func (s *RecordSuite) TestNetworkHealth() {
 	}
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			src := &fakeSource{recs: []eslogger.Record{rec(event.KindFileWrite, event.Proc{PID: seeded})}}
+			src := &fakeSource{recs: []collect.Record{rec(event.KindFileWrite, event.Proc{PID: seeded})}}
 			r := s.recorder(src)
 			r.cfg.noNetwork, r.net = tc.noNetwork, tc.net
 			s.Require().NoError(r.run(context.Background()))
@@ -294,11 +294,11 @@ func (f *fakeCapture) Stats() dnscap.Stats { return f.stats }
 
 // gatedSource sends first, waits for gate to close, sends then, and waits to be stopped.
 type gatedSource struct {
-	first, then []eslogger.Record
+	first, then []collect.Record
 	gate        chan struct{}
 }
 
-func (g *gatedSource) Run(ctx context.Context, out chan<- eslogger.Record) {
+func (g *gatedSource) Run(ctx context.Context, out chan<- collect.Record) {
 	for _, r := range g.first {
 		out <- r
 	}
@@ -313,4 +313,4 @@ func (g *gatedSource) Run(ctx context.Context, out chan<- eslogger.Record) {
 	<-ctx.Done()
 }
 
-func (g *gatedSource) Stats() eslogger.Stats { return eslogger.Stats{} }
+func (g *gatedSource) Stats() collect.Stats { return collect.Stats{} }

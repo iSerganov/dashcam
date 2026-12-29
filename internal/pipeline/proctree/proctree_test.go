@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/event"
 )
@@ -32,7 +33,7 @@ const (
 )
 
 type step struct {
-	rec  eslogger.Record
+	rec  collect.Record
 	keep bool
 }
 
@@ -163,7 +164,7 @@ func (s *TreeSuite) TestSeedTracksRunningAgentTrees() {
 
 func (s *TreeSuite) TestCountsKeptDroppedAndTracked() {
 	tree := New([]string{claude})
-	for _, rec := range []eslogger.Record{
+	for _, rec := range []collect.Record{
 		exec(200, 1, "/usr/local/bin/claude", ""),
 		fork(201, 200),
 		fork(301, 300),
@@ -182,26 +183,26 @@ func (s *TreeSuite) feed(tree *Tree, steps []step) {
 	}
 }
 
-func exec(pid, ppid int, exe, script string, args ...string) eslogger.Record {
+func exec(pid, ppid int, exe, script string, args ...string) collect.Record {
 	rec := record(event.KindProcExec, event.Proc{PID: pid, PPID: ppid, Exe: exe, Args: args})
 	rec.Script = script
 	return rec
 }
 
-func fork(child, parent int) eslogger.Record {
+func fork(child, parent int) collect.Record {
 	return record(event.KindProcFork, event.Proc{PID: child, PPID: parent})
 }
 
-func exit(pid int) eslogger.Record {
+func exit(pid int) collect.Record {
 	return record(event.KindProcExit, event.Proc{PID: pid})
 }
 
-func write(pid int) eslogger.Record {
+func write(pid int) collect.Record {
 	rec := record(event.KindFileWrite, event.Proc{PID: pid})
 	rec.Event.File = &event.File{Path: "/Users/dev/work/main.go"}
 	return rec
 }
 
-func record(kind event.Kind, p event.Proc) eslogger.Record {
-	return eslogger.Record{Event: event.Event{Kind: kind, Source: eslogger.Source, Proc: p}}
+func record(kind event.Kind, p event.Proc) collect.Record {
+	return collect.Record{Event: event.Event{Kind: kind, Source: eslogger.Source, Proc: p}}
 }

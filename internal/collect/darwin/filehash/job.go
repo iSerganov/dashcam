@@ -8,7 +8,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
@@ -20,7 +20,7 @@ import (
 type Job struct {
 	Key      uint64
 	Path     string
-	Want     eslogger.FileVersion
+	Want     collect.FileVersion
 	Deadline time.Time
 	Diff     bool
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
@@ -125,7 +126,7 @@ func (s *FixturesSuite) TestARecordedRenameOntoANewNameJoinsFolderAndFileName() 
 	s.Equal(&event.File{Path: dir + "/HEAD", OldPath: dir + "/HEAD.lock"}, rec.Event.File)
 }
 
-func (s *FixturesSuite) assertComplete(rec Record, raw []byte, kind event.Kind, line int) {
+func (s *FixturesSuite) assertComplete(rec collect.Record, raw []byte, kind event.Kind, line int) {
 	ev := rec.Event
 	s.Equal(kind, ev.Kind, "line %d", line)
 	s.Equal(Source, ev.Source, "line %d", line)

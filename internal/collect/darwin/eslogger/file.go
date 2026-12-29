@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
@@ -16,8 +17,8 @@ const (
 )
 
 // fileAt decodes the events whose payload names the file in "target", and stores it with set.
-func fileAt(kind event.Kind, set func(*Record, event.Kind, string, file) error) decodeFunc {
-	return func(raw json.RawMessage, rec *Record) (bool, error) {
+func fileAt(kind event.Kind, set func(*collect.Record, event.Kind, string, file) error) decodeFunc {
+	return func(raw json.RawMessage, rec *collect.Record) (bool, error) {
 		p, err := payload[struct {
 			Target file `json:"target"`
 		}](raw)
@@ -30,7 +31,7 @@ func fileAt(kind event.Kind, set func(*Record, event.Kind, string, file) error) 
 
 // decodeOpen records an open for reading only as file.read. Any other open is file.open: what
 // it wrote is recorded by write and by the close that follows.
-func decodeOpen(raw json.RawMessage, rec *Record) (bool, error) {
+func decodeOpen(raw json.RawMessage, rec *collect.Record) (bool, error) {
 	p, err := payload[struct {
 		Flags int  `json:"fflag"`
 		File  file `json:"file"`
@@ -44,12 +45,12 @@ func decodeOpen(raw json.RawMessage, rec *Record) (bool, error) {
 	}
 	rec.Directory = p.File.isDir()
 	rec.Truncates = p.Flags&flagTruncate != 0
-	return true, rec.setFileStat(kind, "file.path", p.File)
+	return true, setFileStat(rec, kind, "file.path", p.File)
 }
 
 // decodeClose stores only the close of a modified file. An unmodified close is most of
 // eslogger's output, and the open before it is already recorded.
-func decodeClose(raw json.RawMessage, rec *Record) (bool, error) {
+func decodeClose(raw json.RawMessage, rec *collect.Record) (bool, error) {
 	p, err := payload[struct {
 		Modified bool `json:"modified"`
 		Target   file `json:"target"`
@@ -58,20 +59,20 @@ func decodeClose(raw json.RawMessage, rec *Record) (bool, error) {
 		return false, err
 	}
 	rec.FromClose = true
-	return true, rec.setFileStat(event.KindFileWrite, "target.path", p.Target)
+	return true, setFileStat(rec, event.KindFileWrite, "target.path", p.Target)
 }
 
-func decodeCreate(raw json.RawMessage, rec *Record) (bool, error) {
+func decodeCreate(raw json.RawMessage, rec *collect.Record) (bool, error) {
 	p, err := payload[struct {
 		Destination destination `json:"destination"`
 	}](raw)
 	if err != nil {
 		return false, err
 	}
-	return true, rec.setFileStat(event.KindFileCreate, "destination", p.Destination.file())
+	return true, setFileStat(rec, event.KindFileCreate, "destination", p.Destination.file())
 }
 
-func decodeRename(raw json.RawMessage, rec *Record) (bool, error) {
+func decodeRename(raw json.RawMessage, rec *collect.Record) (bool, error) {
 	p, err := payload[struct {
 		Source      file        `json:"source"`
 		Destination destination `json:"destination"`
@@ -82,7 +83,7 @@ func decodeRename(raw json.RawMessage, rec *Record) (bool, error) {
 	if p.Source.Path == "" {
 		return false, errMissing("source.path")
 	}
-	if err := rec.setFile(event.KindFileRename, "destination", p.Destination.file()); err != nil {
+	if err := setFile(rec, event.KindFileRename, "destination", p.Destination.file()); err != nil {
 		return false, err
 	}
 	rec.Event.File.OldPath = p.Source.Path
@@ -113,7 +114,7 @@ func (d destination) file() file {
 
 // setFile sets the event's kind and file, and fails when the payload held no path under field.
 // A path eslogger cut short is stored as it is, flagged, so a long path can't hide an event.
-func (rec *Record) setFile(kind event.Kind, field string, f file) error {
+func setFile(rec *collect.Record, kind event.Kind, field string, f file) error {
 	if f.Path == "" {
 		return errMissing(field)
 	}
@@ -125,8 +126,8 @@ func (rec *Record) setFile(kind event.Kind, field string, f file) error {
 // setFileStat is setFile plus the file's stat, for the events whose stat says what the action
 // left: the file opened, written or just created. eslogger reports a create after the file
 // exists, as an existing_file, so its stat is of the new file.
-func (rec *Record) setFileStat(kind event.Kind, field string, f file) error {
-	if err := rec.setFile(kind, field, f); err != nil {
+func setFileStat(rec *collect.Record, kind event.Kind, field string, f file) error {
+	if err := setFile(rec, kind, field, f); err != nil {
 		return err
 	}
 	rec.Event.File.Stat = f.stat()

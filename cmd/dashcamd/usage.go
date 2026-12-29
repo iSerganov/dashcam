@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
@@ -114,7 +114,7 @@ func interpreted(p event.Proc) string {
 
 // addDetail adds what eslogger does not say: the usage of a process that exits, and whether an
 // exec runs a file its session wrote.
-func (r *recorder) addDetail(rec *eslogger.Record, ev *event.Event) {
+func (r *recorder) addDetail(rec *collect.Record, ev *event.Event) {
 	if ev.Kind == event.KindProcExit {
 		r.fillUsage(ev)
 	}

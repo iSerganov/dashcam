@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 )
@@ -106,7 +106,7 @@ func (s *UsageSuite) TestSamplingKeepsTheLastSampleOfAProcessItCannotReadAndForg
 }
 
 func (s *RecordSuite) TestAnExitCarriesItsUsageAndAddsItsCPUToTheSession() {
-	r := s.recorder(&fakeSource{recs: []eslogger.Record{
+	r := s.recorder(&fakeSource{recs: []collect.Record{
 		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 		rec(event.KindProcExit, event.Proc{PID: child}),
@@ -146,7 +146,7 @@ func (s *RecordSuite) TestTheExecOfAFileTheSessionWroteIsMarked() {
 			written.Event.File.Path = tool
 			run := rec(event.KindProcExec, event.Proc{PID: child, PPID: agent, Exe: c.exe, Args: c.args, Cwd: workDir})
 			run.Script = c.script
-			r := s.recorder(&fakeSource{recs: []eslogger.Record{
+			r := s.recorder(&fakeSource{recs: []collect.Record{
 				rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 				rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 				written,

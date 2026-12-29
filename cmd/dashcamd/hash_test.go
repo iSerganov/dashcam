@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
@@ -60,11 +60,11 @@ func closedWrite() *event.Event {
 func truncated(f *event.File) { f.PathTruncated = true }
 
 func (s *HashSuite) TestAClosedWriteIsStoredWithItsHashOrWhyItHasNone() {
-	version, lines := &eslogger.FileVersion{Size: 140}, &event.Diff{Added: 3, Base: event.DiffHead}
+	version, lines := &collect.FileVersion{Size: 140}, &event.Diff{Added: 3, Base: event.DiffHead}
 	cases := []struct {
 		name            string
 		room            int
-		version         *eslogger.FileVersion
+		version         *collect.FileVersion
 		file            func(f *event.File)
 		answer          *filehash.Result
 		wantSHA256      string
@@ -125,8 +125,8 @@ func (s *HashSuite) TestAWriteWithNoResultIsBusyAfterTheWaitAndItsLateResultIsDr
 	pool := newFakeHasher(2, nil)
 	h := newPendingHashes(pool)
 	waiting, stopping := closedWrite(), closedWrite()
-	s.Require().Empty(h.start(waiting, &eslogger.FileVersion{}, t0))
-	s.Require().Empty(h.start(stopping, &eslogger.FileVersion{}, t0.Add(time.Second)))
+	s.Require().Empty(h.start(waiting, &collect.FileVersion{}, t0))
+	s.Require().Empty(h.start(stopping, &collect.FileVersion{}, t0.Add(time.Second)))
 
 	s.Empty(h.due(t0.Add(hashWait - time.Millisecond)))
 	s.Equal([]*event.Event{waiting}, h.due(t0.Add(hashWait)))
@@ -163,7 +163,7 @@ func (s *HashSuite) TestTheHealthFileCountsLineCountsDoneAndSkippedByReason() {
 		{SHA256: digest},
 	}
 	for i, res := range results {
-		s.Require().Empty(h.start(closedWrite(), &eslogger.FileVersion{Size: 1}, t0))
+		s.Require().Empty(h.start(closedWrite(), &collect.FileVersion{Size: 1}, t0))
 		res.Key = pool.jobs[i].Key
 		s.Require().Len(h.done(res), 1)
 	}
@@ -201,8 +201,8 @@ func (s *RecordSuite) TestAClosedWriteIsStoredWithItsHashOrBusyAndCountedInTheHe
 	for _, c := range cases {
 		s.Run(c.name, func() {
 			closing := closeOf(rec(event.KindFileWrite, event.Proc{PID: child}))
-			closing.Version = &eslogger.FileVersion{Size: 140}
-			r := s.recorder(&fakeSource{recs: []eslogger.Record{
+			closing.Version = &collect.FileVersion{Size: 140}
+			r := s.recorder(&fakeSource{recs: []collect.Record{
 				rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 				rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 				closing,

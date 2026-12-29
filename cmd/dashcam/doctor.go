@@ -13,7 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/service"
@@ -202,12 +202,12 @@ func (a *app) checkVersion(f *health.File) check {
 func (a *app) checkEvents(f *health.File) []check {
 	c := f.Collector
 	switch c.State {
-	case string(eslogger.StateNoFullDiskAccess):
+	case string(collect.StateNoFullDiskAccess):
 		return []check{{
 			Name: "Full Disk Access", Verdict: verdictFail, Fix: service.GrantSteps,
 			Detail: "macOS does not let dashcamd read events, so nothing is recorded",
 		}}
-	case string(eslogger.StateRunning):
+	case string(collect.StateRunning):
 		return []check{{Name: "Full Disk Access", Verdict: verdictOK, Detail: "dashcamd has it"}, a.checkReading(f)}
 	}
 	return []check{{

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
@@ -100,7 +100,7 @@ func (s *RecordSuite) TestStatusGivesTheLiveStateWhateverTheFilesSay() {
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
-			r := s.recorder(&fakeSource{state: eslogger.StateRunning})
+			r := s.recorder(&fakeSource{state: collect.StateRunning})
 			c.prepare(r.cfg.dataDir)
 
 			reply := r.answer(context.Background(), control.Request{Op: control.OpStatus, After: after}, nil)
@@ -114,7 +114,7 @@ func (s *RecordSuite) TestStatusGivesTheLiveStateWhateverTheFilesSay() {
 }
 
 func (s *RecordSuite) TestDashcamdRecordsWithoutASocketItCannotMake() {
-	r := s.recorder(&fakeSource{recs: []eslogger.Record{rec(event.KindFileWrite, event.Proc{PID: seeded})}})
+	r := s.recorder(&fakeSource{recs: []collect.Record{rec(event.KindFileWrite, event.Proc{PID: seeded})}})
 	r.cfg.socket = filepath.Join(s.socketDir(), "s")
 	s.Require().NoError(os.WriteFile(r.cfg.socket, nil, 0o600))
 

@@ -11,6 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/pipeline/merge"
@@ -84,7 +85,7 @@ func (t *trim) add(line []byte) {
 	t.addRecord(&rec)
 }
 
-func (t *trim) addRecord(rec *eslogger.Record) {
+func (t *trim) addRecord(rec *collect.Record) {
 	att, keep := t.tree.Keep(rec)
 	t.tree.Changes()
 	if !keep {

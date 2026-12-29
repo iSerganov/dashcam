@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
@@ -35,73 +36,38 @@ func (e *FieldError) Unwrap() error {
 	return e.Err
 }
 
-// Record is one decoded eslogger message. Event has no ID, host or chain fields yet: dashcamd
-// sets them when it writes the event.
-type Record struct {
-	Event event.Event
-	// Seq is eslogger's global_seq_num; a gap in it means Endpoint Security dropped events.
-	Seq uint64
-	// PIDVersion is the process's audit-token version. It changes on every exec, so it cannot tell
-	// a reused PID from a process that ran another program; Start can.
-	PIDVersion int
-	// Start is when the acting process was created. It stays the same across exec, and differs
-	// for a later process that got the same PID. It is zero when eslogger gave none.
-	Start time.Time
-	// Script is the script a shebang line ran, set on exec only.
-	Script string
-	// Directory is true for an open of a folder, which is the system walking a path, not a read
-	// of content. The recorder counts it and does not store it.
-	Directory bool
-	// Truncates is true for an open with O_TRUNC, which empties the file it opens.
-	Truncates bool
-	// FromClose is true for the file.write of a close, which ends the writes of one open.
-	FromClose bool
-	// Version is which file the event's stat describes, and which content of it; nil when the
-	// event had no stat. It is not stored.
-	Version *FileVersion
-}
-
-// FileVersion tells one file from another by its device and inode, and one content of it from
-// another by its size and mtime.
-type FileVersion struct {
-	Size  int64
-	Dev   int64
-	Ino   uint64
-	Mtime time.Time
-}
-
 // Decode turns one eslogger line into a Record. It returns false, with no error, for a message
 // Dashcam does not store, such as the close of a file that was not modified.
 //
 // An error is a *json.SyntaxError for a line that is not JSON, ErrNotOneEvent, ErrUnknownEvent,
 // or a *FieldError.
-func Decode(line []byte) (Record, bool, error) {
+func Decode(line []byte) (collect.Record, bool, error) {
 	var m message
 	// After a field of the wrong type, Unmarshal still fills the others, so the event is known.
 	envelopeErr := json.Unmarshal(line, &m)
 	if _, notJSON := errors.AsType[*json.SyntaxError](envelopeErr); notJSON {
-		return Record{}, false, envelopeErr
+		return collect.Record{}, false, envelopeErr
 	}
 	name, raw, err := m.onlyEvent()
 	if err != nil {
-		return Record{}, false, err
+		return collect.Record{}, false, err
 	}
 	decodeEvent, known := decoders[name]
 	if !known {
-		return Record{}, false, fmt.Errorf("%w %q", ErrUnknownEvent, name)
+		return collect.Record{}, false, fmt.Errorf("%w %q", ErrUnknownEvent, name)
 	}
 	if envelopeErr != nil {
-		return Record{}, false, &FieldError{Event: name, Err: envelopeErr}
+		return collect.Record{}, false, &FieldError{Event: name, Err: envelopeErr}
 	}
 	rec, keep, err := m.decode(raw, decodeEvent)
 	if err != nil {
-		return Record{}, false, &FieldError{Event: name, Err: err}
+		return collect.Record{}, false, &FieldError{Event: name, Err: err}
 	}
 	return rec, keep, nil
 }
 
 // decodeFunc fills rec from one event's payload, and returns false when the event is not stored.
-type decodeFunc func(raw json.RawMessage, rec *Record) (bool, error)
+type decodeFunc func(raw json.RawMessage, rec *collect.Record) (bool, error)
 
 var decoders = map[string]decodeFunc{
 	"exec": decodeExec,
@@ -110,13 +76,13 @@ var decoders = map[string]decodeFunc{
 
 	"open":     decodeOpen,
 	"close":    decodeClose,
-	"write":    fileAt(event.KindFileWrite, (*Record).setFileStat),
+	"write":    fileAt(event.KindFileWrite, setFileStat),
 	"create":   decodeCreate,
-	"unlink":   fileAt(event.KindFileDelete, (*Record).setFile),
+	"unlink":   fileAt(event.KindFileDelete, setFile),
 	"rename":   decodeRename,
-	"setmode":  fileAt(event.KindFileChmod, (*Record).setFile),
-	"setowner": fileAt(event.KindFileChown, (*Record).setFile),
-	"readdir":  fileAt(event.KindFileReaddir, (*Record).setFile),
+	"setmode":  fileAt(event.KindFileChmod, setFile),
+	"setowner": fileAt(event.KindFileChown, setFile),
+	"readdir":  fileAt(event.KindFileReaddir, setFile),
 
 	"sudo":                    userChange(event.KindPrivSudo),
 	"su":                      userChange(event.KindPrivSu),
@@ -148,14 +114,14 @@ func (m *message) onlyEvent() (string, json.RawMessage, error) {
 	return "", nil, ErrNotOneEvent
 }
 
-func (m *message) decode(raw json.RawMessage, decodeEvent decodeFunc) (Record, bool, error) {
+func (m *message) decode(raw json.RawMessage, decodeEvent decodeFunc) (collect.Record, bool, error) {
 	if m.Time.IsZero() {
-		return Record{}, false, errMissing("time")
+		return collect.Record{}, false, errMissing("time")
 	}
 	if m.Process.AuditToken.PID == 0 {
-		return Record{}, false, errMissing("process.audit_token.pid")
+		return collect.Record{}, false, errMissing("process.audit_token.pid")
 	}
-	rec := Record{
+	rec := collect.Record{
 		Event: event.Event{
 			RecordType: event.RecordTypeEvent,
 			Time:       m.Time,
@@ -239,11 +205,11 @@ func (f file) stat() *event.FileStat {
 	return &event.FileStat{Size: f.Stat.Size, Mode: f.Stat.Mode, UID: f.Stat.UID, GID: f.Stat.GID}
 }
 
-func (f file) version() *FileVersion {
+func (f file) version() *collect.FileVersion {
 	if f.Stat == nil {
 		return nil
 	}
-	return &FileVersion{Size: f.Stat.Size, Dev: f.Stat.Dev, Ino: f.Stat.Ino, Mtime: f.Stat.Mtime}
+	return &collect.FileVersion{Size: f.Stat.Size, Dev: f.Stat.Dev, Ino: f.Stat.Ino, Mtime: f.Stat.Mtime}
 }
 
 func errMissing(field string) error {
@@ -256,7 +222,7 @@ func payload[T any](raw json.RawMessage) (T, error) {
 	return p, err
 }
 
-func decodeExec(raw json.RawMessage, rec *Record) (bool, error) {
+func decodeExec(raw json.RawMessage, rec *collect.Record) (bool, error) {
 	p, err := payload[struct {
 		Target process  `json:"target"`
 		Args   []string `json:"args"`
@@ -270,7 +236,7 @@ func decodeExec(raw json.RawMessage, rec *Record) (bool, error) {
 		return false, errMissing("target.audit_token.pid")
 	}
 	rec.Event.Kind = event.KindProcExec
-	rec.setProc(&p.Target)
+	setProc(rec, &p.Target)
 	rec.Event.Proc.Args = redactArgs(p.Args)
 	rec.Event.Proc.Cwd = p.Cwd.Path
 	if p.Script != nil {
@@ -280,7 +246,7 @@ func decodeExec(raw json.RawMessage, rec *Record) (bool, error) {
 }
 
 // decodeFork records the child, whose PPID is the parent, so lineage reads from child to parent.
-func decodeFork(raw json.RawMessage, rec *Record) (bool, error) {
+func decodeFork(raw json.RawMessage, rec *collect.Record) (bool, error) {
 	p, err := payload[struct {
 		Child process `json:"child"`
 	}](raw)
@@ -291,7 +257,7 @@ func decodeFork(raw json.RawMessage, rec *Record) (bool, error) {
 		return false, errMissing("child.audit_token.pid")
 	}
 	rec.Event.Kind = event.KindProcFork
-	rec.setProc(&p.Child)
+	setProc(rec, &p.Child)
 	return true, nil
 }
 
@@ -306,7 +272,7 @@ const (
 
 // decodeExit reads the wait status in "stat" as an exit code or a signal, and the run time
 // from the process's start.
-func decodeExit(raw json.RawMessage, rec *Record) (bool, error) {
+func decodeExit(raw json.RawMessage, rec *collect.Record) (bool, error) {
 	p, err := payload[struct {
 		Status *int `json:"stat"`
 	}](raw)
@@ -336,14 +302,14 @@ func decodeExit(raw json.RawMessage, rec *Record) (bool, error) {
 
 // procOnly decodes the events stored with their kind and acting process only.
 func procOnly(kind event.Kind) decodeFunc {
-	return func(_ json.RawMessage, rec *Record) (bool, error) {
+	return func(_ json.RawMessage, rec *collect.Record) (bool, error) {
 		rec.Event.Kind = kind
 		return true, nil
 	}
 }
 
 // setProc makes p the event's acting process.
-func (rec *Record) setProc(p *process) {
+func setProc(rec *collect.Record, p *process) {
 	rec.Event.Proc = p.proc()
 	rec.PIDVersion = p.AuditToken.PIDVersion
 	rec.Start = p.StartTime.Time

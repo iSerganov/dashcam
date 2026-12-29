@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 )
 
 // State is whether dashcamd records, as dashcam status and the menu bar show it.
@@ -39,9 +39,9 @@ func Recording(f *File, now time.Time, loc *time.Location) (State, string) {
 		return StateStopped, "dashcamd last reported at " + f.Written.In(loc).Format(TimeLayout)
 	case f.Paused != nil:
 		return StatePaused, f.Paused.reason(loc)
-	case f.Collector.State == string(eslogger.StateNoFullDiskAccess):
+	case f.Collector.State == string(collect.StateNoFullDiskAccess):
 		return StateDegraded, "eslogger has no Full Disk Access"
-	case f.Collector.State != string(eslogger.StateRunning):
+	case f.Collector.State != string(collect.StateRunning):
 		return StateDegraded, "eslogger is " + f.Collector.State
 	case !f.Collector.LastDropped.IsZero() && now.Sub(f.Collector.LastDropped) < DroppedFor:
 		return StateDegraded, "macOS dropped events, the latest at " + f.Collector.LastDropped.In(loc).Format(TimeLayout)

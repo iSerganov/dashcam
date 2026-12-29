@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
@@ -77,7 +77,7 @@ func newPendingHashes(pool hasher) *pendingHashes {
 // ready to store. ev waits for its hash, unless there is nothing to hash it with or against: no
 // pool, no version, or a path the OS cut short. A secret is stored at once without a hash, and a
 // full queue stores the write at once as busy.
-func (h *pendingHashes) start(ev *event.Event, v *eslogger.FileVersion, now time.Time) []*event.Event {
+func (h *pendingHashes) start(ev *event.Event, v *collect.FileVersion, now time.Time) []*event.Event {
 	switch {
 	case h.pool == nil || v == nil || ev.File.PathTruncated:
 		return []*event.Event{ev}

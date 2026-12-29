@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"golang.org/x/sys/unix"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
@@ -36,46 +36,46 @@ func (s *FilehashSuite) TestHashHashesOnlyARegularFileThatIsStillTheVersionItsCl
 	in := s.mainGo
 	cases := []struct {
 		name            string
-		prepare         func(dir string) (string, eslogger.FileVersion)
+		prepare         func(dir string) (string, collect.FileVersion)
 		maxSize         int64
 		wantSHA256      string
 		wantSkipped     event.HashSkip
 		wantQuarantined bool
 	}{
-		{"a regular file is hashed", in(func(string, *eslogger.FileVersion) {}), MaxSize, sum, "", false},
-		{"a quarantined file is hashed and flagged", in(func(path string, _ *eslogger.FileVersion) {
+		{"a regular file is hashed", in(func(string, *collect.FileVersion) {}), MaxSize, sum, "", false},
+		{"a quarantined file is hashed and flagged", in(func(path string, _ *collect.FileVersion) {
 			s.Require().NoError(unix.Setxattr(path, quarantineAttr, []byte("0081;675a1b2c;Safari;"), 0))
 		}), MaxSize, sum, "", true},
-		{"a file over the cap is not hashed", in(func(string, *eslogger.FileVersion) {}), 4, "", event.HashTooLarge, false},
-		{"a file whose size changed after its close is not hashed", in(func(_ string, want *eslogger.FileVersion) {
+		{"a file over the cap is not hashed", in(func(string, *collect.FileVersion) {}), 4, "", event.HashTooLarge, false},
+		{"a file whose size changed after its close is not hashed", in(func(_ string, want *collect.FileVersion) {
 			want.Size--
 		}), MaxSize, "", event.HashChanged, false},
-		{"a file whose mtime changed after its close is not hashed", in(func(_ string, want *eslogger.FileVersion) {
+		{"a file whose mtime changed after its close is not hashed", in(func(_ string, want *collect.FileVersion) {
 			want.Mtime = want.Mtime.Add(-time.Second)
 		}), MaxSize, "", event.HashChanged, false},
-		{"another file put at the path after the close is not hashed", in(func(_ string, want *eslogger.FileVersion) {
+		{"another file put at the path after the close is not hashed", in(func(_ string, want *collect.FileVersion) {
 			want.Ino++
 		}), MaxSize, "", event.HashChanged, false},
-		{"a file removed after its close is not hashed", in(func(path string, _ *eslogger.FileVersion) {
+		{"a file removed after its close is not hashed", in(func(path string, _ *collect.FileVersion) {
 			s.Require().NoError(os.Remove(path))
 		}), MaxSize, "", event.HashChanged, false},
-		{"a file that cannot be opened is unreadable", in(func(path string, _ *eslogger.FileVersion) {
+		{"a file that cannot be opened is unreadable", in(func(path string, _ *collect.FileVersion) {
 			s.Require().NoError(os.Chmod(path, 0))
 		}), MaxSize, "", event.HashUnreadable, false},
-		{"a symlink is not followed", in(func(path string, _ *eslogger.FileVersion) {
+		{"a symlink is not followed", in(func(path string, _ *collect.FileVersion) {
 			s.Require().NoError(os.Rename(path, path+".target"))
 			s.Require().NoError(os.Symlink(path+".target", path))
 		}), MaxSize, "", event.HashNotRegular, false},
-		{"a symlinked folder in the path is not followed", func(dir string) (string, eslogger.FileVersion) {
+		{"a symlinked folder in the path is not followed", func(dir string) (string, collect.FileVersion) {
 			s.Require().NoError(os.Mkdir(filepath.Join(dir, "real"), 0o700))
 			want := s.written(filepath.Join(dir, "real", "main.go"))
 			s.Require().NoError(os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "link")))
 			return filepath.Join(dir, "link", "main.go"), want
 		}, MaxSize, "", event.HashNotRegular, false},
-		{"a FIFO is not read", func(dir string) (string, eslogger.FileVersion) {
+		{"a FIFO is not read", func(dir string) (string, collect.FileVersion) {
 			path := filepath.Join(dir, "main.go")
 			s.Require().NoError(unix.Mkfifo(path, 0o600))
-			return path, eslogger.FileVersion{}
+			return path, collect.FileVersion{}
 		}, MaxSize, "", event.HashNotRegular, false},
 	}
 	for _, c := range cases {
@@ -187,9 +187,9 @@ func (s *FilehashSuite) TestRunDeliversAResultPerJobAndStopsWithItsContext() {
 // mainGo returns a prepare func that writes main.go in a folder, applies change to it and to
 // the version its close reported, and returns its path.
 func (s *FilehashSuite) mainGo(
-	change func(path string, want *eslogger.FileVersion),
-) func(dir string) (string, eslogger.FileVersion) {
-	return func(dir string) (string, eslogger.FileVersion) {
+	change func(path string, want *collect.FileVersion),
+) func(dir string) (string, collect.FileVersion) {
+	return func(dir string) (string, collect.FileVersion) {
 		path := filepath.Join(dir, "main.go")
 		want := s.written(path)
 		change(path, &want)
@@ -206,16 +206,16 @@ func (s *FilehashSuite) tempDir() string {
 }
 
 // written writes content to path and returns the version a close of it would report.
-func (s *FilehashSuite) written(path string) eslogger.FileVersion {
+func (s *FilehashSuite) written(path string) collect.FileVersion {
 	s.Require().NoError(os.WriteFile(path, content, 0o600))
 	return s.version(path)
 }
 
 // version returns the version of the file at path, as a close of it would report it.
-func (s *FilehashSuite) version(path string) eslogger.FileVersion {
+func (s *FilehashSuite) version(path string) collect.FileVersion {
 	var st unix.Stat_t
 	s.Require().NoError(unix.Stat(path, &st))
-	return eslogger.FileVersion{
+	return collect.FileVersion{
 		Size: st.Size, Dev: int64(st.Dev), Ino: st.Ino, Mtime: time.Unix(st.Mtim.Sec, st.Mtim.Nsec),
 	}
 }

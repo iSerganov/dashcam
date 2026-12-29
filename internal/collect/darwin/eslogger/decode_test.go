@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
@@ -48,7 +49,7 @@ func (s *DecodeSuite) TestEnvelopeFillsTheEventAndRecord() {
 	s.Require().NoError(err)
 	s.Require().True(stored)
 
-	s.Equal(Record{
+	s.Equal(collect.Record{
 		Event: event.Event{
 			RecordType: event.RecordTypeEvent,
 			Time:       time.Date(2026, 11, 28, 19, 52, 18, 872082834, time.UTC),
@@ -295,7 +296,7 @@ func (s *DecodeSuite) TestACloseKeepsTheVersionOfTheFileItClosed() {
 	s.Require().NoError(err)
 	s.Require().True(stored)
 	mtime := time.Date(2026, 11, 27, 18, 7, 41, 250_000_000, time.UTC)
-	s.Equal(&FileVersion{Size: 1432, Dev: 16777232, Ino: 4242, Mtime: mtime}, rec.Version)
+	s.Equal(&collect.FileVersion{Size: 1432, Dev: 16777232, Ino: 4242, Mtime: mtime}, rec.Version)
 }
 
 func (s *DecodeSuite) TestTruncatingOpensAndClosesAreMarked() {

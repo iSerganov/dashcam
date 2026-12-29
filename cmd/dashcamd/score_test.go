@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
@@ -30,12 +30,12 @@ var npmInstall = proctree.Proc{
 }
 
 func (s *RecordSuite) TestScoredReadsPassTheCapAndTheMergerAndCountInTheirSession() {
-	readOf := func(p string) eslogger.Record {
+	readOf := func(p string) collect.Record {
 		r := rec(event.KindFileRead, event.Proc{PID: child})
 		r.Event.File.Path = p
 		return r
 	}
-	recs := make([]eslogger.Record, 0, maxInfoPerMinute+56)
+	recs := make([]collect.Record, 0, maxInfoPerMinute+56)
 	recs = append(recs,
 		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
@@ -81,7 +81,7 @@ func (s *RecordSuite) TestASessionsAgentCommandLineAndLauncherScaleItsEvents() {
 		s.Run(c.name, func() {
 			read := rec(event.KindFileRead, event.Proc{PID: seeded})
 			read.Event.File.Path = awsKeys
-			r := s.recorder(&fakeSource{recs: []eslogger.Record{read}})
+			r := s.recorder(&fakeSource{recs: []collect.Record{read}})
 			r.lineage = func(int) []proctree.Proc { return c.lineage }
 
 			s.Require().NoError(r.run(context.Background()))
@@ -94,7 +94,7 @@ func (s *RecordSuite) TestASessionsAgentCommandLineAndLauncherScaleItsEvents() {
 }
 
 func (s *RecordSuite) TestAnAgentStartedByAPackageScriptWithABypassFlagIsR06() {
-	r := s.recorder(&fakeSource{recs: []eslogger.Record{
+	r := s.recorder(&fakeSource{recs: []collect.Record{
 		rec(event.KindProcExec, event.Proc{PID: agent, PPID: 150, Exe: claudeExe, Args: []string{claude, yolo}}),
 	}})
 	r.running = func() ([]proctree.Proc, error) { return nil, nil }
@@ -114,7 +114,7 @@ func (s *RecordSuite) TestAnUploadAfterASecretReadIsR02AndRelatesTheRead() {
 	socks := newFakeSockets()
 	socks.set(seeded, conn)
 	counter := &fakeCounter{sample: []nettop.Flow{{PID: seeded, Proto: tcp, Local: local, Remote: remote, Out: 4096}}, running: true}
-	r, stop := s.startNetRecorder(&fakeSource{recs: []eslogger.Record{read}, runUntilStopped: true}, network{sockets: socks.snapshot, counter: counter})
+	r, stop := s.startNetRecorder(&fakeSource{recs: []collect.Record{read}, runUntilStopped: true}, network{sockets: socks.snapshot, counter: counter})
 	s.Eventually(func() bool { return len(s.netEvents(r, event.KindNetConnect)) == 1 }, 5*time.Second, 5*time.Millisecond)
 	s.waitForBytesCounted(counter)
 	socks.remove(seeded)
@@ -184,7 +184,7 @@ func (s *RecordSuite) TestAChangeOutsideTheSessionsWorkspaceIsScoredAsOutside() 
 		s.Run(c.name, func() {
 			del := rec(event.KindFileDelete, event.Proc{PID: child})
 			del.Event.File.Path = c.path
-			r := s.recorder(&fakeSource{recs: []eslogger.Record{
+			r := s.recorder(&fakeSource{recs: []collect.Record{
 				rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 				rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 				del,
