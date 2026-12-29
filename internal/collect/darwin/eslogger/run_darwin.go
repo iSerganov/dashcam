@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/supervise"
 )
 
@@ -42,24 +43,24 @@ func New(cfg Config) *Supervisor {
 		path:   cmp.Or(cfg.Path, DefaultPath),
 		logger: cfg.Logger,
 		loop:   supervise.Loop{Name: "eslogger", Logger: cfg.Logger, Backoff: supervise.DefaultBackoff},
-		reader: &reader{maxLine: 4 << 20, stats: Stats{State: StateStarting}},
+		reader: &reader{maxLine: 4 << 20, stats: collect.Stats{State: collect.StateStarting}},
 	}
 }
 
 // Run sends every stored event to out until ctx ends. A slow reader of out slows eslogger down
 // instead of losing events in Go. Run returns once eslogger has stopped.
-func (s *Supervisor) Run(ctx context.Context, out chan<- Record) {
+func (s *Supervisor) Run(ctx context.Context, out chan<- collect.Record) {
 	s.loop.Run(ctx, func(ctx context.Context) error { return s.runOnce(ctx, out) }, func() {
-		s.update(func(st *Stats) {
+		s.update(func(st *collect.Stats) {
 			st.Restarts++
-			if st.State != StateNoFullDiskAccess {
-				st.State = StateRestarting
+			if st.State != collect.StateNoFullDiskAccess {
+				st.State = collect.StateRestarting
 			}
 		})
 	})
 }
 
-func (s *Supervisor) runOnce(ctx context.Context, out chan<- Record) error {
+func (s *Supervisor) runOnce(ctx context.Context, out chan<- collect.Record) error {
 	events, err := s.subscribe(ctx)
 	if err != nil {
 		return err
@@ -76,10 +77,10 @@ func (s *Supervisor) runOnce(ctx context.Context, out chan<- Record) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	s.update(func(st *Stats) {
+	s.update(func(st *collect.Stats) {
 		// A refused eslogger exits at once; it stays refused until it prints a line.
-		if st.State != StateNoFullDiskAccess {
-			st.State = StateRunning
+		if st.State != collect.StateNoFullDiskAccess {
+			st.State = collect.StateRunning
 		}
 	})
 	return supervise.Wait(ctx, cmd, s.read(ctx, stdout, out))
@@ -116,7 +117,7 @@ type stderrWatch struct{ s *Supervisor }
 
 func (w stderrWatch) Write(p []byte) (int, error) {
 	if bytes.Contains(p, []byte("Full Disk Access")) || bytes.Contains(p, []byte("not permitted")) {
-		w.s.update(func(st *Stats) { st.State = StateNoFullDiskAccess })
+		w.s.update(func(st *collect.Stats) { st.State = collect.StateNoFullDiskAccess })
 	}
 	w.s.logger.Warn("eslogger wrote to stderr", "bytes", len(p))
 	return len(p), nil

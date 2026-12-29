@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/suite"
+
+	"github.com/iSerganov/dashcam/internal/collect"
 )
 
 type ReadSuite struct {
@@ -34,7 +36,7 @@ func (s *ReadSuite) TestEveryFixtureLineIsSentOrCounted() {
 	st := rd.Stats()
 	s.Len(recs, int(stored))
 	s.Equal(counts{int64(len(lines)), stored, int64(len(lines)) - stored, 0}, counts{st.Lines, st.Events, st.Skipped, st.DecodeErrors})
-	s.Equal(StateRunning, st.State)
+	s.Equal(collect.StateRunning, st.State)
 	s.False(st.LastLine.IsZero())
 }
 
@@ -77,7 +79,7 @@ func (s *ReadSuite) TestReadingGoesOnWhenNobodyTakesRecordsAfterTheContextEnds()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	rd := &reader{maxLine: 2000}
-	s.Require().NoError(rd.read(ctx, bytes.NewReader(bytes.Join([][]byte{seq(1), seq(2)}, []byte("\n"))), make(chan Record)))
+	s.Require().NoError(rd.read(ctx, bytes.NewReader(bytes.Join([][]byte{seq(1), seq(2)}, []byte("\n"))), make(chan collect.Record)))
 	s.Equal(int64(2), rd.Stats().Lines)
 }
 
@@ -85,12 +87,12 @@ func (s *ReadSuite) TestReadingGoesOnWhenNobodyTakesRecordsAfterTheContextEnds()
 type counts [4]int64
 
 // read runs a reader with the given line limit over data, and returns it with the records sent.
-func (s *ReadSuite) read(data []byte, maxLine int) (*reader, []Record) {
+func (s *ReadSuite) read(data []byte, maxLine int) (*reader, []collect.Record) {
 	rd := &reader{maxLine: maxLine}
-	out := make(chan Record, 1000)
+	out := make(chan collect.Record, 1000)
 	s.Require().NoError(rd.read(context.Background(), bytes.NewReader(data), out))
 	close(out)
-	var recs []Record
+	var recs []collect.Record
 	for rec := range out {
 		recs = append(recs, rec)
 	}

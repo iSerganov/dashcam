@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/suite"
+
+	"github.com/iSerganov/dashcam/internal/collect"
 )
 
 type RunSuite struct {
@@ -33,7 +35,7 @@ func (s *RunSuite) TestEventsTheEsloggerDoesNotOfferAreListed() {
 	s.Require().NoError(os.WriteFile(list, []byte(offered), 0o600))
 	sup, _, _ := s.run(fake{list: list})
 
-	s.Eventually(func() bool { return sup.Stats().State == StateRunning }, 5*time.Second, 10*time.Millisecond)
+	s.Eventually(func() bool { return sup.Stats().State == collect.StateRunning }, 5*time.Second, 10*time.Millisecond)
 	s.Equal([]string{"kextload", "trace"}, sup.Stats().Missing)
 	s.Len(sup.Stats().Subscribed, len(decoders)-2)
 }
@@ -67,7 +69,7 @@ func (s *RunSuite) TestARefusalForFullDiskAccessIsReported() {
 
 	s.Eventually(func() bool {
 		st := sup.Stats()
-		return st.State == StateNoFullDiskAccess && st.Restarts >= 2
+		return st.State == collect.StateNoFullDiskAccess && st.Restarts >= 2
 	}, 5*time.Second, 10*time.Millisecond)
 }
 
@@ -97,16 +99,16 @@ func (s *RunSuite) supervisor(f fake) *Supervisor {
 	return sup
 }
 
-func (s *RunSuite) run(f fake) (*Supervisor, chan Record, func()) {
+func (s *RunSuite) run(f fake) (*Supervisor, chan collect.Record, func()) {
 	sup := s.supervisor(f)
 	out, stop := s.start(sup)
 	return sup, out, stop
 }
 
 // start runs sup until the test ends or stop is called. stop returns once Run has returned.
-func (s *RunSuite) start(sup *Supervisor) (chan Record, func()) {
+func (s *RunSuite) start(sup *Supervisor) (chan collect.Record, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	out := make(chan Record, 1000)
+	out := make(chan collect.Record, 1000)
 	done := make(chan struct{})
 	go func() {
 		sup.Run(ctx, out)
@@ -124,7 +126,7 @@ func (s *RunSuite) start(sup *Supervisor) (chan Record, func()) {
 	return out, stop
 }
 
-func (s *RunSuite) receive(out chan Record) {
+func (s *RunSuite) receive(out chan collect.Record) {
 	select {
 	case <-out:
 	case <-time.After(5 * time.Second):

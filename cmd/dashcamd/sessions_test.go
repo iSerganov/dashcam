@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/store"
@@ -71,7 +71,7 @@ func (s *RecordSuite) TestARestartEndsTheSessionsLeftOpen() {
 }
 
 func (s *RecordSuite) TestAnAgentThatOutlivesDashcamdGetsANewSession() {
-	first := s.recorder(&fakeSource{recs: []eslogger.Record{rec(event.KindFileDelete, event.Proc{PID: seeded})}})
+	first := s.recorder(&fakeSource{recs: []collect.Record{rec(event.KindFileDelete, event.Proc{PID: seeded})}})
 	s.Require().NoError(first.run(context.Background()))
 	before := s.sessions(first.cfg.dataDir)
 	s.Require().Len(before, 1)

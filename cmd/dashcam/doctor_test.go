@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/service"
@@ -76,7 +76,7 @@ func doctorGoldenCases() []doctorGoldenCase {
 		{golden: "doctor/healthy-json", health: healthy(), args: argJSON},
 		{
 			golden: "doctor/no-full-disk-access", wantErr: errUnhealthy,
-			health: changed(func(f *health.File) { f.Collector.State = string(eslogger.StateNoFullDiskAccess) }),
+			health: changed(func(f *health.File) { f.Collector.State = string(collect.StateNoFullDiskAccess) }),
 		},
 		{
 			golden: "doctor/not-installed", noSocket: true, wantErr: errUnhealthy,
@@ -102,7 +102,7 @@ func doctorGoldenCases() []doctorGoldenCase {
 		{golden: "doctor/paused", health: changed(func(f *health.File) { f.Paused = pausedHealth(time.Time{}).Paused })},
 		{
 			golden: "doctor/eslogger-restarting", wantErr: errUnhealthy,
-			health: changed(func(f *health.File) { f.Collector.State = string(eslogger.StateRestarting) }),
+			health: changed(func(f *health.File) { f.Collector.State = string(collect.StateRestarting) }),
 		},
 		{
 			golden: "doctor/eslogger-silent", wantErr: errUnhealthy,
@@ -171,7 +171,7 @@ func (s *DoctorSuite) TestADashcamdStartedByHandIsNotCheckedAsAService() {
 	s.install = service.Inspection{Files: service.ErrFiles}
 	s.writeRetained(&retention{segmentAt: daysAgo(2), retainAt: testNow, r: tinyCap, critical: true})
 	s.writeHealth(changed(func(f *health.File) {
-		f.Version, f.Collector.State = "v0.0.9", string(eslogger.StateNoFullDiskAccess)
+		f.Version, f.Collector.State = "v0.0.9", string(collect.StateNoFullDiskAccess)
 	}))
 	socket := s.socketPath()
 	s.serve(socket, control.Reply{Status: &control.Status{DataDir: "/tmp/other"}})

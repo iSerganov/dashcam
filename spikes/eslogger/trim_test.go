@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
@@ -24,8 +24,8 @@ const trimAgent = "claude"
 
 var trimT0 = time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 
-func readOf(path string, folder bool) *eslogger.Record {
-	return &eslogger.Record{
+func readOf(path string, folder bool) *collect.Record {
+	return &collect.Record{
 		Event: event.Event{
 			Time: trimT0, Kind: event.KindFileRead, Proc: event.Proc{PID: 10, Exe: "/usr/bin/git"},
 			File: &event.File{Path: path},

@@ -13,7 +13,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/sessionfile"
 	"github.com/iSerganov/dashcam/internal/control"
@@ -31,10 +31,10 @@ import (
 	"github.com/iSerganov/dashcam/internal/version"
 )
 
-// source sends decoded eslogger records until its context ends; eslogger.Supervisor is one.
+// source sends its records until its context ends; eslogger.Supervisor is one.
 type source interface {
-	Run(ctx context.Context, out chan<- eslogger.Record)
-	Stats() eslogger.Stats
+	Run(ctx context.Context, out chan<- collect.Record)
+	Stats() collect.Stats
 }
 
 // timing sets how often the recorder writes, retains and retries. Tests shorten it.
@@ -147,7 +147,7 @@ func (r *recorder) run(ctx context.Context) (err error) {
 	defer stopModels()
 	workers.models = r.startModels(modelCtx)
 
-	recs := make(chan eslogger.Record, r.cfg.timing.batch)
+	recs := make(chan collect.Record, r.cfg.timing.batch)
 	srcCtx, stopSrc := context.WithCancel(context.WithoutCancel(ctx))
 	go func() {
 		r.src.Run(srcCtx, recs)
@@ -192,7 +192,7 @@ type results struct {
 // loop writes until recs is closed, which happens only after the source stopped, so every
 // record it sent is written.
 func (r *recorder) loop(
-	ctx context.Context, w *store.Writer, recs <-chan eslogger.Record, net netChans, workers results,
+	ctx context.Context, w *store.Writer, recs <-chan collect.Record, net netChans, workers results,
 ) error {
 	flush := time.NewTicker(r.cfg.timing.flushEvery)
 	defer flush.Stop()
@@ -265,7 +265,7 @@ func (r *recorder) finish(ctx context.Context, w *store.Writer, batch []chain.Re
 // tracker and the summary counts in step with the tree. A session the event opens is applied
 // before the event is counted, and one it closes after, so the last event of a session is
 // counted in it.
-func (r *recorder) attribute(rec *eslogger.Record) []*event.Event {
+func (r *recorder) attribute(rec *collect.Record) []*event.Event {
 	att, keep := r.tree.Keep(rec)
 	changes := r.tree.Changes()
 	r.applyChanges(changes, &rec.Event, true)
@@ -314,7 +314,7 @@ func appendEvents(batch []chain.Record, events []*event.Event) []chain.Record {
 // An open of a folder is only counted in the summary: it is not an event of the session. A
 // scored event is above INFO, so the noise list, the cap and the merger all leave it be. An event
 // a pause leaves out is still scored, since the rules follow what a session did.
-func (r *recorder) store(rec *eslogger.Record, ev *event.Event) []*event.Event {
+func (r *recorder) store(rec *collect.Record, ev *event.Event) []*event.Event {
 	isRead := ev.Kind == event.KindFileRead
 	if isRead && rec.Directory {
 		r.countFolder(ev)
@@ -361,7 +361,7 @@ func (r *recorder) countFolder(ev *event.Event) {
 
 // joinWrite holds ev for the other writes of its open file, or, when ev is the close, returns the
 // events ready to store: none when the write is past the cap, which leaves it unhashed too. No file is read while recording is paused, so none is hashed.
-func (r *recorder) joinWrite(rec *eslogger.Record, ev *event.Event) []*event.Event {
+func (r *recorder) joinWrite(rec *collect.Record, ev *event.Event) []*event.Event {
 	if !rec.FromClose {
 		r.writes.Add(ev, rec.Start)
 		return nil
@@ -378,7 +378,7 @@ func (r *recorder) joinWrite(rec *eslogger.Record, ev *event.Event) []*event.Eve
 
 // follow keeps the pipeline in step with ev, which a pause leaves out of the store: the session's
 // processes and the sizes of files. The exit of a process releases the R10 writes held for it.
-func (r *recorder) follow(rec *eslogger.Record, ev *event.Event) []*event.Event {
+func (r *recorder) follow(rec *collect.Record, ev *event.Event) []*event.Event {
 	r.sessions.Follow(ev.Session.ID, ev)
 	r.writes.Observe(ev, rec.Start, rec.Truncates)
 	if ev.Kind == event.KindProcExit {
@@ -411,7 +411,7 @@ func (r *recorder) countOnly(ev *event.Event) func(*event.Event) {
 
 // countEvent counts ev in place of storing it. The writes of one open file count once, at its
 // close. The sizes of files are still followed, except for a read, which does not change one.
-func (r *recorder) countEvent(rec *eslogger.Record, ev *event.Event, count func(*event.Event)) {
+func (r *recorder) countEvent(rec *collect.Record, ev *event.Event, count func(*event.Event)) {
 	if ev.Kind != event.KindFileRead {
 		r.writes.Observe(ev, rec.Start, rec.Truncates)
 	}

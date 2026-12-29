@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
 	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/event"
@@ -45,7 +45,7 @@ type steps struct {
 
 // steps starts a recorder that follows the agent and its child, and stores their exec and fork.
 func (s *RecordSuite) steps() *steps {
-	p := &steps{s: s, r: s.recorder(&fakeSource{state: eslogger.StateRunning}), clock: t0}
+	p := &steps{s: s, r: s.recorder(&fakeSource{state: collect.StateRunning}), clock: t0}
 	p.r.now = func() time.Time { return p.clock }
 	var err error
 	p.w, err = store.OpenWriter(context.Background(), p.r.cfg.dataDir, p.r.now)
@@ -59,7 +59,7 @@ func (s *RecordSuite) steps() *steps {
 }
 
 // feed passes recs through the recorder as events that happen now, then flushes.
-func (p *steps) feed(recs ...eslogger.Record) {
+func (p *steps) feed(recs ...collect.Record) {
 	for i := range recs {
 		recs[i].Event.Time = p.clock
 		var err error
@@ -126,13 +126,13 @@ func peerOf(uid int, pids ...int) control.Peer {
 // owner is dashcam run as the user dashcamd runs as, outside every agent's tree.
 func owner() control.Peer { return peerOf(os.Geteuid(), asker, shell) }
 
-func fileRec(kind event.Kind, path string) eslogger.Record {
+func fileRec(kind event.Kind, path string) collect.Record {
 	r := rec(kind, event.Proc{PID: child})
 	r.Event.File.Path = path
 	return r
 }
 
-func bootout() eslogger.Record {
+func bootout() collect.Record {
 	return rec(event.KindProcExec, event.Proc{
 		PID: child, PPID: agent, Exe: "/bin/launchctl", Args: []string{"launchctl", "bootout", "system/com.dashcam.dashcamd"},
 	})
@@ -141,21 +141,21 @@ func bootout() eslogger.Record {
 func (s *RecordSuite) TestAPauseStoresOnlyLoggerTampering() {
 	cases := []struct {
 		name string
-		rec  func(dataDir string) eslogger.Record
+		rec  func(dataDir string) collect.Record
 		want bool
 	}{
-		{name: "write in the workspace", rec: func(string) eslogger.Record { return closeOf(fileRec(event.KindFileWrite, workDir+"/a.go")) }},
-		{name: "read of a secret", rec: func(string) eslogger.Record { return fileRec(event.KindFileRead, "/Users/dev/.ssh/id_ed25519") }},
-		{name: "exec of a tool", rec: func(string) eslogger.Record {
+		{name: "write in the workspace", rec: func(string) collect.Record { return closeOf(fileRec(event.KindFileWrite, workDir+"/a.go")) }},
+		{name: "read of a secret", rec: func(string) collect.Record { return fileRec(event.KindFileRead, "/Users/dev/.ssh/id_ed25519") }},
+		{name: "exec of a tool", rec: func(string) collect.Record {
 			return rec(event.KindProcExec, event.Proc{PID: child, PPID: agent, Exe: "/bin/ls"})
 		}},
-		{name: "open of a folder", rec: func(string) eslogger.Record {
+		{name: "open of a folder", rec: func(string) collect.Record {
 			r := fileRec(event.KindFileRead, workDir)
 			r.Directory = true
 			return r
 		}},
-		{name: "launchctl bootout of dashcamd", rec: func(string) eslogger.Record { return bootout() }, want: true},
-		{name: "write in the data folder", rec: func(dataDir string) eslogger.Record {
+		{name: "launchctl bootout of dashcamd", rec: func(string) collect.Record { return bootout() }, want: true},
+		{name: "write in the data folder", rec: func(dataDir string) collect.Record {
 			return closeOf(fileRec(event.KindFileWrite, filepath.Join(dataDir, "index.db")))
 		}, want: true},
 	}
@@ -167,7 +167,7 @@ func (s *RecordSuite) TestAPauseStoresOnlyLoggerTampering() {
 			dataDir, err := filepath.EvalSymlinks(p.r.cfg.dataDir)
 			s.Require().NoError(err)
 			during := c.rec(dataDir)
-			during.Version = &eslogger.FileVersion{Size: 1}
+			during.Version = &collect.FileVersion{Size: 1}
 
 			s.Empty(p.ask(event.PauseStart, 0, owner()).Error)
 			p.feed(during)
@@ -456,7 +456,7 @@ func (s *RecordSuite) TestAnUploadDuringAPauseDoesNotSilenceTheNextOne() {
 // serveControl runs a recorder whose requests come from another user's process, and whose user
 // approved only the form {1}. It returns how to ask it, and how to stop it.
 func (s *RecordSuite) serveControl() (r *recorder, ask func(control.Request) control.Reply, stop func()) {
-	r = s.recorder(&fakeSource{state: eslogger.StateRunning, runUntilStopped: true})
+	r = s.recorder(&fakeSource{state: collect.StateRunning, runUntilStopped: true})
 	r.cfg.socket = filepath.Join(s.socketDir(), "s")
 	r.readPeer = func(*net.UnixConn) (control.Peer, error) { return peerOf(os.Geteuid()+1, asker, shell), nil }
 	r.approved = func(form control.Form) error {
@@ -524,7 +524,7 @@ func (s *RecordSuite) TestARestartEndsAPause() {
 	s.Require().Len(pauses, 1)
 	s.True(pauses[0].End.IsZero(), "stopping leaves the pause open")
 
-	second := s.recorder(&fakeSource{recs: []eslogger.Record{rec(event.KindFileDelete, event.Proc{PID: seeded})}})
+	second := s.recorder(&fakeSource{recs: []collect.Record{rec(event.KindFileDelete, event.Proc{PID: seeded})}})
 	second.cfg.dataDir = first.cfg.dataDir
 	s.Require().NoError(second.run(context.Background()))
 

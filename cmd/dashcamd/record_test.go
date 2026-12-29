@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
@@ -50,7 +51,7 @@ const workDir = "/Users/dev/work"
 var t0 = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
 func (s *RecordSuite) TestStoresOnlyTheEventsOfAgentTreesAndReportsThem() {
-	src := &fakeSource{recs: []eslogger.Record{
+	src := &fakeSource{recs: []collect.Record{
 		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 		closeOf(rec(event.KindFileWrite, event.Proc{PID: child})),
@@ -82,7 +83,7 @@ func (s *RecordSuite) TestStoresOnlyTheEventsOfAgentTreesAndReportsThem() {
 
 func (s *RecordSuite) TestStoredEventsNameTheirSessionAndLineage() {
 	agentExec := rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe})
-	src := &fakeSource{recs: []eslogger.Record{
+	src := &fakeSource{recs: []collect.Record{
 		agentExec,
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 		rec(event.KindFileWrite, event.Proc{PID: child}),
@@ -108,7 +109,7 @@ func (s *RecordSuite) TestStoredEventsNameTheirSessionAndLineage() {
 func (s *RecordSuite) TestFileEventsGetTheClassOfTheirPathInTheirSession() {
 	secret := rec(event.KindFileRead, event.Proc{PID: child})
 	secret.Event.File.Path = "/Users/dev/.ssh/id_ed25519"
-	r := s.recorder(&fakeSource{recs: []eslogger.Record{
+	r := s.recorder(&fakeSource{recs: []collect.Record{
 		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 		rec(event.KindFileWrite, event.Proc{PID: child}),
@@ -128,12 +129,12 @@ func (s *RecordSuite) TestFileEventsGetTheClassOfTheirPathInTheirSession() {
 }
 
 func (s *RecordSuite) TestTheWritesOfOneOpenFileAreOneEventWithItsSizeBeforeAndAfter() {
-	withSize := func(kind event.Kind, size int64) eslogger.Record {
+	withSize := func(kind event.Kind, size int64) collect.Record {
 		r := rec(kind, event.Proc{PID: child})
 		r.Event.File.Stat = &event.FileStat{Size: size}
 		return r
 	}
-	r := s.recorder(&fakeSource{recs: []eslogger.Record{
+	r := s.recorder(&fakeSource{recs: []collect.Record{
 		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 		withSize(event.KindFileOpen, 100),
@@ -158,7 +159,7 @@ func (s *RecordSuite) TestTheWritesOfOneOpenFileAreOneEventWithItsSizeBeforeAndA
 }
 
 func (s *RecordSuite) TestAWriteWithNoCloseIsStoredBeforeTheExitOfItsProcess() {
-	r := s.recorder(&fakeSource{recs: []eslogger.Record{
+	r := s.recorder(&fakeSource{recs: []collect.Record{
 		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 		rec(event.KindFileWrite, event.Proc{PID: child}),
@@ -179,10 +180,10 @@ func (s *RecordSuite) TestAWriteWithNoCloseIsStoredBeforeTheExitOfItsProcess() {
 func (s *RecordSuite) TestWritesASessionRecordPerSessionWhenItStops() {
 	cases := []struct {
 		name string
-		recs []eslogger.Record
+		recs []collect.Record
 		want func(r event.SessionRecord)
 	}{
-		{"an agent still running is written open with every event counted", []eslogger.Record{
+		{"an agent still running is written open with every event counted", []collect.Record{
 			rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 			rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
 			rec(event.KindFileWrite, event.Proc{PID: child}),
@@ -191,7 +192,7 @@ func (s *RecordSuite) TestWritesASessionRecordPerSessionWhenItStops() {
 			s.Equal(3, r.Events.Total)
 			s.Equal(workDir, r.Workspace)
 		}},
-		{"an agent that exited is written ended, with its exit counted", []eslogger.Record{
+		{"an agent that exited is written ended, with its exit counted", []collect.Record{
 			rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe}),
 			rec(event.KindProcExit, event.Proc{PID: agent}),
 		}, func(r event.SessionRecord) {
@@ -214,7 +215,7 @@ func (s *RecordSuite) TestWritesASessionRecordPerSessionWhenItStops() {
 }
 
 func (s *RecordSuite) TestQuietReadsAreMergedOrLeftOutAndCountedInASummary() {
-	readOf := func(path string) eslogger.Record {
+	readOf := func(path string) collect.Record {
 		r := rec(event.KindFileRead, event.Proc{PID: seeded})
 		r.Event.File.Path = path
 		return r
@@ -223,18 +224,18 @@ func (s *RecordSuite) TestQuietReadsAreMergedOrLeftOutAndCountedInASummary() {
 	folder.Directory = true
 	cases := []struct {
 		name        string
-		recs        []eslogger.Record
+		recs        []collect.Record
 		wantEvents  int
 		wantCount   int
 		wantSummary *event.SummaryRecord
 	}{
-		{"three reads of one file are one event with a count of 3", []eslogger.Record{
+		{"three reads of one file are one event with a count of 3", []collect.Record{
 			readOf("/a"), readOf("/a"), readOf("/a"),
 		}, 1, 3, &event.SummaryRecord{Reads: 3, Merged: 2}},
-		{"reads of different files are all stored and need no summary", []eslogger.Record{
+		{"reads of different files are all stored and need no summary", []collect.Record{
 			readOf("/a"), readOf("/b"),
 		}, 2, 0, nil},
-		{"the open of a folder is not stored but is counted", []eslogger.Record{
+		{"the open of a folder is not stored but is counted", []collect.Record{
 			folder, readOf("/a"),
 		}, 1, 0, &event.SummaryRecord{Reads: 1, Directories: 1}},
 	}
@@ -264,12 +265,12 @@ func (s *RecordSuite) TestQuietReadsAreMergedOrLeftOutAndCountedInASummary() {
 
 func (s *RecordSuite) TestABurstOfReadsIsCappedButNoiseAndSecretsAreHandledApart() {
 	const burst = 2000
-	withPath := func(kind event.Kind, path string) eslogger.Record {
+	withPath := func(kind event.Kind, path string) collect.Record {
 		r := rec(kind, event.Proc{PID: child})
 		r.Event.File.Path = path
 		return r
 	}
-	recs := make([]eslogger.Record, 0, burst+4)
+	recs := make([]collect.Record, 0, burst+4)
 	recs = append(recs,
 		rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Cwd: workDir}),
 		rec(event.KindProcFork, event.Proc{PID: child, PPID: agent}),
@@ -307,36 +308,36 @@ func (s *RecordSuite) TestListingsAndBuildFilesAreCountedUnlessTheyMatter() {
 		cache  = "/Users/dev/Library/Caches/go-build/0a/0a12-d"
 		output = "/private/var/folders/ab/cd1234/T/go-build123/b001/exe/a.out"
 	)
-	on := func(kind event.Kind, path string) eslogger.Record {
+	on := func(kind event.Kind, path string) collect.Record {
 		r := rec(kind, event.Proc{PID: seeded})
 		r.Event.File.Path = path
 		return r
 	}
 	closed := on(event.KindFileWrite, cache)
 	closed.FromClose = true
-	renamed := func(from, to string) eslogger.Record {
+	renamed := func(from, to string) collect.Record {
 		r := on(event.KindFileRename, to)
 		r.Event.File.OldPath = from
 		return r
 	}
 	cases := []struct {
 		name       string
-		recs       []eslogger.Record
+		recs       []collect.Record
 		stored     int
 		listings   int
 		buildFiles int
 	}{
-		{"a folder listing is counted", []eslogger.Record{on(event.KindFileReaddir, workDir)}, 0, 1, 0},
-		{"a listing of a secret folder is stored", []eslogger.Record{on(event.KindFileReaddir, "/Users/dev/Library/Keychains")}, 1, 0, 0},
-		{"a create, read and delete in the build cache are counted", []eslogger.Record{
+		{"a folder listing is counted", []collect.Record{on(event.KindFileReaddir, workDir)}, 0, 1, 0},
+		{"a listing of a secret folder is stored", []collect.Record{on(event.KindFileReaddir, "/Users/dev/Library/Keychains")}, 1, 0, 0},
+		{"a create, read and delete in the build cache are counted", []collect.Record{
 			on(event.KindFileCreate, cache), on(event.KindFileRead, cache), on(event.KindFileDelete, cache),
 		}, 0, 0, 3},
-		{"the writes of one build file count once", []eslogger.Record{
+		{"the writes of one build file count once", []collect.Record{
 			on(event.KindFileWrite, cache), on(event.KindFileWrite, cache), closed,
 		}, 0, 0, 1},
-		{"a rename inside the build folders is counted", []eslogger.Record{renamed(output, cache)}, 0, 0, 1},
-		{"a rename out of the build folders is stored", []eslogger.Record{renamed(output, workDir+"/bin/app")}, 1, 0, 0},
-		{"an agent's config in a build folder is stored", []eslogger.Record{
+		{"a rename inside the build folders is counted", []collect.Record{renamed(output, cache)}, 0, 0, 1},
+		{"a rename out of the build folders is stored", []collect.Record{renamed(output, workDir+"/bin/app")}, 1, 0, 0},
+		{"an agent's config in a build folder is stored", []collect.Record{
 			on(event.KindFileRead, "/private/var/folders/ab/cd1234/T/go-build123/.mcp.json"),
 		}, 1, 0, 0},
 	}
@@ -362,43 +363,43 @@ func (s *RecordSuite) TestChangesToTempFilesAreCappedUnlessTheyMatter() {
 		temp = "/private/var/folders/ab/cd1234/T/"
 		over = 50
 	)
-	on := func(kind event.Kind, path string) eslogger.Record {
+	on := func(kind event.Kind, path string) collect.Record {
 		r := rec(kind, event.Proc{PID: seeded})
 		r.Event.File.Path = path
 		return r
 	}
-	closed := func(path string) eslogger.Record {
+	closed := func(path string) collect.Record {
 		r := on(event.KindFileWrite, path)
 		r.FromClose = true
 		return r
 	}
-	renamed := func(from, to string) eslogger.Record {
+	renamed := func(from, to string) collect.Record {
 		r := on(event.KindFileRename, to)
 		r.Event.File.OldPath = from
 		return r
 	}
-	burst := func(n int, dir string, eventsOn func(path string) []eslogger.Record) []eslogger.Record {
-		recs := make([]eslogger.Record, 0, n)
+	burst := func(n int, dir string, eventsOn func(path string) []collect.Record) []collect.Record {
+		recs := make([]collect.Record, 0, n)
 		for i := range n {
 			recs = append(recs, eventsOn(fmt.Sprintf("%sf%d", dir, i))...)
 		}
 		return recs
 	}
-	create := func(path string) []eslogger.Record { return []eslogger.Record{on(event.KindFileCreate, path)} }
+	create := func(path string) []collect.Record { return []collect.Record{on(event.KindFileCreate, path)} }
 	full := burst(maxInfoPerMinute, temp, create)
 	cases := []struct {
 		name   string
-		recs   []eslogger.Record
+		recs   []collect.Record
 		stored int
 		capped int
 	}{
 		{"creates past the cap are counted", burst(maxInfoPerMinute+over, temp, create), maxInfoPerMinute, over},
 		{"creates in the workspace are never capped", burst(maxInfoPerMinute+over, workDir+"/", create), maxInfoPerMinute + over, 0},
-		{"the writes of one open file use the cap once", burst(maxInfoPerMinute+over, temp, func(path string) []eslogger.Record {
-			return []eslogger.Record{on(event.KindFileWrite, path), on(event.KindFileWrite, path), closed(path)}
+		{"the writes of one open file use the cap once", burst(maxInfoPerMinute+over, temp, func(path string) []collect.Record {
+			return []collect.Record{on(event.KindFileWrite, path), on(event.KindFileWrite, path), closed(path)}
 		}), maxInfoPerMinute, over},
-		{"reads do not use up the cap of temp changes", append(burst(maxInfoPerMinute, workDir+"/", func(path string) []eslogger.Record {
-			return []eslogger.Record{on(event.KindFileRead, path)}
+		{"reads do not use up the cap of temp changes", append(burst(maxInfoPerMinute, workDir+"/", func(path string) []collect.Record {
+			return []collect.Record{on(event.KindFileRead, path)}
 		}), closed(temp+"payload")), maxInfoPerMinute + 1, 0},
 		{"a rename inside temp is capped", append(slices.Clone(full), renamed(temp+"a", temp+"b")), maxInfoPerMinute, 1},
 		{"a rename out of temp is stored", append(slices.Clone(full), renamed(temp+"a", workDir+"/a")), maxInfoPerMinute + 1, 0},
@@ -423,7 +424,7 @@ func (s *RecordSuite) TestChangesToTempFilesAreCappedUnlessTheyMatter() {
 func (s *RecordSuite) TestAFolderOpenIsNotCountedAsAnEventOfTheSession() {
 	folder := rec(event.KindFileRead, event.Proc{PID: seeded})
 	folder.Directory = true
-	r := s.recorder(&fakeSource{recs: []eslogger.Record{folder, rec(event.KindFileRead, event.Proc{PID: seeded})}})
+	r := s.recorder(&fakeSource{recs: []collect.Record{folder, rec(event.KindFileRead, event.Proc{PID: seeded})}})
 
 	s.Require().NoError(r.run(context.Background()))
 
@@ -463,7 +464,7 @@ func (s *RecordSuite) TestASeededAgentGetsASessionRecordWithoutAnyEvent() {
 }
 
 func (s *RecordSuite) TestAStopWritesEveryRecordAlreadyRead() {
-	src := &fakeSource{recs: []eslogger.Record{
+	src := &fakeSource{recs: []collect.Record{
 		rec(event.KindFileWrite, event.Proc{PID: seeded}),
 		rec(event.KindFileRead, event.Proc{PID: seeded}),
 	}, runUntilStopped: true, sent: make(chan struct{})}
@@ -483,7 +484,7 @@ func (s *RecordSuite) TestAStopWritesEveryRecordAlreadyRead() {
 func (s *RecordSuite) TestABatchTheStoreRefusesOnEveryTryStopsWithAnError() {
 	unwritable := rec(event.KindFileWrite, event.Proc{PID: seeded})
 	unwritable.Event.Time = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC) // JSON cannot hold the year
-	r := s.recorder(&fakeSource{recs: []eslogger.Record{unwritable}})
+	r := s.recorder(&fakeSource{recs: []collect.Record{unwritable}})
 	var logs bytes.Buffer
 	r.logger = slog.New(slog.NewTextHandler(&logs, nil))
 
@@ -594,14 +595,14 @@ func segmentRecords[T any](s *RecordSuite, dataDir, recordType string) []T {
 // fakeSource sends its records, then returns, or with runUntilStopped waits for the context to
 // end, as eslogger does.
 type fakeSource struct {
-	recs            []eslogger.Record
+	recs            []collect.Record
 	runUntilStopped bool
 	sent            chan struct{}
 	restarts        atomic.Int64
-	state           eslogger.State
+	state           collect.State
 }
 
-func (f *fakeSource) Run(ctx context.Context, out chan<- eslogger.Record) {
+func (f *fakeSource) Run(ctx context.Context, out chan<- collect.Record) {
 	for _, r := range f.recs {
 		out <- r
 	}
@@ -613,20 +614,20 @@ func (f *fakeSource) Run(ctx context.Context, out chan<- eslogger.Record) {
 	}
 }
 
-func (f *fakeSource) Stats() eslogger.Stats {
-	return eslogger.Stats{State: f.state, Restarts: f.restarts.Load()}
+func (f *fakeSource) Stats() collect.Stats {
+	return collect.Stats{State: f.state, Restarts: f.restarts.Load()}
 }
 
 // closeOf is r marked as the file.write of a close.
-func closeOf(r eslogger.Record) eslogger.Record {
+func closeOf(r collect.Record) collect.Record {
 	r.FromClose = true
 	return r
 }
 
-func rec(kind event.Kind, p event.Proc) eslogger.Record {
+func rec(kind event.Kind, p event.Proc) collect.Record {
 	ev := event.Event{RecordType: event.RecordTypeEvent, Time: t0, Source: eslogger.Source, Kind: kind, Proc: p}
 	if kind != event.KindProcExec && kind != event.KindProcFork && kind != event.KindProcExit {
 		ev.File = &event.File{Path: "/Users/dev/work/main.go"}
 	}
-	return eslogger.Record{Event: ev}
+	return collect.Record{Event: ev}
 }

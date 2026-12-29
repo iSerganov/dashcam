@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
@@ -184,7 +184,7 @@ func openSkip(err error) event.HashSkip {
 // check returns why the open file fd is not to be hashed, or "" when it is. A file on a network
 // or user-space volume, or one whose content is still in the cloud, is unreadable: a read of it
 // can wait without end.
-func check(fd int, want eslogger.FileVersion, maxSize int64) event.HashSkip {
+func check(fd int, want collect.FileVersion, maxSize int64) event.HashSkip {
 	var (
 		st unix.Stat_t
 		fs unix.Statfs_t

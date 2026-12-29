@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/store"
@@ -65,20 +65,20 @@ func (s *StatusSuite) TestStatusMatchesItsGoldens() {
 func statusGoldenCases() []statusGoldenCase {
 	return []statusGoldenCase{
 		{golden: "status/no-retention-yet"},
-		{golden: "status/recording", health: dashcamdHealth(eslogger.StateRunning, testNow.Add(-5*time.Second), time.Time{})},
+		{golden: "status/recording", health: dashcamdHealth(collect.StateRunning, testNow.Add(-5*time.Second), time.Time{})},
 		{
 			golden: "status/recording-json", args: argJSON,
-			health: dashcamdHealth(eslogger.StateRunning, testNow.Add(-5*time.Second), time.Time{}),
+			health: dashcamdHealth(collect.StateRunning, testNow.Add(-5*time.Second), time.Time{}),
 		},
 		{golden: "status/paused-for-an-hour", health: pausedHealth(testNow.Add(50 * time.Minute))},
 		{golden: "status/paused-until-resumed", health: pausedHealth(time.Time{})},
 		{
 			golden: "status/degraded-without-full-disk-access",
-			health: dashcamdHealth(eslogger.StateNoFullDiskAccess, testNow.Add(-5*time.Second), time.Time{}),
+			health: dashcamdHealth(collect.StateNoFullDiskAccess, testNow.Add(-5*time.Second), time.Time{}),
 		},
 		{
 			golden: "status/degraded-while-eslogger-restarts",
-			health: dashcamdHealth(eslogger.StateRestarting, testNow.Add(-5*time.Second), time.Time{}),
+			health: dashcamdHealth(collect.StateRestarting, testNow.Add(-5*time.Second), time.Time{}),
 		},
 		{golden: "status/degraded-after-macos-dropped-events", health: droppedHealth(testNow.Add(-9 * time.Minute))},
 		{golden: "status/recording-long-after-a-drop", health: droppedHealth(testNow.Add(-10 * time.Minute))},
@@ -88,11 +88,11 @@ func statusGoldenCases() []statusGoldenCase {
 		{golden: "status/network-off", health: withNetwork(health.NetworkOff)},
 		{
 			golden: "status/stopped-when-the-health-file-is-stale",
-			health: dashcamdHealth(eslogger.StateRunning, testNow.Add(-2*time.Minute), time.Time{}),
+			health: dashcamdHealth(collect.StateRunning, testNow.Add(-2*time.Minute), time.Time{}),
 		},
 		{
 			golden: "status/stopped-cleanly",
-			health: dashcamdHealth(eslogger.StateRunning, testNow.Add(-time.Minute), testNow.Add(-time.Minute)),
+			health: dashcamdHealth(collect.StateRunning, testNow.Add(-time.Minute), testNow.Add(-time.Minute)),
 		},
 		{
 			golden:    "status/after-a-retention-by-age",
@@ -188,12 +188,12 @@ func (s *StatusSuite) TestStatusRefusesAStoreThatDoesNotExistYet() {
 // stopped cleanly at stopped unless it is zero.
 // pausedHealth is a dashcamd paused from the app until until, whose eslogger is also restarting.
 func pausedHealth(until time.Time) *health.File {
-	f := dashcamdHealth(eslogger.StateRestarting, testNow.Add(-5*time.Second), time.Time{})
+	f := dashcamdHealth(collect.StateRestarting, testNow.Add(-5*time.Second), time.Time{})
 	f.Paused = &health.Paused{By: event.ByApp, UID: 501, Since: testNow.Add(-10 * time.Minute), Until: until}
 	return f
 }
 
-func dashcamdHealth(state eslogger.State, written, stopped time.Time) *health.File {
+func dashcamdHealth(state collect.State, written, stopped time.Time) *health.File {
 	return &health.File{
 		PID: 4242, Started: testNow.Add(-time.Hour), Written: written, Stopped: stopped, LastBatch: written,
 		Collector: health.Collector{
@@ -207,14 +207,14 @@ func dashcamdHealth(state eslogger.State, written, stopped time.Time) *health.Fi
 
 // droppedHealth is a running dashcamd's health file, whose eslogger last missed events at at.
 func droppedHealth(at time.Time) *health.File {
-	f := dashcamdHealth(eslogger.StateRunning, testNow.Add(-5*time.Second), time.Time{})
+	f := dashcamdHealth(collect.StateRunning, testNow.Add(-5*time.Second), time.Time{})
 	f.Collector.LastDropped = at
 	return f
 }
 
 // withNetwork is a running dashcamd's health file with network recording in state.
 func withNetwork(state string, problems ...string) *health.File {
-	f := dashcamdHealth(eslogger.StateRunning, testNow.Add(-5*time.Second), time.Time{})
+	f := dashcamdHealth(collect.StateRunning, testNow.Add(-5*time.Second), time.Time{})
 	f.Network = &health.Network{
 		State: state, Problems: problems, Flows: 3, Connects: 1250, Dropped: 40, NettopRestarts: 1,
 		DNSInterfaces: 2, Names: 310,
@@ -231,7 +231,7 @@ func lowTwoWeeks() *health.File {
 // keptTwoWeeks is a running dashcamd's health file, from one that keeps the events of level as
 // long as the main chain, 14 days.
 func keptTwoWeeks(level event.Level) *health.File {
-	f := dashcamdHealth(eslogger.StateRunning, testNow, time.Time{})
+	f := dashcamdHealth(collect.StateRunning, testNow, time.Time{})
 	r := store.DefaultRetention
 	r.LevelAge[level] = r.MaxAge
 	f.Retention = health.RetentionOf(r)
@@ -239,7 +239,7 @@ func keptTwoWeeks(level event.Level) *health.File {
 }
 
 func oneDayRetention() *health.File {
-	f := dashcamdHealth(eslogger.StateRunning, testNow, time.Time{})
+	f := dashcamdHealth(collect.StateRunning, testNow, time.Time{})
 	f.Retention = health.RetentionOf(store.Retention{MaxAge: 24 * time.Hour, MaxBytes: 1 << 30})
 	return f
 }

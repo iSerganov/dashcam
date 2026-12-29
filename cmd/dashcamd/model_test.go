@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/sessionfile"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
@@ -181,7 +181,7 @@ func (s *RecordSuite) TestNoReaderMeansNoModelCountsAndNoPanics() {
 
 func (s *RecordSuite) TestEventsAfterTheAgentsExecCarryItsFlagModel() {
 	exec := rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe, Args: []string{claude, modelFlag, opusAlias}})
-	r := s.recorder(&fakeSource{recs: []eslogger.Record{exec, rec(event.KindFileRead, event.Proc{PID: agent})}})
+	r := s.recorder(&fakeSource{recs: []collect.Record{exec, rec(event.KindFileRead, event.Proc{PID: agent})}})
 
 	s.Require().NoError(r.run(context.Background()))
 
@@ -204,7 +204,7 @@ func (s *RecordSuite) TestAModelReadBeforeTheStopIsListedInTheLastSessionRecord(
 	exec := rec(event.KindProcExec, event.Proc{PID: agent, PPID: shell, Exe: claudeExe})
 	write := rec(event.KindFileWrite, event.Proc{PID: agent, UID: uid})
 	write.Event.File.Path = sessionPath
-	r := s.recorder(&fakeSource{recs: []eslogger.Record{exec, write}})
+	r := s.recorder(&fakeSource{recs: []collect.Record{exec, write}})
 	r.cfg.timing.flushEvery = time.Hour
 	r.files = &fakeModelReader{results: make(chan sessionfile.Result, 1)}
 

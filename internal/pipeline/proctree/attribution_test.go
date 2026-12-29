@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
@@ -33,7 +33,7 @@ const (
 // astep is one record and the session and lineage the tree must give it. An empty session means
 // the event is dropped, and a nil lineage is not checked.
 type astep struct {
-	rec     eslogger.Record
+	rec     collect.Record
 	session string
 	lineage []string
 }
@@ -107,7 +107,7 @@ func (s *AttributionSuite) TestKeepAttributesEventsToTheirSession() {
 func (s *AttributionSuite) TestAttributionNamesTheAgentAndItsPID() {
 	cases := []struct {
 		name      string
-		rec       eslogger.Record
+		rec       collect.Record
 		wantAgent event.Agent
 	}{
 		{
@@ -162,22 +162,22 @@ func (s *AttributionSuite) TestSessionChangesAreReportedOnceAndInOrder() {
 	}
 	cases := []struct {
 		name  string
-		steps []eslogger.Record
+		steps []collect.Record
 		want  []SessionChange
 	}{
-		{"a session opens at the agent's exec and closes at its exit", []eslogger.Record{
+		{"a session opens at the agent's exec and closes at its exit", []collect.Record{
 			exec(agent, shell, "/usr/local/bin/claude", ""), exit(agent),
 		}, []SessionChange{open("s1", agent, claudeCode), closed("s1", agent, claudeCode)}},
-		{"a session stays open while a child outlives the agent", []eslogger.Record{
+		{"a session stays open while a child outlives the agent", []collect.Record{
 			exec(agent, shell, "/usr/local/bin/claude", ""), forkExe(child, agent, "/bin/zsh"), exit(agent),
 		}, []SessionChange{open("s1", agent, claudeCode)}},
-		{"the child's exit then closes it", []eslogger.Record{
+		{"the child's exit then closes it", []collect.Record{
 			exec(agent, shell, "/usr/local/bin/claude", ""), forkExe(child, agent, "/bin/zsh"), exit(agent), exit(child),
 		}, []SessionChange{open("s1", agent, claudeCode), closed("s1", agent, claudeCode)}},
-		{"a reused PID closes the session it held the last process of, and the session starts when the agent did", []eslogger.Record{
+		{"a reused PID closes the session it held the last process of, and the session starts when the agent did", []collect.Record{
 			withStart(exec(agent, shell, "/usr/local/bin/claude", ""), 10), withStart(write(agent), 5000),
 		}, []SessionChange{startedAt(open("s1", agent, claudeCode), 10), closed("s1", agent, claudeCode)}},
-		{"two agents are two sessions", []eslogger.Record{
+		{"two agents are two sessions", []collect.Record{
 			exec(agent, shell, "/usr/local/bin/claude", ""), exec(400, shell, "/usr/local/bin/claude", ""), exit(400),
 		}, []SessionChange{open("s1", agent, claudeCode), open("s2", 400, claudeCode), closed("s2", 400, claudeCode)}},
 	}
@@ -316,18 +316,18 @@ func startedAt(c SessionChange, sec int) SessionChange {
 }
 
 // withStart sets the acting process's start time, in seconds after a fixed instant.
-func withStart(rec eslogger.Record, sec int) eslogger.Record {
+func withStart(rec collect.Record, sec int) collect.Record {
 	rec.Start = time.Unix(1_800_000_000+int64(sec), 0)
 	return rec
 }
 
-func forkExe(child, parent int, exe string) eslogger.Record {
+func forkExe(child, parent int, exe string) collect.Record {
 	return record(event.KindProcFork, event.Proc{PID: child, PPID: parent, Exe: exe})
 }
 
 func (s *AttributionSuite) TestLookupAnswersForTrackedProcessesWithoutChangingTheTree() {
 	tree := New([]string{claude}, WithSessionIDs(sequentialIDs()))
-	for _, rec := range []eslogger.Record{
+	for _, rec := range []collect.Record{
 		withStart(exec(agent, shell, "/usr/local/bin/claude", ""), 10),
 		withStart(forkExe(child, agent, "/bin/zsh"), 20),
 	} {

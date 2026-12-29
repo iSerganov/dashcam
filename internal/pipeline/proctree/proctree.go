@@ -11,7 +11,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/pipeline/agentid"
 )
@@ -209,7 +209,7 @@ func (pt *procTable) hasAncestorIn(pid int, match func(pid int) bool) bool {
 // A process that started an agent inside another agent's tree stays in that tree's session.
 // A tracked PID whose process started at another time than the tracked one is a reused PID, and
 // is forgotten.
-func (t *Tree) Keep(rec *eslogger.Record) (Attribution, bool) {
+func (t *Tree) Keep(rec *collect.Record) (Attribution, bool) {
 	p := &rec.Event.Proc
 	m := t.members[p.PID]
 	if m != nil && !m.heldBy(rec.Start) {
@@ -281,7 +281,7 @@ func (t *Tree) grow(queue []int, table *procTable) {
 
 // onExec returns the member an exec belongs to: the process itself when it is tracked, a child of
 // a tracked parent, or the root of a new session when it starts an agent; nil otherwise.
-func (t *Tree) onExec(rec *eslogger.Record, m *member) *member {
+func (t *Tree) onExec(rec *collect.Record, m *member) *member {
 	p, at := &rec.Event.Proc, rec.Event.Time
 	switch parent := t.members[p.PPID]; {
 	case m != nil:
@@ -302,7 +302,7 @@ func (t *Tree) onExec(rec *eslogger.Record, m *member) *member {
 
 // onFork returns the child a fork made when its parent is tracked, and nil otherwise. A tracked
 // PID the fork reuses is forgotten first.
-func (t *Tree) onFork(rec *eslogger.Record) *member {
+func (t *Tree) onFork(rec *collect.Record) *member {
 	p := &rec.Event.Proc
 	t.forget(p.PID)
 	parent := t.members[p.PPID]

@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"net/url"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
 // decodeLaunchItemAdd records the program a new login or launch item runs, or the item's
 // plist when it names no program.
-func decodeLaunchItemAdd(raw json.RawMessage, rec *Record) (bool, error) {
+func decodeLaunchItemAdd(raw json.RawMessage, rec *collect.Record) (bool, error) {
 	p, err := payload[struct {
 		requester
 
@@ -23,7 +24,7 @@ func decodeLaunchItemAdd(raw json.RawMessage, rec *Record) (bool, error) {
 		return false, err
 	}
 	p.setActor(rec)
-	return true, rec.setFile(event.KindOSPersist, "executable_path", file{Path: cmp.Or(p.ExecutablePath, fileURLPath(p.Item.URL))})
+	return true, setFile(rec, event.KindOSPersist, "executable_path", file{Path: cmp.Or(p.ExecutablePath, fileURLPath(p.Item.URL))})
 }
 
 // fileURLPath returns the path of a file:// URL, or "" for any other string.
@@ -37,7 +38,7 @@ func fileURLPath(s string) string {
 
 // decodeTaskAccess decodes get_task, trace and remote_thread_create: Proc reached into the
 // memory of Target.
-func decodeTaskAccess(raw json.RawMessage, rec *Record) (bool, error) {
+func decodeTaskAccess(raw json.RawMessage, rec *collect.Record) (bool, error) {
 	p, err := payload[struct {
 		Target *process `json:"target"`
 	}](raw)

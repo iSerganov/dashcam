@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
@@ -401,6 +402,6 @@ func abs(s *EndToEndSuite, path string) string {
 }
 
 // folderOpen is true for the open of a folder, which dashcamd decodes but does not store.
-func folderOpen(rec *eslogger.Record) bool {
+func folderOpen(rec *collect.Record) bool {
 	return rec.Directory && rec.Event.Kind == event.KindFileRead
 }
