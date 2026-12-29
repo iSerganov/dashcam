@@ -6,7 +6,7 @@ import (
 	"maps"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/sessionfile"
+	"github.com/iSerganov/dashcam/internal/collect/sessionfile"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/modelid"
@@ -46,6 +46,13 @@ type modelState struct {
 	detected int64
 	skipped  map[string]int64
 	long     int64
+}
+
+// modelQueue is how many session-file reads and forgotten sessions wait for the reader.
+const modelQueue = 256
+
+func newModelReader() modelReader {
+	return sessionfile.New(modelQueue)
 }
 
 func newModelState(reader modelReader) *modelState {

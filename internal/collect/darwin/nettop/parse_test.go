@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
 )
 
@@ -31,32 +32,32 @@ const (
 )
 
 func (s *ParseSuite) TestRows() {
-	want4 := nettop.Flow{
+	want4 := collect.Flow{
 		PID: 4242, Proto: proto, In: 1000, Out: 2000,
 		Local: netip.MustParseAddrPort("192.0.2.10:50000"), Remote: netip.MustParseAddrPort("198.51.100.7:443"),
 	}
-	want6 := nettop.Flow{
+	want6 := collect.Flow{
 		PID: 4242, Proto: proto, In: 30, Out: 40,
 		Local: netip.MustParseAddrPort("[2001:db8::10]:50001"), Remote: netip.MustParseAddrPort("[2001:db8:1::7]:443"),
 	}
 	tests := []struct {
 		name  string
 		lines []string
-		want  []nettop.Flow
+		want  []collect.Flow
 	}{
-		{"ipv4 flow takes the pid of the process row before it", []string{agent, flow4}, []nettop.Flow{want4}},
+		{"ipv4 flow takes the pid of the process row before it", []string{agent, flow4}, []collect.Flow{want4}},
 		{
 			"ipv6 flow has a dot before the port",
 			[]string{agent, flow6},
-			[]nettop.Flow{want6},
+			[]collect.Flow{want6},
 		},
 		{"listening socket is skipped", []string{agent, listen}, nil},
-		{"process name with dots and spaces still gives the pid", []string{"10:00:00.0,my.tool name.77,,,1,2,0,0,0,,,,,,,,,,,,", flow4}, []nettop.Flow{{
+		{"process name with dots and spaces still gives the pid", []string{"10:00:00.0,my.tool name.77,,,1,2,0,0,0,,,,,,,,,,,,", flow4}, []collect.Flow{{
 			PID: 77, Proto: proto, In: 1000, Out: 2000, Local: want4.Local, Remote: want4.Remote,
 		}}},
 		{"flow with no process row before it is dropped", []string{flow4}, nil},
 		{"process row with no pid drops the flows after it", []string{agent, "10:00:00.2,agent,,,1,2,0,0,0,,,,,,,,,,,,", flow4}, nil},
-		{"each flow takes the pid of the nearest process row above it", []string{agent, flow4, "10:00:00.3,other.77,,,1,2,0,0,0,,,,,,,,,,,,", flow6}, []nettop.Flow{want4, {
+		{"each flow takes the pid of the nearest process row above it", []string{agent, flow4, "10:00:00.3,other.77,,,1,2,0,0,0,,,,,,,,,,,,", flow6}, []collect.Flow{want4, {
 			PID: 77, Proto: proto, In: 30, Out: 40, Local: want6.Local, Remote: want6.Remote,
 		}}},
 		{"negative byte count is dropped", []string{agent, negative}, nil},
@@ -92,7 +93,7 @@ func (s *ParseSuite) TestAHeaderEndsTheSample() {
 	defer func() { _ = f.Close() }()
 
 	var p nettop.Parser
-	var samples [][]nettop.Flow
+	var samples [][]collect.Flow
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		if flows := p.Line(sc.Text()); flows != nil {
@@ -117,7 +118,7 @@ func (s *ParseSuite) TestASampleIsBounded() {
 	s.Len(p.Flush(), 50_000)
 }
 
-func (s *ParseSuite) parse(lines ...string) []nettop.Flow {
+func (s *ParseSuite) parse(lines ...string) []collect.Flow {
 	var p nettop.Parser
 	for _, l := range lines {
 		s.Nil(p.Line(l), "no sample ends before the next header")

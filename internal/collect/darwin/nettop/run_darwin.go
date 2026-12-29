@@ -14,6 +14,7 @@ import (
 
 	"github.com/creack/pty"
 
+	"github.com/iSerganov/dashcam/internal/collect"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/supervise"
 )
 
@@ -70,7 +71,7 @@ func (s *Supervisor) Restarts() int {
 // Run sends the flows of every sample to out until ctx ends. A sample is sent when the header of
 // the next one arrives, so about a second late, and the last sample before nettop exits is lost.
 // A slow reader of out slows nettop down. Run returns once nettop has stopped.
-func (s *Supervisor) Run(ctx context.Context, out chan<- []Flow) {
+func (s *Supervisor) Run(ctx context.Context, out chan<- []collect.Flow) {
 	s.loop.Run(ctx, func(ctx context.Context) error { return s.runOnce(ctx, out) }, func() {
 		s.mu.Lock()
 		s.restarts++
@@ -78,7 +79,7 @@ func (s *Supervisor) Run(ctx context.Context, out chan<- []Flow) {
 	})
 }
 
-func (s *Supervisor) runOnce(ctx context.Context, out chan<- []Flow) error {
+func (s *Supervisor) runOnce(ctx context.Context, out chan<- []collect.Flow) error {
 	// One run for every process, a sample a second, until stopped, with exact numeric output.
 	cmd := exec.CommandContext(ctx, s.path, "-L", "0", "-s", "1", "-n", "-x", "-m", "tcp") //nolint:gosec // the path is dashcamd's own setting
 	// pty starts nettop in its own session, so it leads its own process group.
@@ -95,7 +96,7 @@ func (s *Supervisor) runOnce(ctx context.Context, out chan<- []Flow) error {
 	return supervise.Wait(ctx, cmd, readErr)
 }
 
-func (s *Supervisor) read(ctx context.Context, sc *bufio.Scanner, out chan<- []Flow) error {
+func (s *Supervisor) read(ctx context.Context, sc *bufio.Scanner, out chan<- []collect.Flow) error {
 	sc.Buffer(make([]byte, 0, 64<<10), maxLine)
 	var p Parser
 	for sc.Scan() {

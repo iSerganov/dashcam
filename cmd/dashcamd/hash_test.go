@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/iSerganov/dashcam/internal/collect"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
+	"github.com/iSerganov/dashcam/internal/collect/filehash"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"

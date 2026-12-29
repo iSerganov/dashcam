@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/dnscap"
+	"github.com/iSerganov/dashcam/internal/collect/dnscap"
 )
 
 type DecodeSuite struct {

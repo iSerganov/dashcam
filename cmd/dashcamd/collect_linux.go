@@ -17,18 +17,10 @@ func networkSources(config, *slog.Logger) network {
 	return network{}
 }
 
-func newHasher() hasher {
-	return nil
-}
-
 func usageReader() func(pid int) (procUsage, bool) {
 	return nil
 }
 
 func lineageReader() func(pid int) []proctree.Proc {
-	return nil
-}
-
-func newModelReader() modelReader {
 	return nil
 }

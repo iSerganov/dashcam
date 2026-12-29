@@ -1,5 +1,3 @@
-//go:build darwin
-
 package sessionfile
 
 import (
@@ -10,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 
 	"github.com/iSerganov/dashcam/internal/pipeline/modelid"
 )
@@ -45,7 +42,7 @@ type record struct {
 // long to decode. It leaves the offset at the start of a line it has not finished, so the next
 // read takes in all of it.
 func (r *Reader) scan(
-	ctx context.Context, f *os.File, fr *file, size int64, kind modelid.Kind,
+	ctx context.Context, f io.ReadSeeker, fr *file, size int64, kind modelid.Kind,
 ) (models []string, long int, err error) {
 	if _, err = f.Seek(fr.offset, io.SeekStart); err != nil {
 		return nil, 0, err

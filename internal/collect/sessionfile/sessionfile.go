@@ -1,15 +1,13 @@
-//go:build darwin
-
 package sessionfile
 
 import (
 	"bufio"
 	"context"
 	"errors"
-	"os"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/iSerganov/dashcam/internal/collect/localfile"
 	"github.com/iSerganov/dashcam/internal/pipeline/modelid"
 )
 
@@ -43,7 +41,7 @@ type request struct {
 // file is how far a followed session file was read.
 type file struct {
 	session string
-	dev     int32
+	dev     int64
 	ino     uint64
 	offset  int64
 	// skipping is set while the read is inside a line it does not decode: the first, partial
@@ -126,7 +124,7 @@ func (r *Reader) drop(session string) {
 // nothing to tell.
 func (r *Reader) read(ctx context.Context, j Job) (Result, bool) {
 	res := Result{Session: j.Session, Agent: j.Agent, Subagent: j.Kind == modelid.KindClaudeSubagent}
-	fd, err := unix.Open(j.Path, unix.O_RDONLY|unix.O_NOFOLLOW_ANY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	f, err := localfile.Open(j.Path)
 	switch {
 	case errors.Is(err, unix.ENOENT):
 		delete(r.files, j.Path)
@@ -138,32 +136,31 @@ func (r *Reader) read(ctx context.Context, j Job) (Result, bool) {
 		res.Skipped = SkipUnreadable
 		return res, true
 	}
-	f := os.NewFile(uintptr(fd), j.Path)
 	defer func() { _ = f.Close() }()
-	st, skipped := check(fd, j.UID)
+	info, skipped := check(f, j.UID)
 	if skipped != "" {
 		res.Skipped = skipped
 		return res, true
 	}
-	followed := r.follow(j, &st)
-	res.Models, res.LongLines, err = r.scan(ctx, f, followed, st.Size, j.Kind)
+	followed := r.follow(j, info)
+	res.Models, res.LongLines, err = r.scan(ctx, f, followed, info.Size, j.Kind)
 	if err != nil {
 		res.Skipped = SkipUnreadable
 	}
 	return res, len(res.Models) > 0 || res.LongLines > 0 || res.Skipped != ""
 }
 
-// follow returns what is known of j's file, st, starting again from its tail when the file is
+// follow returns what is known of j's file, which info describes, starting again from its tail when the file is
 // new, replaced or cut short.
-func (r *Reader) follow(j Job, st *unix.Stat_t) *file {
+func (r *Reader) follow(j Job, info localfile.Info) *file {
 	f := r.files[j.Path]
-	if f == nil || f.dev != st.Dev || f.ino != st.Ino || st.Size < f.offset {
+	if f == nil || f.dev != info.Dev || f.ino != info.Ino || info.Size < f.offset {
 		if f == nil && len(r.files) >= maxFiles {
 			r.evict()
 		}
-		f = &file{dev: st.Dev, ino: st.Ino}
-		if st.Size > Tail {
-			f.offset, f.skipping = st.Size-Tail, true
+		f = &file{dev: info.Dev, ino: info.Ino}
+		if info.Size > Tail {
+			f.offset, f.skipping = info.Size-Tail, true
 		}
 		r.files[j.Path] = f
 	}
@@ -186,24 +183,19 @@ func (r *Reader) evict() {
 	delete(r.files, oldest)
 }
 
-// check returns the open file fd's status, or why it is not to be read. A file on a network or
-// user-space volume, or one whose content is still in the cloud, is not local: a read of it can
-// wait without end. A file owned by anyone but uid was not the agent's to write.
-func check(fd, uid int) (unix.Stat_t, string) {
-	var (
-		st unix.Stat_t
-		fs unix.Statfs_t
-	)
-	if unix.Fstat(fd, &st) != nil || unix.Fstatfs(fd, &fs) != nil {
-		return st, SkipUnreadable
-	}
+// check returns what f is, or why it is not to be read: a read of a file that is not local can
+// wait without end, and a file owned by anyone but uid was not the agent's to write.
+func check(f *localfile.File, uid int) (localfile.Info, string) {
+	info, err := f.Info()
 	switch {
-	case st.Mode&unix.S_IFMT != unix.S_IFREG:
-		return st, SkipNotRegular
-	case int64(st.Uid) != int64(uid):
-		return st, SkipNotOwned
-	case fs.Flags&unix.MNT_LOCAL == 0 || st.Flags&unix.SF_DATALESS != 0:
-		return st, SkipNotLocal
+	case err != nil:
+		return info, SkipUnreadable
+	case !info.Regular:
+		return info, SkipNotRegular
+	case info.UID != uid:
+		return info, SkipNotOwned
+	case !info.Local:
+		return info, SkipNotLocal
 	}
-	return st, ""
+	return info, ""
 }

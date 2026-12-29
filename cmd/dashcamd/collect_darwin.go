@@ -3,14 +3,11 @@ package main
 import (
 	"log/slog"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/dnscap"
+	"github.com/iSerganov/dashcam/internal/collect/darwin/bpfcap"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/eslogger"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/sessionfile"
 	"github.com/iSerganov/dashcam/internal/collect/darwin/sockets"
 	"github.com/iSerganov/dashcam/internal/pipeline/flows"
-	"github.com/iSerganov/dashcam/internal/pipeline/gitdiff"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 )
 
@@ -23,7 +20,7 @@ func collector(cfg config, logger *slog.Logger) (source, func() ([]proctree.Proc
 func networkSources(cfg config, logger *slog.Logger) network {
 	n := network{
 		counter: nettop.New(nettop.Config{Path: cfg.nettop, Logger: logger}),
-		capture: dnscap.New(dnscap.Config{Logger: logger}),
+		capture: bpfcap.New(bpfcap.Config{Logger: logger}),
 	}
 	if sockets.Available() {
 		n.sockets = snapshot
@@ -47,20 +44,6 @@ func snapshot(pids []int) []flows.Process {
 // lineageReader returns proctree.Lineage, which reads a process's parents for the scorer.
 func lineageReader() func(pid int) []proctree.Proc {
 	return proctree.Lineage
-}
-
-// Hash workers and queue length: placeholders, to be set from a measured agent session.
-const hashWorkers, hashQueue = 2, 256
-
-func newHasher() hasher {
-	return filehash.New(hashWorkers, hashQueue, filehash.MaxSize, gitdiff.Count)
-}
-
-// modelQueue is how many session-file reads and forgotten sessions wait for the reader.
-const modelQueue = 256
-
-func newModelReader() modelReader {
-	return sessionfile.New(modelQueue)
 }
 
 // usageReader returns sockets.UsageOf as the recorder takes it, or nil in a build that cannot

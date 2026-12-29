@@ -1,5 +1,3 @@
-//go:build darwin
-
 package sessionfile
 
 import (
@@ -89,8 +87,9 @@ func (s *SessionFileSuite) TestReadTakesOnlyCompleteLinesAddedSinceTheLastRead()
 		{"the same model in new lines reports nothing", assistant(opus),
 			func(path string) { s.appendTo(path, assistant(opus)) }, 0, nil},
 		{"a file put in place of the last one is read from its start", assistant(opus), func(path string) {
-			s.Require().NoError(os.Remove(path))
-			s.write(filepath.Dir(path), assistant(opus))
+			// Linux gives a new file the inode of one just deleted, so the new file is written first.
+			next := s.write(s.tempDir(), assistant(opus))
+			s.Require().NoError(os.Rename(next, path))
 		}, 0, []string{opus}},
 		{"a file cut short is read again from its start", assistant(opus) + assistant(sonnet), func(path string) {
 			s.Require().NoError(os.WriteFile(path, []byte(assistant(opus)), 0o600))

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/collect"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/pipeline/proctree"
 	"github.com/iSerganov/dashcam/internal/score"
@@ -113,7 +112,7 @@ func (s *RecordSuite) TestAnUploadAfterASecretReadIsR02AndRelatesTheRead() {
 	read.Event.File.Path, read.Event.Time = awsKeys, time.Now()
 	socks := newFakeSockets()
 	socks.set(seeded, conn)
-	counter := &fakeCounter{sample: []nettop.Flow{{PID: seeded, Proto: tcp, Local: local, Remote: remote, Out: 4096}}, running: true}
+	counter := &fakeCounter{sample: []collect.Flow{{PID: seeded, Proto: tcp, Local: local, Remote: remote, Out: 4096}}, running: true}
 	r, stop := s.startNetRecorder(&fakeSource{recs: []collect.Record{read}, runUntilStopped: true}, network{sockets: socks.snapshot, counter: counter})
 	s.Eventually(func() bool { return len(s.netEvents(r, event.KindNetConnect)) == 1 }, 5*time.Second, 5*time.Millisecond)
 	s.waitForBytesCounted(counter)

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/suite"
+
+	"github.com/iSerganov/dashcam/internal/collect"
 )
 
 type RunSuite struct {
@@ -71,7 +73,7 @@ func (s *RunSuite) TestRunReturnsWhileItsReaderIsStalled() {
 	s.Require().NoError(root.WriteFile("samples.csv", append(sample, sample...), 0o600))
 	lines := filepath.Join(dir, "samples.csv")
 	sup := s.supervisor(fake{lines: lines})
-	out := make(chan []Flow, 1)
+	out := make(chan []collect.Flow, 1)
 	stop := s.startWith(sup, out)
 
 	s.Eventually(func() bool { return len(out) == 1 }, 5*time.Second, 10*time.Millisecond,
@@ -94,7 +96,7 @@ type fake struct {
 	lines, pgid, exit string
 }
 
-func (s *RunSuite) run(f fake) (*Supervisor, chan []Flow, func()) {
+func (s *RunSuite) run(f fake) (*Supervisor, chan []collect.Flow, func()) {
 	sup := s.supervisor(f)
 	out, stop := s.start(sup)
 	return sup, out, stop
@@ -119,13 +121,13 @@ func (s *RunSuite) supervisor(f fake) *Supervisor {
 }
 
 // start runs sup until the test ends or stop is called. stop returns once Run has returned.
-func (s *RunSuite) start(sup *Supervisor) (chan []Flow, func()) {
-	out := make(chan []Flow, 1000)
+func (s *RunSuite) start(sup *Supervisor) (chan []collect.Flow, func()) {
+	out := make(chan []collect.Flow, 1000)
 	return out, s.startWith(sup, out)
 }
 
 // startWith runs sup on out until the test ends or the returned stop is called.
-func (s *RunSuite) startWith(sup *Supervisor, out chan []Flow) func() {
+func (s *RunSuite) startWith(sup *Supervisor, out chan []collect.Flow) func() {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -144,7 +146,7 @@ func (s *RunSuite) startWith(sup *Supervisor, out chan []Flow) func() {
 	return stop
 }
 
-func (s *RunSuite) receive(out chan []Flow) []Flow {
+func (s *RunSuite) receive(out chan []collect.Flow) []collect.Flow {
 	select {
 	case flows := <-out:
 		return flows

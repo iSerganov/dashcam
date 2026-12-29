@@ -1,5 +1,3 @@
-//go:build darwin
-
 package filehash
 
 import (
@@ -35,48 +33,44 @@ func (s *FilehashSuite) TestHashHashesOnlyARegularFileThatIsStillTheVersionItsCl
 	sum := hex.EncodeToString(digest[:])
 	in := s.mainGo
 	cases := []struct {
-		name            string
-		prepare         func(dir string) (string, collect.FileVersion)
-		maxSize         int64
-		wantSHA256      string
-		wantSkipped     event.HashSkip
-		wantQuarantined bool
+		name        string
+		prepare     func(dir string) (string, collect.FileVersion)
+		maxSize     int64
+		wantSHA256  string
+		wantSkipped event.HashSkip
 	}{
-		{"a regular file is hashed", in(func(string, *collect.FileVersion) {}), MaxSize, sum, "", false},
-		{"a quarantined file is hashed and flagged", in(func(path string, _ *collect.FileVersion) {
-			s.Require().NoError(unix.Setxattr(path, quarantineAttr, []byte("0081;675a1b2c;Safari;"), 0))
-		}), MaxSize, sum, "", true},
-		{"a file over the cap is not hashed", in(func(string, *collect.FileVersion) {}), 4, "", event.HashTooLarge, false},
+		{"a regular file is hashed", in(func(string, *collect.FileVersion) {}), MaxSize, sum, ""},
+		{"a file over the cap is not hashed", in(func(string, *collect.FileVersion) {}), 4, "", event.HashTooLarge},
 		{"a file whose size changed after its close is not hashed", in(func(_ string, want *collect.FileVersion) {
 			want.Size--
-		}), MaxSize, "", event.HashChanged, false},
+		}), MaxSize, "", event.HashChanged},
 		{"a file whose mtime changed after its close is not hashed", in(func(_ string, want *collect.FileVersion) {
 			want.Mtime = want.Mtime.Add(-time.Second)
-		}), MaxSize, "", event.HashChanged, false},
+		}), MaxSize, "", event.HashChanged},
 		{"another file put at the path after the close is not hashed", in(func(_ string, want *collect.FileVersion) {
 			want.Ino++
-		}), MaxSize, "", event.HashChanged, false},
+		}), MaxSize, "", event.HashChanged},
 		{"a file removed after its close is not hashed", in(func(path string, _ *collect.FileVersion) {
 			s.Require().NoError(os.Remove(path))
-		}), MaxSize, "", event.HashChanged, false},
+		}), MaxSize, "", event.HashChanged},
 		{"a file that cannot be opened is unreadable", in(func(path string, _ *collect.FileVersion) {
 			s.Require().NoError(os.Chmod(path, 0))
-		}), MaxSize, "", event.HashUnreadable, false},
+		}), MaxSize, "", event.HashUnreadable},
 		{"a symlink is not followed", in(func(path string, _ *collect.FileVersion) {
 			s.Require().NoError(os.Rename(path, path+".target"))
 			s.Require().NoError(os.Symlink(path+".target", path))
-		}), MaxSize, "", event.HashNotRegular, false},
+		}), MaxSize, "", event.HashNotRegular},
 		{"a symlinked folder in the path is not followed", func(dir string) (string, collect.FileVersion) {
 			s.Require().NoError(os.Mkdir(filepath.Join(dir, "real"), 0o700))
 			want := s.written(filepath.Join(dir, "real", "main.go"))
 			s.Require().NoError(os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "link")))
 			return filepath.Join(dir, "link", "main.go"), want
-		}, MaxSize, "", event.HashNotRegular, false},
+		}, MaxSize, "", event.HashNotRegular},
 		{"a FIFO is not read", func(dir string) (string, collect.FileVersion) {
 			path := filepath.Join(dir, "main.go")
 			s.Require().NoError(unix.Mkfifo(path, 0o600))
 			return path, collect.FileVersion{}
-		}, MaxSize, "", event.HashNotRegular, false},
+		}, MaxSize, "", event.HashNotRegular},
 	}
 	for _, c := range cases {
 		s.Run(c.name, func() {
@@ -84,7 +78,7 @@ func (s *FilehashSuite) TestHashHashesOnlyARegularFileThatIsStillTheVersionItsCl
 
 			got := Hash(s.T().Context(), Job{Key: 7, Path: path, Want: want}, c.maxSize, nil)
 
-			s.Equal(Result{Key: 7, SHA256: c.wantSHA256, Skipped: c.wantSkipped, Quarantined: c.wantQuarantined}, got)
+			s.Equal(Result{Key: 7, SHA256: c.wantSHA256, Skipped: c.wantSkipped}, got)
 		})
 	}
 }
