@@ -9,6 +9,7 @@ import (
 
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/store/chain"
+	"github.com/iSerganov/dashcam/internal/store/index"
 	"github.com/iSerganov/dashcam/internal/store/segment"
 )
 
@@ -92,20 +93,25 @@ func (w *Writer) plan(ctx context.Context, now time.Time, r Retention) ([]*event
 	if err != nil {
 		return nil, err
 	}
+	b := budget{size: size, limit: r.MaxBytes}
+	if b.over() {
+		if b.index, err = w.ix.SegmentSizes(ctx); err != nil {
+			return nil, err
+		}
+	}
 	// What every chain removes by age counts first, so the cap does not cut a low level's history
 	// that a higher level's expired segments would make room for.
 	for _, c := range chains {
 		for _, seg := range expired(segments[c], now, r.Period(c)) {
-			size -= seg.Size
+			b.remove(c, seg)
 		}
 	}
 	var recs []*event.RetentionRecord
 	for _, c := range chains {
-		rec, ok := pick(segments[c], &size, now, r.Period(c), r.MaxBytes)
+		rec, ok := pick(c, segments[c], &b, now, r.Period(c))
 		if !ok {
 			continue
 		}
-		rec.Chain = c
 		if rec.Anchor, err = w.chains[c].AnchorAfter(rec.Through); err != nil {
 			return nil, err
 		}
@@ -151,19 +157,35 @@ func (w *Writer) record(ctx context.Context, recs []*event.RetentionRecord) erro
 	return nil
 }
 
-// pick goes through a chain's closed segments oldest first, adding to rec the expired ones, then
-// more while size, the whole store's without any chain's expired segments, is over maxBytes. It
-// takes what it adds by size off size.
-func pick(segments []segment.Info, size *int64, now time.Time, period time.Duration, maxBytes int64) (event.RetentionRecord, bool) {
-	rec := event.RetentionRecord{RecordType: event.RecordTypeRetention, Time: now}
+// budget follows the store's size as segments are picked for removal.
+type budget struct {
+	size, limit int64
+	// index is about how much of the index each segment takes, set when the store is over limit.
+	index map[string]int64
+}
+
+func (b *budget) over() bool {
+	return b.size > b.limit
+}
+
+// remove takes off what removing seg of chain c frees: its file, and its events' part of the index.
+// The index can be far larger than the files, so without it no removal would seem to be enough.
+func (b *budget) remove(c string, seg segment.Info) {
+	b.size -= seg.Size + b.index[index.SegmentName(c, seg.Name)]
+}
+
+// pick goes through chain c's closed segments oldest first, adding to rec the expired ones, then
+// more while b, which already leaves out every chain's expired segments, is over its limit.
+func pick(c string, segments []segment.Info, b *budget, now time.Time, period time.Duration) (event.RetentionRecord, bool) {
+	rec := event.RetentionRecord{RecordType: event.RecordTypeRetention, Time: now, Chain: c}
 	old := len(expired(segments, now, period))
 	for i, seg := range closed(segments) {
 		if i >= old {
-			if *size <= maxBytes {
+			if !b.over() {
 				break
 			}
 			rec.BySize = true
-			*size -= seg.Size
+			b.remove(c, seg)
 		}
 		rec.Segments++
 		rec.Bytes += seg.Size
