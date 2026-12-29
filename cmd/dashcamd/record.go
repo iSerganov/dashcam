@@ -14,8 +14,8 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/iSerganov/dashcam/internal/collect"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/sessionfile"
+	"github.com/iSerganov/dashcam/internal/collect/filehash"
+	"github.com/iSerganov/dashcam/internal/collect/sessionfile"
 	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"

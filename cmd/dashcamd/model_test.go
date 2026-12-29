@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/collect"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/sessionfile"
+	"github.com/iSerganov/dashcam/internal/collect/sessionfile"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/merge"

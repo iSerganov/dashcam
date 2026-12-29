@@ -1,6 +1,6 @@
 //go:build darwin
 
-package dnscap
+package bpfcap
 
 import (
 	"context"
@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/suite"
 	"golang.org/x/sys/unix"
+
+	"github.com/iSerganov/dashcam/internal/collect/dnscap"
 )
 
 type CaptureSuite struct {
@@ -33,13 +35,13 @@ func (s *CaptureSuite) TestUnavailableWhenNoInterfaceCanBeCaptured() {
 		{
 			"an interface that does not exist",
 			func() ([]net.Interface, error) { return []net.Interface{{Name: "dcnone0", Flags: net.FlagUp}}, nil },
-			StateUnavailable,
+			dnscap.StateUnavailable,
 		},
-		{"interfaces that cannot be listed", func() ([]net.Interface, error) { return nil, errors.New("boom") }, StateUnavailable},
+		{"interfaces that cannot be listed", func() ([]net.Interface, error) { return nil, errors.New("boom") }, dnscap.StateUnavailable},
 		{
 			"an interface that is down is not tried",
 			func() ([]net.Interface, error) { return []net.Interface{{Name: "dcnone0"}}, nil },
-			StateStarting,
+			dnscap.StateStarting,
 		},
 	}
 	for _, tc := range tests {
@@ -48,7 +50,7 @@ func (s *CaptureSuite) TestUnavailableWhenNoInterfaceCanBeCaptured() {
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan struct{})
 			go func() {
-				c.Run(ctx, make(chan []Observation, 1))
+				c.Run(ctx, make(chan []dnscap.Observation, 1))
 				close(done)
 			}()
 			s.Eventually(func() bool { return c.Stats().State == tc.want }, 5*time.Second, 5*time.Millisecond)
@@ -70,9 +72,9 @@ func (s *CaptureSuite) TestStateFollowsTheReaders() {
 		want       string
 		wantReason string
 	}{
-		{"one reader of two stops", []string{"a"}, true, StateRunning, ""},
-		{"the last reader fails", []string{"a", "b"}, true, StateUnavailable, "reading /dev/bpf failed: invalid argument"},
-		{"every reader stops as the capture ends", []string{"a", "b"}, false, StateRunning, ""},
+		{"one reader of two stops", []string{"a"}, true, dnscap.StateRunning, ""},
+		{"the last reader fails", []string{"a", "b"}, true, dnscap.StateUnavailable, "reading /dev/bpf failed: invalid argument"},
+		{"every reader stops as the capture ends", []string{"a", "b"}, false, dnscap.StateRunning, ""},
 	}
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
@@ -124,13 +126,13 @@ func (s *CaptureSuite) TestDecodeWalksEveryPacketOfARead() {
 	}
 
 	c := New(Config{})
-	read, names := c.decode(buf, LinkRaw)
+	read, names := c.decode(buf, dnscap.LinkRaw)
 
 	s.Equal(int64(len(packets)), read)
 	s.Require().Len(names, 2)
-	s.Equal(Observation{Addr: netip.MustParseAddr("198.51.100.7"), Name: "a.test", TTL: time.Minute}, names[0])
+	s.Equal(dnscap.Observation{Addr: netip.MustParseAddr("198.51.100.7"), Name: "a.test", TTL: time.Minute}, names[0])
 
-	read, _ = c.decode(buf[:len(buf)-3], LinkRaw)
+	read, _ = c.decode(buf[:len(buf)-3], dnscap.LinkRaw)
 	s.Equal(int64(2), read, "a packet cut by the end of the read is not read")
 }
 

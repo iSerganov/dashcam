@@ -1,8 +1,9 @@
 // Package collect holds what every collector delivers to dashcamd, whatever the operating system:
-// the events it saw, and the state it is in.
+// the events it saw, the bytes of each network flow, and the state it is in.
 package collect
 
 import (
+	"net/netip"
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/event"
@@ -69,4 +70,13 @@ type Stats struct {
 	LastLine    time.Time
 	// Subscribed and Missing are the wanted events this machine offers and the ones it does not.
 	Subscribed, Missing []string
+}
+
+// Flow is one network flow's byte counts as of one sample. The counts are totals since the flow
+// began, and a flow that ended between two samples is never reported.
+type Flow struct {
+	PID           int
+	Proto         string
+	Local, Remote netip.AddrPort
+	In, Out       int64
 }

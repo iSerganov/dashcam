@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/collect"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
 	"github.com/iSerganov/dashcam/internal/control"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
@@ -434,7 +433,7 @@ func (s *RecordSuite) TestAnUploadDuringAPauseDoesNotSilenceTheNextOne() {
 		sock.Local = netip.AddrPortFrom(local.Addr(), port)
 		open = []flows.Socket{sock}
 		p.batch = appendEvents(p.batch, p.r.pollNet())
-		p.r.onBytes([]nettop.Flow{{Proto: sock.Proto, Local: sock.Local, Remote: sock.Remote, Out: 1 << 20}})
+		p.r.onBytes([]collect.Flow{{Proto: sock.Proto, Local: sock.Local, Remote: sock.Remote, Out: 1 << 20}})
 		open = nil
 		p.batch = appendEvents(p.batch, p.r.pollNet())
 		p.flush()

@@ -1,5 +1,3 @@
-//go:build darwin
-
 package filehash
 
 import (
@@ -9,20 +7,18 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"os"
 	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/iSerganov/dashcam/internal/collect"
+	"github.com/iSerganov/dashcam/internal/collect/localfile"
 	"github.com/iSerganov/dashcam/internal/event"
 )
 
 // MaxSize is the largest file hashed, a placeholder until a measured session sets it.
 const MaxSize = 64 << 20
-
-const quarantineAttr = "com.apple.quarantine"
 
 // Pool runs Jobs on a fixed number of workers, from a bounded queue.
 type Pool struct {
@@ -101,21 +97,20 @@ func Hash(ctx context.Context, j Job, maxSize int64, diff Differ) Result {
 		res.Skipped = event.HashBusy
 		return res
 	}
-	fd, err := unix.Open(j.Path, unix.O_RDONLY|unix.O_NOFOLLOW_ANY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	f, err := localfile.Open(j.Path)
 	if err != nil {
 		res.Skipped = openSkip(err)
 		return res
 	}
-	f := os.NewFile(uintptr(fd), j.Path)
 	defer func() { _ = f.Close() }()
-	res.Quarantined = quarantined(fd)
-	if res.Skipped = check(fd, j.Want, maxSize); res.Skipped != "" {
+	res.Quarantined = f.Quarantined()
+	if res.Skipped = check(f, j.Want, maxSize); res.Skipped != "" {
 		return res
 	}
 	keep := j.Diff && diff != nil && j.Want.Size <= maxDiffSize
 	sum, content, skipped := digest(f, j.Want.Size, keep)
 	if skipped == "" {
-		skipped = check(fd, j.Want, maxSize)
+		skipped = check(f, j.Want, maxSize)
 	}
 	if res.Skipped = skipped; skipped != "" {
 		return res
@@ -181,33 +176,24 @@ func openSkip(err error) event.HashSkip {
 	}
 }
 
-// check returns why the open file fd is not to be hashed, or "" when it is. A file on a network
-// or user-space volume, or one whose content is still in the cloud, is unreadable: a read of it
-// can wait without end.
-func check(fd int, want collect.FileVersion, maxSize int64) event.HashSkip {
-	var (
-		st unix.Stat_t
-		fs unix.Statfs_t
-	)
-	if unix.Fstat(fd, &st) != nil || unix.Fstatfs(fd, &fs) != nil {
+// check returns why f is not to be hashed, or "" when it is. A file that is not local is
+// unreadable, since a read of it can wait without end.
+func check(f *localfile.File, want collect.FileVersion, maxSize int64) event.HashSkip {
+	info, err := f.Info()
+	if err != nil {
 		return event.HashUnreadable
 	}
-	sameFile := int64(st.Dev) == want.Dev && st.Ino == want.Ino
-	sameContent := st.Size == want.Size && time.Unix(st.Mtim.Sec, st.Mtim.Nsec).Equal(want.Mtime)
+	sameFile := info.Dev == want.Dev && info.Ino == want.Ino
+	sameContent := info.Size == want.Size && info.Mtime.Equal(want.Mtime)
 	switch {
-	case st.Mode&unix.S_IFMT != unix.S_IFREG:
+	case !info.Regular:
 		return event.HashNotRegular
 	case !sameFile || !sameContent:
 		return event.HashChanged
-	case fs.Flags&unix.MNT_LOCAL == 0 || st.Flags&unix.SF_DATALESS != 0:
+	case !info.Local:
 		return event.HashUnreadable
-	case st.Size > maxSize:
+	case info.Size > maxSize:
 		return event.HashTooLarge
 	}
 	return ""
-}
-
-func quarantined(fd int) bool {
-	_, err := unix.Fgetxattr(fd, quarantineAttr, nil)
-	return err == nil
 }

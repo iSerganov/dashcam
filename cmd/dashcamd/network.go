@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/dnscap"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
+	"github.com/iSerganov/dashcam/internal/collect"
+	"github.com/iSerganov/dashcam/internal/collect/dnscap"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/flows"
@@ -25,13 +25,13 @@ const (
 // byteCounter sends the byte counts of every flow on the machine once a second; nettop.Supervisor
 // is one.
 type byteCounter interface {
-	Run(ctx context.Context, out chan<- []nettop.Flow)
+	Run(ctx context.Context, out chan<- []collect.Flow)
 	Running() bool
 	Restarts() int
 }
 
 // nameCapture sends the host names it learns from DNS answers and TLS server names;
-// dnscap.Capture is one.
+// bpfcap.Capture is one.
 type nameCapture interface {
 	Run(ctx context.Context, out chan<- []dnscap.Observation)
 	Stats() dnscap.Stats
@@ -63,7 +63,7 @@ type netState struct {
 // netChans are where the network collectors' values arrive. All are nil when network recording
 // is off, so the loop never selects them.
 type netChans struct {
-	bytes <-chan []nettop.Flow
+	bytes <-chan []collect.Flow
 	names <-chan []dnscap.Observation
 	poll  <-chan time.Time
 }
@@ -89,7 +89,7 @@ func (r *recorder) startNetwork(ctx context.Context, w *store.Writer) (chans net
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	var wg sync.WaitGroup
 	if c := r.net.counter; c != nil {
-		bytes := make(chan []nettop.Flow, 4)
+		bytes := make(chan []collect.Flow, 4)
 		wg.Go(func() { c.Run(runCtx, bytes) })
 		chans.bytes = bytes
 	}
@@ -113,7 +113,7 @@ func (r *recorder) startNetwork(ctx context.Context, w *store.Writer) (chans net
 }
 
 // onBytes passes nettop's counts to the flow tracker, which ignores the flows it does not follow.
-func (r *recorder) onBytes(sample []nettop.Flow) {
+func (r *recorder) onBytes(sample []collect.Flow) {
 	counts := make([]flows.Bytes, len(sample))
 	for i, f := range sample {
 		counts[i] = flows.Bytes{Proto: f.Proto, Local: f.Local, Remote: f.Remote, In: f.In, Out: f.Out}

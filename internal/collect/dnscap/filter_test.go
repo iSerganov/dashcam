@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"golang.org/x/net/bpf"
 
-	"github.com/iSerganov/dashcam/internal/collect/darwin/dnscap"
+	"github.com/iSerganov/dashcam/internal/collect/dnscap"
 )
 
 type FilterSuite struct {

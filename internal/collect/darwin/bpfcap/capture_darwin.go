@@ -1,6 +1,8 @@
 //go:build darwin
 
-package dnscap
+// Package bpfcap captures the packets that name hosts through /dev/bpf, and reads the names with
+// package dnscap.
+package bpfcap
 
 import (
 	"context"
@@ -15,6 +17,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/iSerganov/dashcam/internal/collect/dnscap"
 )
 
 const (
@@ -45,7 +49,7 @@ type Capture struct {
 	rescan     time.Duration
 
 	mu    sync.Mutex
-	stats Stats
+	stats dnscap.Stats
 	open  map[string]bool
 }
 
@@ -53,7 +57,7 @@ type Capture struct {
 func New(cfg Config) *Capture {
 	c := &Capture{
 		logger: cfg.Logger, interfaces: cfg.Interfaces, rescan: cfg.Rescan,
-		stats: Stats{State: StateStarting}, open: map[string]bool{},
+		stats: dnscap.Stats{State: dnscap.StateStarting}, open: map[string]bool{},
 	}
 	if c.interfaces == nil {
 		c.interfaces = net.Interfaces
@@ -65,7 +69,7 @@ func New(cfg Config) *Capture {
 }
 
 // Stats returns how the capture goes.
-func (c *Capture) Stats() Stats {
+func (c *Capture) Stats() dnscap.Stats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.stats
@@ -73,7 +77,7 @@ func (c *Capture) Stats() Stats {
 
 // Run sends the names it learns to out until ctx ends. A batch out cannot take at once is
 // dropped, so a busy reader never holds up the capture. Run returns once every reader stopped.
-func (c *Capture) Run(ctx context.Context, out chan<- []Observation) {
+func (c *Capture) Run(ctx context.Context, out chan<- []dnscap.Observation) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	tick := time.NewTicker(c.rescan)
@@ -89,7 +93,7 @@ func (c *Capture) Run(ctx context.Context, out chan<- []Observation) {
 }
 
 // scan starts a reader for each up interface that has none.
-func (c *Capture) scan(ctx context.Context, wg *sync.WaitGroup, out chan<- []Observation) {
+func (c *Capture) scan(ctx context.Context, wg *sync.WaitGroup, out chan<- []dnscap.Observation) {
 	ifaces, err := c.interfaces()
 	if err != nil {
 		c.fail("listing interfaces failed")
@@ -117,7 +121,7 @@ func (c *Capture) scan(ctx context.Context, wg *sync.WaitGroup, out chan<- []Obs
 }
 
 // read decodes what dev captures until ctx ends or a read fails, and returns the failure.
-func (c *Capture) read(ctx context.Context, dev device, out chan<- []Observation) error {
+func (c *Capture) read(ctx context.Context, dev device, out chan<- []dnscap.Observation) error {
 	defer func() { _ = unix.Close(dev.fd) }()
 	// A read asks for the buffer size the device granted; another size can fail with EINVAL.
 	buf := make([]byte, dev.size)
@@ -149,10 +153,10 @@ var (
 )
 
 // decode walks the packets of one read: each is a bpf_hdr, the packet, and padding to bpfAlign.
-func (c *Capture) decode(buf []byte, link int) (int64, []Observation) {
+func (c *Capture) decode(buf []byte, link int) (int64, []dnscap.Observation) {
 	var (
 		packets int64
-		names   []Observation
+		names   []dnscap.Observation
 	)
 	for off := 0; off+hdrSize <= len(buf); {
 		caplen := int(binary.NativeEndian.Uint32(buf[off+caplenAt:]))
@@ -162,13 +166,13 @@ func (c *Capture) decode(buf []byte, link int) (int64, []Observation) {
 			break
 		}
 		packets++
-		names = append(names, Decode(link, buf[start:end])...)
+		names = append(names, dnscap.Decode(link, buf[start:end])...)
 		off += (hdrlen + caplen + bpfAlign - 1) &^ (bpfAlign - 1)
 	}
 	return packets, names
 }
 
-func (c *Capture) count(packets int64, names []Observation, out chan<- []Observation) {
+func (c *Capture) count(packets int64, names []dnscap.Observation, out chan<- []dnscap.Observation) {
 	dropped := int64(0)
 	if len(names) > 0 {
 		select {
@@ -195,7 +199,7 @@ func (c *Capture) setOpen(name string) {
 	defer c.mu.Unlock()
 	c.open[name] = true
 	c.stats.Interfaces = len(c.open)
-	c.stats.State, c.stats.Reason = StateRunning, ""
+	c.stats.State, c.stats.Reason = dnscap.StateRunning, ""
 }
 
 // setClosed forgets the reader of name. When it was the last one and stopped while the capture
@@ -213,8 +217,8 @@ func (c *Capture) setClosed(name string, running bool, err error) {
 
 func (c *Capture) fail(reason string) {
 	c.mu.Lock()
-	first := c.stats.State != StateUnavailable
-	c.stats.State, c.stats.Reason = StateUnavailable, reason
+	first := c.stats.State != dnscap.StateUnavailable
+	c.stats.State, c.stats.Reason = dnscap.StateUnavailable, reason
 	c.mu.Unlock()
 	if first && c.logger != nil {
 		c.logger.Warn("DNS capture is unavailable; hosts are named only by address", "reason", reason)
@@ -303,7 +307,7 @@ func setUp(fd int, ifname string) (device, error) {
 	if err != nil {
 		return device{}, err
 	}
-	header, ok := LinkHeader(link)
+	header, ok := dnscap.LinkHeader(link)
 	if !ok {
 		return device{}, errLink
 	}
@@ -312,7 +316,7 @@ func setUp(fd int, ifname string) (device, error) {
 			return device{}, err
 		}
 	}
-	raw, err := Filter(uint32(header)) //nolint:gosec // a link header is a few bytes
+	raw, err := dnscap.Filter(uint32(header)) //nolint:gosec // a link header is a few bytes
 	if err != nil {
 		return device{}, err
 	}

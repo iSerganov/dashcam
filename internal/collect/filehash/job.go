@@ -1,7 +1,6 @@
 // Package filehash hashes the files agents wrote, and reads their quarantine flag, on worker
 // goroutines so that a slow or hung read never stalls recording. It keeps no file content: only
-// the digest leaves a job. The hashing runs on macOS only; Job and Result build everywhere, so
-// code that hands out jobs does too.
+// the digest leaves a job.
 package filehash
 
 import (

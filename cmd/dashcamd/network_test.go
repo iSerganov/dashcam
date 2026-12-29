@@ -10,8 +10,7 @@ import (
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/collect"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/dnscap"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/nettop"
+	"github.com/iSerganov/dashcam/internal/collect/dnscap"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
 	"github.com/iSerganov/dashcam/internal/pipeline/flows"
@@ -33,7 +32,7 @@ func (s *RecordSuite) TestAFlowOfATrackedProcessIsRecordedUnderItsSession() {
 	socks := newFakeSockets()
 	socks.set(seeded, conn)
 	socks.set(other, flows.Socket{Proto: tcp, Local: netip.MustParseAddrPort("192.0.2.10:50001"), Remote: remote, State: established})
-	counter := &fakeCounter{sample: []nettop.Flow{{PID: seeded, Proto: tcp, Local: local, Remote: remote, In: 4096, Out: 1024}}, running: true}
+	counter := &fakeCounter{sample: []collect.Flow{{PID: seeded, Proto: tcp, Local: local, Remote: remote, In: 4096, Out: 1024}}, running: true}
 	r, stop := s.startNetRecorder(&fakeSource{runUntilStopped: true}, network{
 		sockets: socks.snapshot,
 		counter: counter,
@@ -75,7 +74,7 @@ func (s *RecordSuite) TestAFlowStillOpenWhenTheSessionEndsCountsInItsLastRecord(
 		then: []collect.Record{rec(event.KindProcExit, event.Proc{PID: agent})}}
 	socks := newFakeSockets()
 	socks.set(agent, conn)
-	counter := &fakeCounter{sample: []nettop.Flow{{PID: agent, Proto: tcp, Local: local, Remote: remote, In: 10, Out: 20}}, running: true}
+	counter := &fakeCounter{sample: []collect.Flow{{PID: agent, Proto: tcp, Local: local, Remote: remote, In: 10, Out: 20}}, running: true}
 	r, stop := s.startNetRecorder(src, network{sockets: socks.snapshot, counter: counter})
 	s.Eventually(func() bool { return len(s.netEvents(r, event.KindNetConnect)) == 1 }, 5*time.Second, 5*time.Millisecond)
 	s.waitForBytesCounted(counter)
@@ -248,13 +247,13 @@ func (f *fakeSockets) snapshot(pids []int) []flows.Process {
 
 // fakeCounter sends its sample every few milliseconds until stopped.
 type fakeCounter struct {
-	sample   []nettop.Flow
+	sample   []collect.Flow
 	running  bool
 	restarts int
 	sent     atomic.Int64
 }
 
-func (f *fakeCounter) Run(ctx context.Context, out chan<- []nettop.Flow) {
+func (f *fakeCounter) Run(ctx context.Context, out chan<- []collect.Flow) {
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
 	for {

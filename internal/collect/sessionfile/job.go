@@ -1,7 +1,6 @@
 // Package sessionfile reads the model names agents write to their session files. It reads only
 // what was appended since its last read, and decodes only the fields that name the model, so no
-// message content is kept. The reading runs on macOS only; Job, Result and the reasons a read is
-// skipped build everywhere, so code that hands out jobs does too.
+// message content is kept.
 package sessionfile
 
 import "github.com/iSerganov/dashcam/internal/pipeline/modelid"

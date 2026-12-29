@@ -7,9 +7,10 @@ import (
 	"time"
 
 	"github.com/iSerganov/dashcam/internal/collect"
-	"github.com/iSerganov/dashcam/internal/collect/darwin/filehash"
+	"github.com/iSerganov/dashcam/internal/collect/filehash"
 	"github.com/iSerganov/dashcam/internal/event"
 	"github.com/iSerganov/dashcam/internal/health"
+	"github.com/iSerganov/dashcam/internal/pipeline/gitdiff"
 )
 
 // hashWait is how long a closed write waits for its hash before it is stored as busy.
@@ -20,6 +21,13 @@ type hasher interface {
 	Submit(j filehash.Job) bool
 	Results() <-chan filehash.Result
 	Run(ctx context.Context)
+}
+
+// Hash workers and queue length: placeholders, to be set from a measured agent session.
+const hashWorkers, hashQueue = 2, 256
+
+func newHasher() hasher {
+	return filehash.New(hashWorkers, hashQueue, filehash.MaxSize, gitdiff.Count)
 }
 
 // startHashing starts the hash workers, and returns where their results arrive: nil, which the
