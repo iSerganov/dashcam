@@ -118,6 +118,39 @@ func forget(ctx context.Context, tx *sql.Tx, through string) error {
 	return nil
 }
 
+// SegmentSizes returns about how many bytes of the index each segment's events take, by the
+// segment's name as SegmentName gives it: the index's size, shared out by number of events.
+func (ix *Index) SegmentSizes(ctx context.Context) (map[string]int64, error) {
+	size, err := ix.Size(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := ix.db.QueryContext(ctx, `SELECT segments.name, count(*) FROM events
+		JOIN segments ON segments.id = events.segment GROUP BY events.segment`)
+	if err != nil {
+		return nil, fmt.Errorf("count the events of each segment: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	sizes := map[string]int64{}
+	var total int64
+	for rows.Next() {
+		var name string
+		var events int64
+		if err := rows.Scan(&name, &events); err != nil {
+			return nil, fmt.Errorf("read the events of a segment: %w", err)
+		}
+		sizes[name] = events
+		total += events
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("count the events of each segment: %w", err)
+	}
+	for name, events := range sizes {
+		sizes[name] = int64(float64(size) * float64(events) / float64(total))
+	}
+	return sizes, nil
+}
+
 // Size returns how many bytes the index's pages in use take. It leaves out the free pages that
 // deleted rows leave, which later rows reuse but SQLite does not give back to the disk.
 func (ix *Index) Size(ctx context.Context) (int64, error) {

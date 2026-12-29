@@ -69,6 +69,65 @@ func (s *RetainSuite) TestExpiredSegmentsOfAHigherLevelMakeRoomBeforeTheCapCutsA
 	s.False(recs[0].BySize)
 }
 
+func (s *RetainSuite) TestTheCapCountsTheIndexSpaceThatRemovedSegmentsFree() {
+	cases := []struct {
+		name string
+		// expiring is the level that has a segment past its period, none when nil.
+		expiring *event.Level
+		want     map[string]int
+	}{
+		{"one INFO segment makes room, and no higher level is cut", nil, map[string]int{infoChain: 3, mediumChain: 4, mainChain: 4}},
+		{"an expired MEDIUM segment makes room, and INFO is not cut", new(event.LevelMedium), map[string]int{infoChain: 4, mediumChain: 4, mainChain: 5}},
+	}
+	for _, c := range cases {
+		s.Run(c.name, func() {
+			w := s.openWriter()
+			if c.expiring != nil {
+				s.writeLevels(w, []event.Level{*c.expiring}, ago(10*day))
+			}
+			s.writeLevels(w, []event.Level{event.LevelInfo, event.LevelMedium, event.LevelCritical},
+				ago(3*time.Hour), ago(2*time.Hour), ago(time.Hour), retainNow)
+			size, segments, err := w.size(s.T().Context())
+			s.Require().NoError(err)
+			r := DefaultRetention
+			// Removing the first segment's file alone is one byte short.
+			first := segments[infoChain][0]
+			if c.expiring != nil {
+				first = segments[mediumChain][0]
+			}
+			r.MaxBytes = size - first.Size - 1
+
+			_, err = w.Retain(s.T().Context(), retainNow, r)
+			s.Require().NoError(err)
+			s.Require().NoError(w.Close())
+
+			for chain, want := range c.want {
+				s.Len(s.chainFiles(chain), want, "segments kept in chain %q", chain)
+			}
+		})
+	}
+}
+
+func (s *RetainSuite) TestAnIndexOverTheCapDoesNotCostTheHigherLevels() {
+	w := s.openWriter()
+	s.writeLevels(w, []event.Level{event.LevelInfo, event.LevelCritical}, ago(3*time.Hour), ago(2*time.Hour), ago(time.Hour), retainNow)
+	size, segments, err := w.size(s.T().Context())
+	s.Require().NoError(err)
+	r := DefaultRetention
+	// The files of every closed INFO segment together do not free enough.
+	r.MaxBytes = size - 1
+	for _, seg := range closed(segments[infoChain]) {
+		r.MaxBytes -= seg.Size
+	}
+
+	_, err = w.Retain(s.T().Context(), retainNow, r)
+	s.Require().NoError(err)
+	s.Require().NoError(w.Close())
+
+	s.Len(s.chainFiles(mainChain), 4, "no CRITICAL segment goes")
+	s.requireRebuildGivesTheSameIndex()
+}
+
 func (s *RetainSuite) TestTheReaderListsEachChainsSizeCutLowestLevelFirst() {
 	tinyCap := Retention{MaxAge: 30 * day, MaxBytes: 1}
 	w := s.openWriter()
